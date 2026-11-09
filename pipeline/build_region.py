@@ -1,0 +1,102 @@
+"""Gera (e opcionalmente publica) o pacote offline de uma região.
+
+  .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia"            # só gera
+  .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia" --publish  # gera e envia ao Drive
+
+Fontes esperadas em ../.data/sources/<uf>/:  rd_<uf>.gpkg, uc_<uf>.json, padrao_<uf>.pmtiles, satelite_<uf>.pmtiles
+Saída em ../.data/packages/<uf>/.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from shapely.ops import unary_union
+from shapely.geometry import shape
+
+from shub_pipeline import clients, manifest, municipalities, network
+from shub_pipeline.drive import Drive
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+ROOT = Path(__file__).resolve().parent.parent / ".data"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--uf", required=True)
+    ap.add_argument("--ibge", required=True, type=int)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--publish", action="store_true")
+    ap.add_argument("--skip", nargs="*", default=[], help="network clients municipalities")
+    a = ap.parse_args()
+    uf = a.uf.lower()
+    src = ROOT / "sources" / uf
+    out = ROOT / "packages" / uf
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+
+    print("[1/5] municípios (IBGE)", flush=True)
+    mesh, names = municipalities.fetch(a.ibge)
+    mun = out / f"municipios_{uf}.sqlite"
+    if "municipalities" not in a.skip:
+        municipalities.build(mesh, names, mun)
+    state_geom = unary_union([shape(f["geometry"]) for f in mesh["features"]])
+    minx, miny, maxx, maxy = state_geom.bounds
+    c = state_geom.representative_point()
+
+    print("[2/5] rede elétrica", flush=True)
+    net = out / f"rede_{uf}.sqlite"
+    if "network" not in a.skip:
+        print("  ", network.build(src / f"rd_{uf}.gpkg", net), flush=True)
+
+    print("[3/5] clientes", flush=True)
+    cli = out / f"clientes_{uf}.sqlite"
+    if "clients" not in a.skip:
+        clients.build(src / f"uc_{uf}.json", cli)
+
+    print("[4/5] mapas", flush=True)
+    for name in (f"padrao_{uf}.pmtiles", f"satelite_{uf}.pmtiles"):
+        if (src / name).exists() and (not (out / name).exists() or (out / name).stat().st_size != (src / name).stat().st_size):
+            shutil.copy2(src / name, out / name)
+
+    print("[5/5] manifesto assinado", flush=True)
+    region = {
+        "uf": a.uf.upper(), "name": a.name,
+        "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
+        "center": [round(c.x, 5), round(c.y, 5), 6.5],
+        "attribution": ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"],
+    }
+    files = [("network", net), ("clients", cli), ("municipalities", mun)]
+    files += [(k, out / n) for k, n in (("basemap", f"padrao_{uf}.pmtiles"), ("satellite", f"satelite_{uf}.pmtiles")) if (out / n).exists()]
+    sk = manifest.load_or_create_key()
+    m = manifest.build(region, files)
+    body, sig = manifest.sign(m, sk)
+    (out / f"manifest_{uf}.json").write_bytes(body)
+    (out / f"manifest_{uf}.json.sig").write_text(sig)
+    assert manifest.verify(body, sig, manifest.public_key_b64(sk))
+    print(json.dumps({k: m[k] for k in ("region", "version")}), f"{len(m['files'])} arquivos", flush=True)
+    for f in m["files"]:
+        print(f"   {f['kind']:15s} {f['name']:26s} {f['size'] / 1e6:9.1f} MB  {f['sha256'][:12]}", flush=True)
+
+    if a.publish:
+        print("[publicar] Drive", flush=True)
+        d = Drive()
+        folder = d.folder(uf, create=True)
+        for _, p in files:
+            d.upload(p, folder)
+            print("   ↑", p.name, flush=True)
+        for n in (f"manifest_{uf}.json", f"manifest_{uf}.json.sig"):  # manifesto por último
+            d.upload(out / n, folder)
+            print("   ↑", n, flush=True)
+    print(f"[ok] {time.time() - t0:.0f} s", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

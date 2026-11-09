@@ -1,0 +1,42 @@
+# Segredos — nunca versionar
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.key
+*service-account*.json
+secrets/
+
+# Dados (fontes e pacotes gerados ficam fora do Git)
+.data/
+*.gpkg
+*.mbtiles
+*.pmtiles
+*.sqlite
+*.db
+*.apk
+*.aab
+
+# Build
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+captures/
+.idea/
+*.iml
+
+# Node / Python
+node_modules/
+.wrangler/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# SO
+.DS_Store
+Thumbs.db

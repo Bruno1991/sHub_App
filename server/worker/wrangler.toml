@@ -1,0 +1,14 @@
+name = "shub-cloud-sync"
+main = "src/worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Segredos (wrangler secret put): GDRIVE_SA_EMAIL, GDRIVE_SA_KEY, SHUB_ADMIN_TOKEN
+[vars]
+# Pasta privada do Drive (compartilhada só com a Service Account). Subpastas por região: ro/, mt/…
+GDRIVE_FOLDER_ID = "1B2WlV5gcTLxf1E7smLwVIvqAMUz6VNg-"
+
+# Convites, aparelhos e registros de campo
+[[kv_namespaces]]
+binding = "SHUB_KV"
+id = "0ff2663613844de18ce2f2b3287b170b"

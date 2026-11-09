@@ -1,0 +1,110 @@
+import json
+import sqlite3
+import struct
+
+import pytest
+from shapely.geometry import LineString, Point, Polygon
+
+from shub_pipeline import clients, common, manifest, network
+
+
+def gpkg_blob(geom, srs: int) -> bytes:
+    """Cabeçalho GeoPackage sem envelope + WKB."""
+    return b"GP" + bytes([0, 0b0000_0001]) + struct.pack("<i", srs) + geom.wkb
+
+
+@pytest.fixture
+def tiny_gpkg(tmp_path):
+    p = tmp_path / "rd_xx.gpkg"
+    db = sqlite3.connect(p)
+    db.executescript("""
+        CREATE TABLE gpkg_contents(table_name TEXT, data_type TEXT, srs_id INTEGER);
+        CREATE TABLE gpkg_geometry_columns(table_name TEXT, column_name TEXT, geometry_type_name TEXT);
+    """)
+    def layer(name, gtype, srs, cols, rows):
+        db.execute("INSERT INTO gpkg_contents VALUES (?, 'features', ?)", (name, srs))
+        db.execute("INSERT INTO gpkg_geometry_columns VALUES (?, 'geom', ?)", (name, gtype))
+        db.execute(f'CREATE TABLE "{name}"(fid INTEGER PRIMARY KEY, geom BLOB, {", ".join(f"{c} TEXT" for c in cols)})')
+        for geom, vals in rows:
+            db.execute(f'INSERT INTO "{name}"(geom, {", ".join(cols)}) VALUES (?, {", ".join("?" * len(cols))})',
+                       (gpkg_blob(geom, srs), *vals))
+    layer("BASE ERO — Chaves", "POINT", 31980, ["NAME", "STYLE_SUBC"],
+          [(Point(669378, 8736729), ("CFRM0188", "FU - Chave Fusível,Existente,NA"))])
+    layer("BASE ERO — Fluxo da Chave", "MULTILINESTRING", 31980, ["NAME"], [(LineString([(0, 0), (1, 1)]), ("CFRM0188",))])
+    layer("BASE ERO — Transformador", "POINT", 4326, ["NUMERO_OPERATIVO"], [(Point(-61.44, -11.42), ("UPATD00102",))])
+    layer("BASE ERO — Poste de Distribuição", "POINT", 4674, ["CÓDIGO_DO_"], [(Point(-61.5, -11.5), ("DT11/200",))])
+    layer("BASE ERO — Vão MT", "MULTILINESTRING", 4674, ["COD_ID"],
+          [(LineString([(-61.0, -11.0), (-61.00001, -11.000001), (-61.001, -11.001)]), ("6503094",))])
+    layer("BASE ERO — SUBESTAÇÃO", "MULTIPOLYGON", 4674, ["NAME", "SIGLA_DA_S"],
+          [(Polygon([(-61, -11), (-61, -11.01), (-61.01, -11.01), (-61, -11)]), ("SE CACOAL", "CAC"))])
+    db.commit(); db.close()
+    return p
+
+
+def test_normalize_matches_app_contract():
+    assert common.normalize("Ação-São João 12") == "acao sao joao 12"
+    assert common.normalize(None) == ""
+
+
+def test_geometry_codec_roundtrip():
+    parts = [[(-61.123456, -11.654321), (-61.2, -11.3)], [(-60.0, -10.0), (-60.1, -10.1), (-60.2, -10.2)]]
+    back = common.decode_parts(common.encode_parts(parts))
+    assert len(back) == 2 and len(back[1]) == 3
+    assert back[0][0] == pytest.approx((-61.123456, -11.654321), abs=1e-6)
+
+
+def test_network_build(tiny_gpkg, tmp_path):
+    out = tmp_path / "rede_xx.sqlite"
+    st = network.build(tiny_gpkg, out, log=lambda *_: None)
+    db = sqlite3.connect(out)
+    kinds = dict(db.execute("SELECT kind, count(*) FROM feature GROUP BY kind").fetchall())
+    assert "switch_na" in kinds and "transformer" in kinds and "pole" in kinds and "span_mt" in kinds
+    assert st["skipped_layers"] == ["BASE ERO — Fluxo da Chave"], "camada duplicada é descartada"
+    assert db.execute("SELECT count(*) FROM layer WHERE name LIKE '%Fluxo%'").fetchone()[0] == 0
+    # UTM 20S → WGS84
+    lon, lat = db.execute("SELECT lon, lat FROM feature WHERE code = 'CFRM0188'").fetchone()
+    assert (lon, lat) == pytest.approx((-61.447459, -11.423588), abs=1e-5)
+    # busca por código (normalizado) e postes sem código
+    hit = db.execute("SELECT f.code FROM feature_fts JOIN feature f ON f.id = feature_fts.docid WHERE feature_fts MATCH 'upatd*'").fetchall()
+    assert hit == [("UPATD00102",)]
+    assert db.execute("SELECT code, label FROM feature WHERE kind = 'pole'").fetchone() == (None, "")
+    # um R-Tree por camada, consultável
+    lid = db.execute("SELECT id FROM layer WHERE kind = 'span_mt'").fetchone()[0]
+    assert db.execute(f"SELECT count(*) FROM rtree_{lid} WHERE min_lon <= -60.9 AND max_lon >= -61.1 AND min_lat <= -10.9 AND max_lat >= -11.1").fetchone()[0] == 1
+    # atributos colunares: nomes na camada, valores no elemento
+    cols, props = db.execute("SELECT l.columns, f.props FROM feature f JOIN layer l ON l.id = f.layer_id WHERE f.code = 'UPATD00102'").fetchone()
+    assert dict(zip(json.loads(cols), json.loads(props)))["NUMERO_OPERATIVO"] == "UPATD00102"
+    # linha guardada como geometria compacta
+    blob = db.execute("SELECT geom FROM feature WHERE kind = 'span_mt'").fetchone()[0]
+    assert len(common.decode_parts(blob)[0]) >= 2
+    sub = db.execute("SELECT code, label FROM feature WHERE kind = 'substation'").fetchone()
+    assert sub == ("CAC", "SE CACOAL")
+
+
+def test_clients_build(tmp_path):
+    src = tmp_path / "uc_xx.json"
+    src.write_text(json.dumps([
+        {"CDC": "100", "CLIENTE": "João da Silva", "MEDIDOR": "A1", "LATITUDE": -11.4, "LONGITUDE": -61.4, "PRECISÃO": 5, "LIVRO": "11", "ROTA": "20", "CONTA": "8400"},
+        {"CDC": "101", "CLIENTE": "Maria", "MEDIDOR": "A2", "LATITUDE": -11.41, "LONGITUDE": -61.41, "PRECISÃO": 5, "LIVRO": "11", "ROTA": "20", "CONTA": "8380"},
+        {"CDC": "102", "CLIENTE": "Sem Coord", "MEDIDOR": "A3", "LATITUDE": 0, "LONGITUDE": 0, "LIVRO": "11", "ROTA": "21", "CONTA": "10"},
+    ]), encoding="utf-8")
+    out = tmp_path / "clientes_xx.sqlite"
+    st = clients.build(src, out, log=lambda *_: None)
+    assert st == {"ucs": 3, "routes": 2, "books": 1, "without_coords": 1}
+    db = sqlite3.connect(out)
+    seq = db.execute("SELECT cdc FROM uc WHERE livro='11' AND rota='20' ORDER BY seq").fetchall()
+    assert seq == [("101",), ("100",)], "ordem de leitura pela conta"
+    found = db.execute("SELECT u.cdc FROM uc_fts JOIN uc u ON u.id = uc_fts.docid WHERE uc_fts MATCH 'joao'").fetchall()
+    assert found == [("100",)]
+
+
+def test_manifest_sign_and_tamper(tmp_path):
+    f = tmp_path / "rede_xx.sqlite"
+    f.write_bytes(b"abc")
+    sk = manifest.load_or_create_key(tmp_path / "k.pem")
+    m = manifest.build({"uf": "XX", "name": "Teste", "bounds": [0, 0, 1, 1], "center": [0.5, 0.5, 6]}, [("network", f)], "1")
+    body, sig = manifest.sign(m, sk)
+    pub = manifest.public_key_b64(sk)
+    assert manifest.verify(body, sig, pub)
+    assert m["files"][0]["sha256"] == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert not manifest.verify(body.replace(b'"Teste"', b'"Outro"'), sig, pub)
