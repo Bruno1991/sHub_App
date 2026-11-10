@@ -87,8 +87,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                     )
                 }
                 is Screen.Camera -> CameraScreen(
-                    field = container.field, code = screen.code, layer = screen.layer,
-                    locateMunicipality = { lat, lon -> region?.municipalities?.locate(lat, lon) },
+                    field = container.field, region = region, code = screen.code, layer = screen.layer,
                     onBack = { nav.pop() },
                 )
             }

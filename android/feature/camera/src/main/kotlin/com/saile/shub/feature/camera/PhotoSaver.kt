@@ -31,8 +31,8 @@ object PhotoSaver {
         return if (out.isMutable) out else out.copy(Bitmap.Config.ARGB_8888, true).also { out.recycle() }
     }
 
-    fun save(context: Context, bitmap: Bitmap, d: StampData, description: String): Uri {
-        val name = StampText.fileName(d)
+    fun save(context: Context, bitmap: Bitmap, d: StampData, description: String, prefix: String = "sHub", suffix: String? = null): Uri {
+        val name = StampText.fileName(d, prefix, suffix)
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -61,6 +61,46 @@ object PhotoSaver {
         }
         return uri
     }
+
+    /** Foto já existente (galeria) para carimbar: orientação corrigida, até 4000 px, data e GPS do EXIF. */
+    data class Existing(val bitmap: Bitmap, val timeMs: Long?, val position: com.saile.shub.core.geo.LatLon?, val altitudeM: Double?)
+
+    fun loadExisting(context: Context, uri: Uri): Existing {
+        val cr = context.contentResolver
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SIDE) sample *= 2
+        val raw = cr.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: error("Não foi possível abrir a imagem")
+        val exif = cr.openInputStream(uri)?.use { ExifInterface(it) }
+        val rotation = exif?.rotationDegrees ?: 0
+        val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(raw.width, raw.height))
+        val m = Matrix().apply { postRotate(rotation.toFloat()); postScale(scale, scale) }
+        val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true).let {
+            if (it.isMutable) it else it.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        val time = exif?.let(::exifTime)
+        val ll = exif?.latLong
+        val alt = exif?.getAltitude(Double.NaN)?.takeIf { !it.isNaN() }
+        return Existing(upright, time, ll?.let { com.saile.shub.core.geo.LatLon(it[0], it[1]) }, alt)
+    }
+
+    /** Data/hora do EXIF ("yyyy:MM:dd HH:mm:ss" + fuso, se houver; senão o fuso do aparelho). */
+    internal fun exifTime(exif: ExifInterface): Long? {
+        val (text, offset) = listOf(
+            ExifInterface.TAG_DATETIME_ORIGINAL to ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME to ExifInterface.TAG_OFFSET_TIME,
+        ).firstNotNullOfOrNull { (t, o) -> exif.getAttribute(t)?.takeIf { it.isNotBlank() }?.let { it to exif.getAttribute(o) } } ?: return null
+        return parseExifTime(text, offset)
+    }
+
+    internal fun parseExifTime(text: String, offset: String?): Long? = runCatching {
+        val f = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT)
+        f.timeZone = if (offset != null && Regex("^[+-]\\d{2}:\\d{2}\$").matches(offset)) TimeZone.getTimeZone("GMT$offset") else TimeZone.getDefault()
+        f.parse(text.trim())?.time
+    }.getOrNull()
 
     private fun writeExif(exif: ExifInterface, d: StampData, description: String) {
         val local = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT)

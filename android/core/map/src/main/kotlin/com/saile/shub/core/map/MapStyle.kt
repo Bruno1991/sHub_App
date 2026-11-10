@@ -70,6 +70,14 @@ object MapStyle {
             .toString()
     }
 
+    /** Estilo com dados já embutidos nas fontes GeoJSON (para imagens estáticas, como o mini mapa do sFoto). */
+    fun withSourceData(styleJson: String, data: Map<String, String>): String {
+        val o = JSONObject(styleJson)
+        val sources = o.getJSONObject("sources")
+        data.forEach { (id, geojson) -> sources.optJSONObject(id)?.put("data", JSONObject(geojson)) }
+        return o.toString()
+    }
+
     // ---------- mapa padrão (claro, legível ao sol) ----------
 
     private fun standardLayers(l: JSONArray) {

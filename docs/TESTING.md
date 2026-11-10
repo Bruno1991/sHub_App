@@ -24,6 +24,17 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sGis: híbrido (Sentinel-2 + vias + rede) | ✅ (10 m/pixel: borrado em zoom de rua, limitação da imagem) |
 | sGis: anomalia registrada no outbox | ✅ |
 | sFoto: carimbo com município offline, UTM, altitude, ±GPS, azimute | ✅ 3000×4000, EXIF conferido |
+| sGis: coleta de ponto com encaixe no poste + formulário | ✅ vértice exatamente sobre o poste (id 340573) |
+| sGis: rastro GPS em segundo plano, retomado após reinstalação, salvo simplificado | ✅ 14 pontos → linha de 2 vértices, serviço `location` encerrado |
+| sGis: painel de posicionamento | ✅ ±4,4 m H / ±4,3 m V, 21 de 40 satélites |
+| sGis: lista de registros e exportação GeoJSON/KML/CSV | ✅ 3 arquivos gerados, compartilhar aberto (nada enviado) |
+| sFoto: mini mapa offline com a rede, bússola, cone de direção | ✅ na foto final 3000×4000 |
+| sFoto: carimbar foto da galeria | ✅ pede confirmação antes de usar o GPS atual |
+
+Problemas encontrados no aparelho e corrigidos (10/11): registro coletado invisível com a camada "Meus registros"
+desligada (agora religa ao salvar); "Voltar" fechava o sGis com painel aberto; contador do rastro zerava após
+reinício (agora vem do banco); texto do carimbo cortado ao lado do mini mapa (agora a letra reduz até 70%);
+seletor de fotos remove a localização do EXIF (agora pergunta); cópia carimbada com nome repetido.
 
 Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (agora SQLite embutido); UCs
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em

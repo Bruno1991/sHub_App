@@ -4,8 +4,8 @@ Ferramentas de campo para eletricistas, **100% offline**. Dados e app são atual
 
 | Ferramenta | Para quê |
 |---|---|
-| **sGis** | Mapa offline (padrão, satélite, híbrido) com a rede elétrica: identificar ativo, buscar UC/medidor/cliente/código/coordenada, GPS com linha-guia, medir distância/área, registrar anomalias. |
-| **sFoto** | Câmera com carimbo gravado na foto: data/hora, UTM SIRGAS 2000, altitude, precisão, azimute, município (IBGE), ativo/UC e observação; EXIF com GPS. |
+| **sGis** | Mapa offline (padrão, satélite, híbrido) com a rede elétrica: identificar ativo, buscar UC/medidor/cliente/código/coordenada, coletar ponto/linha/área com encaixe na rede, rastro GPS, medir, anomalias, favoritos, exportar GeoJSON/KML/CSV. |
+| **sFoto** | Câmera com carimbo gravado na foto: data/hora, UTM SIRGAS 2000, altitude, velocidade, bússola, município (IBGE), **mini mapa offline com a rede**, ativo/UC, textos salvos, logo, nº sequencial; carimba fotos da galeria. |
 
 ## Como funciona
 
@@ -17,7 +17,7 @@ malha IBGE                        convites, aparelhos, /upload        de uma vez
 ```
 
 O servidor prepara pacotes por região já indexados; o celular só baixa, confere e usa.
-Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções comparadas ao QField e ao Timestamp: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Estrutura
 

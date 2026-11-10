@@ -4,12 +4,16 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.hardware.GeomagneticField
 import android.location.Location
 import android.net.Uri
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -18,12 +22,17 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,11 +48,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -53,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +83,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -84,7 +100,10 @@ import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.device.HeadingSensor
 import com.saile.shub.data.device.LocationTracker
 import com.saile.shub.data.field.FieldRepository
+import com.saile.shub.data.packages.ActiveRegion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -93,22 +112,23 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * sFoto: câmera com carimbo gravado na imagem (não é só marca d'água na tela).
- * Tudo offline: GPS do aparelho, azimute pela bússola corrigida para o norte verdadeiro e município pela malha IBGE local.
+ * sFoto: câmera com carimbo gravado na imagem.
+ * Tudo offline: GPS do aparelho, azimute pela bússola (norte verdadeiro), município pela malha IBGE local
+ * e mini mapa com a rede elétrica a partir dos pacotes da região.
  */
 @Composable
 fun CameraScreen(
     field: FieldRepository,
+    region: ActiveRegion?,
     code: String?,
     layer: String?,
-    locateMunicipality: (lat: Double, lon: Double) -> String?,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { context.getSharedPreferences("sfoto", Context.MODE_PRIVATE) }
+    val settings = remember { StampSettings(context) }
 
     var hasCamera by remember { mutableStateOf(granted(context, Manifest.permission.CAMERA)) }
     var hasLocation by remember { mutableStateOf(granted(context, Manifest.permission.ACCESS_FINE_LOCATION)) }
@@ -125,29 +145,19 @@ fun CameraScreen(
         if (need.isNotEmpty()) permissions.launch(need.toTypedArray())
     }
 
-    var options by remember {
-        mutableStateOf(
-            StampOptions(
-                style = runCatching { StampStyle.valueOf(prefs.getString("style", "")!!) }.getOrDefault(StampStyle.CLASSIC),
-                corner = runCatching { StampCorner.valueOf(prefs.getString("corner", "")!!) }.getOrDefault(StampCorner.BOTTOM_LEFT),
-                showDecimal = prefs.getBoolean("decimal", true),
-                showAltitude = prefs.getBoolean("altitude", true),
-                showHeading = prefs.getBoolean("heading", true),
-            )
-        )
-    }
-    fun saveOptions(o: StampOptions) {
-        options = o
-        prefs.edit().putString("style", o.style.name).putString("corner", o.corner.name)
-            .putBoolean("decimal", o.showDecimal).putBoolean("altitude", o.showAltitude).putBoolean("heading", o.showHeading).apply()
-    }
-    var note by remember { mutableStateOf(prefs.getString("note", "") ?: "") }
-    var flash by remember { mutableStateOf(prefs.getInt("flash", ImageCapture.FLASH_MODE_AUTO)) }
+    var options by remember { mutableStateOf(settings.load()) }
+    fun saveOptions(o: StampOptions) { options = o; settings.save(o) }
+    var note by remember { mutableStateOf(settings.note) }
+    var flash by remember { mutableStateOf(settings.flash) }
+    var timer by remember { mutableStateOf(settings.timerSeconds) }
+    var front by remember { mutableStateOf(false) }
+    var countdown by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showNote by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var lastUri by remember { mutableStateOf<Uri?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var logo by remember { mutableStateOf(settings.logo()) }
 
     // sensores
     val tracker = remember { LocationTracker(context) }
@@ -161,17 +171,25 @@ fun CameraScreen(
     // recalcula só quando a posição muda ~500 m
     val municipality by rememberLoaded<String?>(null, location?.latitude?.let { (it * 200).toInt() }, location?.longitude?.let { (it * 200).toInt() }) {
         val l = location ?: return@rememberLoaded null
-        withContext(Dispatchers.IO) { runCatching { locateMunicipality(l.latitude, l.longitude) }.getOrNull() }
+        withContext(Dispatchers.IO) { runCatching { region?.municipalities?.locate(l.latitude, l.longitude) }.getOrNull() }
+    }
+    // prévia do mini mapa: refeita quando a posição muda ~20 m ou o modo muda
+    val mapPreview by rememberLoaded<Bitmap?>(null, options.miniMap, location?.latitude?.let { (it * 5000).toInt() }, location?.longitude?.let { (it * 5000).toInt() }) {
+        val l = location ?: return@rememberLoaded null
+        val r = region ?: return@rememberLoaded null
+        runCatching { MiniMap.render(context, r, LatLon(l.latitude, l.longitude), options.miniMap, 360) }.getOrNull()
     }
 
-    fun currentStamp(time: Long = System.currentTimeMillis()) = StampData(
+    fun stampFor(time: Long, loc: Location?, index: Int?) = StampData(
         timeMs = time,
-        position = location?.let { LatLon(it.latitude, it.longitude) },
-        altitudeM = location?.takeIf { it.hasAltitude() }?.altitude,
-        accuracyM = location?.takeIf { it.hasAccuracy() }?.accuracy,
+        position = loc?.let { LatLon(it.latitude, it.longitude) },
+        altitudeM = loc?.takeIf { it.hasAltitude() }?.altitude,
+        accuracyM = loc?.takeIf { it.hasAccuracy() }?.accuracy,
         headingDeg = heading,
         municipality = municipality,
         code = code, layer = layer, note = note,
+        speedKmh = loc?.takeIf { it.hasSpeed() }?.speed?.times(3.6f),
+        index = index,
     )
 
     // câmera (CameraX, controlador com zoom por pinça e foco por toque)
@@ -191,40 +209,93 @@ fun CameraScreen(
         }
     }
     LaunchedEffect(flash) { controller.imageCaptureFlashMode = flash }
+    LaunchedEffect(front) {
+        controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+    }
     DisposableEffect(hasCamera, lifecycleOwner) {
         if (hasCamera) controller.bindToLifecycle(lifecycleOwner)
         onDispose { controller.unbind() }
     }
 
+    /** Carimba e grava (comum à câmera e à foto da galeria). */
+    suspend fun finish(photo: Bitmap, stamp: StampData, map: Bitmap?, suffix: String? = null): Uri = withContext(Dispatchers.Default) {
+        val lines = StampText.lines(stamp, options)
+        val description = lines.joinToString(" | ")
+        if (options.keepOriginal) withContext(Dispatchers.IO) { PhotoSaver.save(context, photo, stamp, description, options.filePrefix, "original") }
+        StampRenderer.draw(photo, lines, options, stamp.headingDeg, map, if (options.showLogo) logo else null)
+        val u = withContext(Dispatchers.IO) { PhotoSaver.save(context, photo, stamp, description, options.filePrefix, suffix) }
+        photo.recycle()
+        field.addPhoto(u.toString(), stamp.position?.lat, stamp.position?.lon, stamp.accuracyM, stamp.headingDeg, code, layer, note, lines)
+        u
+    }
+
+    fun mapSize(photoW: Int, photoH: Int) = (minOf(photoW, photoH) * options.miniMapSize).toInt()
+
     fun capture() {
         if (busy) return
         busy = true
-        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        val stamp = currentStamp()
         scope.launch {
             try {
-                val image = controller.takePictureSuspend(context)
-                val uri = withContext(Dispatchers.Default) {
-                    val bmp = image.use { PhotoSaver.toUprightBitmap(it) }
-                    val lines = StampText.lines(stamp, options)
-                    StampRenderer.draw(bmp, lines, options)
-                    val u = withContext(Dispatchers.IO) { PhotoSaver.save(context, bmp, stamp, lines.joinToString(" | ")) }
-                    bmp.recycle()
-                    field.addPhoto(
-                        u.toString(), stamp.position?.lat, stamp.position?.lon, stamp.accuracyM, stamp.headingDeg,
-                        code, layer, note, lines,
-                    )
-                    u
+                for (s in timer downTo 1) { countdown = s; delay(1000) }
+                countdown = 0
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val loc = location
+                val stamp = stampFor(System.currentTimeMillis(), loc, if (options.showIndex) settings.nextIndex() else null)
+                // mapa em paralelo com a captura (pronto quando a foto chegar)
+                val map = async {
+                    if (region == null || stamp.position == null || options.miniMap == MiniMapMode.OFF) null
+                    else runCatching { MiniMap.render(context, region, stamp.position!!, options.miniMap, 1200) }.getOrNull()
                 }
-                lastUri = uri
+                val image = controller.takePictureSuspend(context)
+                val photo = withContext(Dispatchers.Default) { image.use { PhotoSaver.toUprightBitmap(it) } }
+                lastUri = finish(photo, stamp, map.await()?.let { Bitmap.createScaledBitmap(it, mapSize(photo.width, photo.height), mapSize(photo.width, photo.height), true) })
                 message = "Foto salva em Pictures/sHub"
             } catch (e: Exception) {
                 message = "Falha ao salvar: ${e.message ?: "erro"}"
+            } finally {
+                busy = false; countdown = 0
+            }
+        }
+    }
+
+    // carimbar uma foto que já está na galeria (data do EXIF; a localização o Android remove ao escolher pela galeria)
+    var pendingExisting by remember { mutableStateOf<PhotoSaver.Existing?>(null) }
+
+    fun stampExisting(ex: PhotoSaver.Existing, pos: LatLon?, posNote: String?) {
+        busy = true
+        scope.launch {
+            try {
+                val mun = pos?.let { p -> withContext(Dispatchers.IO) { runCatching { region?.municipalities?.locate(p.lat, p.lon) }.getOrNull() } }
+                val stamp = StampData(
+                    timeMs = ex.timeMs ?: System.currentTimeMillis(), position = pos,
+                    // altitude do EXIF só vale junto com a localização do EXIF (sem ela costuma vir 0)
+                    altitudeM = if (ex.position != null) ex.altitudeM else location?.takeIf { pos != null && it.hasAltitude() }?.altitude,
+                    accuracyM = null, headingDeg = null, municipality = mun, code = code, layer = layer,
+                    note = listOfNotNull(note.takeIf { it.isNotBlank() }, posNote).joinToString("\n"),
+                    index = if (options.showIndex) settings.nextIndex() else null,
+                )
+                val map = if (region != null && pos != null) runCatching { MiniMap.render(context, region, pos, options.miniMap, 1200) }.getOrNull() else null
+                val size = mapSize(ex.bitmap.width, ex.bitmap.height)
+                lastUri = finish(ex.bitmap, stamp, map?.let { Bitmap.createScaledBitmap(it, size, size, true) }, suffix = "carimbo")
+                message = "Foto carimbada salva em Pictures/sHub"
+            } catch (e: Exception) {
+                message = "Falha ao carimbar: ${e.message ?: "erro"}"
             } finally {
                 busy = false
             }
         }
     }
+
+    val pickExisting = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val ex = runCatching { withContext(Dispatchers.IO) { PhotoSaver.loadExisting(context, uri) } }
+                .getOrElse { message = "Não foi possível abrir a foto: ${it.message}"; return@launch }
+            if (ex.position != null) stampExisting(ex, ex.position, null) else pendingExisting = ex
+        }
+    }
+
+    BackHandler(enabled = showSettings || showNote) { showSettings = false; showNote = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (hasCamera) {
@@ -240,53 +311,65 @@ fun CameraScreen(
             }
         }
 
-        // prévia do carimbo (mesmas linhas que serão gravadas)
-        val preview = StampText.lines(currentStamp(), options)
-        StampPreview(
-            preview, options,
-            Modifier.align(
-                when (options.corner) {
-                    StampCorner.BOTTOM_LEFT -> Alignment.BottomStart
-                    StampCorner.BOTTOM_RIGHT -> Alignment.BottomEnd
-                    StampCorner.TOP_LEFT -> Alignment.TopStart
-                }
-            ).padding(
-                top = if (options.corner == StampCorner.TOP_LEFT) 80.dp else 0.dp,
-                bottom = if (options.corner != StampCorner.TOP_LEFT) 150.dp else 0.dp,
-                start = 12.dp, end = 12.dp,
-            ),
+        if (options.grid) Canvas(Modifier.fillMaxSize().padding(vertical = 120.dp)) {
+            val c = Color.White.copy(alpha = 0.35f)
+            for (i in 1..2) {
+                drawLine(c, androidx.compose.ui.geometry.Offset(size.width * i / 3, 0f), androidx.compose.ui.geometry.Offset(size.width * i / 3, size.height), 2f)
+                drawLine(c, androidx.compose.ui.geometry.Offset(0f, size.height * i / 3), androidx.compose.ui.geometry.Offset(size.width, size.height * i / 3), 2f)
+            }
+        }
+
+        // prévia do carimbo: mesmas linhas, posições e elementos que serão gravados
+        val previewStamp = stampFor(System.currentTimeMillis(), location, if (options.showIndex) settings.peekIndex() else null)
+        StampOverlay(
+            lines = StampText.lines(previewStamp, options), options = options, heading = heading,
+            map = if (options.miniMap != MiniMapMode.OFF) mapPreview else null, logo = if (options.showLogo) logo else null,
+            modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 64.dp, bottom = 140.dp, start = 10.dp, end = 10.dp),
         )
+
+        if (countdown > 0) Text("$countdown", Modifier.align(Alignment.Center), color = Color.White, fontSize = 96.sp, fontWeight = FontWeight.Black)
 
         // barra superior
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", tint = Color.White) }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
             GpsBadge(location)
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.weight(1f))
             RoundIcon({
                 flash = when (flash) {
                     ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
                     ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
                     else -> ImageCapture.FLASH_MODE_AUTO
                 }
-                prefs.edit().putInt("flash", flash).apply()
+                settings.flash = flash
             }) {
                 Icon(
                     when (flash) { ImageCapture.FLASH_MODE_ON -> Icons.Filled.FlashOn; ImageCapture.FLASH_MODE_OFF -> Icons.Filled.FlashOff; else -> Icons.Filled.FlashAuto },
                     "Flash", tint = Color.White,
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
+            RoundIcon({ timer = when (timer) { 0 -> 3; 3 -> 5; 5 -> 10; else -> 0 }; settings.timerSeconds = timer }) {
+                if (timer == 0) Icon(Icons.Filled.Timer, "Temporizador", tint = Color.White)
+                else Text("${timer}s", color = ShubColors.Route, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(6.dp))
+            RoundIcon({ front = !front }) { Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White) }
+            Spacer(Modifier.width(6.dp))
             RoundIcon({ showSettings = true }) { Icon(Icons.Filled.Tune, "Carimbo", tint = Color.White) }
         }
 
         // barra inferior
         Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 28.dp, vertical = 20.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundIcon({ lastUri?.let { openPhoto(context, it) } }, size = 56) {
+            RoundIcon({ lastUri?.let { openPhoto(context, it) } }, size = 52) {
                 Icon(Icons.Filled.PhotoLibrary, "Última foto", tint = if (lastUri != null) Color.White else Color.Gray)
+            }
+            Spacer(Modifier.width(10.dp))
+            RoundIcon({ pickExisting.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, size = 52) {
+                Icon(Icons.Filled.AddPhotoAlternate, "Carimbar foto da galeria", tint = Color.White)
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -294,55 +377,118 @@ fun CameraScreen(
                     .background(if (busy) Color.Gray else Color.White, CircleShape)
                     .clickable(enabled = hasCamera && !busy, onClick = ::capture),
                 contentAlignment = Alignment.Center,
-            ) { if (busy) CircularProgressIndicator(Modifier.size(32.dp), color = ShubColors.Camera) }
+            ) { if (busy && countdown == 0) CircularProgressIndicator(Modifier.size(32.dp), color = ShubColors.Camera) }
             Spacer(Modifier.weight(1f))
-            RoundIcon({ showNote = true }, size = 56) { Icon(Icons.Filled.EditNote, "Observação", tint = if (note.isNotBlank()) ShubColors.Route else Color.White) }
+            Spacer(Modifier.width(62.dp))
+            RoundIcon({ showNote = true }, size = 52) { Icon(Icons.Filled.EditNote, "Texto", tint = if (note.isNotBlank()) ShubColors.Route else Color.White) }
         }
 
         message?.let {
-            LaunchedEffect(it) { kotlinx.coroutines.delay(2500); message = null }
+            LaunchedEffect(it) { delay(2500); message = null }
             Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp), shape = RoundedCornerShape(12.dp), color = Color(0xE6222832)) {
                 Text(it, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = Color.White)
             }
         }
     }
 
-    if (showNote) {
-        var text by remember { mutableStateOf(note) }
+    pendingExisting?.let { ex ->
         AlertDialog(
-            onDismissRequest = { showNote = false },
-            title = { Text("Observação no carimbo") },
-            text = { OutlinedTextField(text, { text = it.take(80) }, Modifier.fillMaxWidth(), label = { Text("Ex.: poste 12 da rua X") }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { note = text.trim(); prefs.edit().putString("note", note).apply(); showNote = false }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { note = ""; prefs.edit().putString("note", "").apply(); showNote = false }) { Text("Limpar") } },
+            onDismissRequest = { pendingExisting = null },
+            title = { Text("Foto sem localização") },
+            text = {
+                Text(
+                    "O Android remove a localização das fotos escolhidas na galeria. " +
+                        "Usar a posição atual do GPS (${location?.let { "±%.0f m".format(it.accuracy) } ?: "sem sinal"}) " +
+                        "só é correto se você estiver no local onde a foto foi tirada."
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = location != null, onClick = {
+                    pendingExisting = null
+                    stampExisting(ex, location?.let { LatLon(it.latitude, it.longitude) }, "Posição registrada no momento do carimbo")
+                }) { Text("Usar posição atual") }
+            },
+            dismissButton = { TextButton(onClick = { pendingExisting = null; stampExisting(ex, null, null) }) { Text("Sem posição") } },
         )
     }
-    if (showSettings) StampSettings(options, ::saveOptions) { showSettings = false }
+
+    if (showNote) NoteDialog(note, settings, onDismiss = { showNote = false }) { t -> note = t; settings.note = t; showNote = false }
+    if (showSettings) StampSettingsDialog(
+        options, settings, hasLogo = logo != null,
+        onChange = ::saveOptions,
+        onLogoChanged = { logo = settings.logo(); saveOptions(options.copy(showLogo = logo != null)) },
+        onClose = { showSettings = false },
+    )
+}
+
+/** Prévia (em tela) do que vai na foto: carimbo, bússola, mini mapa e logo nas mesmas posições. */
+@Composable
+private fun StampOverlay(lines: List<String>, options: StampOptions, heading: Int?, map: Bitmap?, logo: Bitmap?, modifier: Modifier) {
+    val fg = if (options.style == StampStyle.CONTRAST) Color.Black else Color(options.color.argb)
+    val bg = when (options.style) {
+        StampStyle.CLASSIC -> Color.Black.copy(alpha = options.backgroundAlpha)
+        StampStyle.CONTRAST -> Color(0xEBFFD600)
+        StampStyle.MINIMAL -> Color.Transparent
+    }
+    val f = options.size.factor
+    BoxWithConstraints(modifier) {
+        val corner = options.corner
+        val align = when (corner) {
+            StampCorner.BOTTOM_LEFT -> Alignment.BottomStart
+            StampCorner.BOTTOM_CENTER -> Alignment.BottomCenter
+            StampCorner.BOTTOM_RIGHT -> Alignment.BottomEnd
+            StampCorner.TOP_LEFT -> Alignment.TopStart
+            StampCorner.TOP_CENTER -> Alignment.TopCenter
+            StampCorner.TOP_RIGHT -> Alignment.TopEnd
+        }
+        Column(Modifier.align(align), horizontalAlignment = if (corner.right) Alignment.End else if (corner.center) Alignment.CenterHorizontally else Alignment.Start) {
+            if (!corner.top && options.showCompass && heading != null) { CompassPreview(heading, (44 * f).dp); Spacer(Modifier.size(6.dp)) }
+            Column(Modifier.background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                lines.forEachIndexed { i, l ->
+                    Text(l, color = fg, fontSize = (if (i == 0) 13 else 12).times(f).sp, fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                }
+            }
+            if (corner.top && options.showCompass && heading != null) { Spacer(Modifier.size(6.dp)); CompassPreview(heading, (44 * f).dp) }
+        }
+        if (map != null) {
+            val side = maxWidth * options.miniMapSize
+            Image(
+                map.asImageBitmap(), "Mini mapa",
+                Modifier.align(if (corner.top) { if (corner.right) Alignment.TopStart else Alignment.TopEnd } else { if (corner.right) Alignment.BottomStart else Alignment.BottomEnd })
+                    .size(side).border(2.dp, Color.White, RoundedCornerShape(6.dp)),
+            )
+        }
+        if (logo != null) {
+            val lw = maxWidth * options.logoSize
+            Image(
+                logo.asImageBitmap(), "Logo",
+                Modifier.align(if (corner.top && corner.right) Alignment.TopStart else Alignment.TopEnd).width(lw),
+                alpha = options.logoAlpha,
+            )
+        }
+    }
 }
 
 @Composable
-private fun StampPreview(lines: List<String>, o: StampOptions, modifier: Modifier) {
-    val (fg, bg) = when (o.style) {
-        StampStyle.CLASSIC -> Color.White to Color(0x96000000)
-        StampStyle.CONTRAST -> Color.Black to Color(0xEBFFD600)
-        StampStyle.MINIMAL -> Color.White to Color.Transparent
+private fun CompassPreview(heading: Int, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size)) {
+        drawIntoCanvasCompat(this.size.width / 2, heading)
     }
-    Column(modifier.background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-        lines.forEachIndexed { i, l ->
-            Text(l, color = fg, fontSize = if (i == 0) 13.sp else 12.sp, fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-        }
-    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawIntoCanvasCompat(r: Float, heading: Int) {
+    drawContext.canvas.nativeCanvas.let { StampRenderer.drawCompass(it, r, r, r * 0.98f, heading) }
 }
 
 @Composable
 private fun GpsBadge(l: Location?) {
     val (text, color) = when {
         l == null -> "Sem GPS" to ShubColors.Danger
-        !l.hasAccuracy() || l.accuracy > 20 -> "GPS ±${l.accuracy.toInt()} m" to ShubColors.Warn
-        else -> "GPS ±${l.accuracy.toInt()} m" to ShubColors.Ok
+        !l.hasAccuracy() || l.accuracy > 20 -> "±${l.accuracy.toInt()} m" to ShubColors.Warn
+        else -> "±${l.accuracy.toInt()} m" to ShubColors.Ok
     }
     Surface(shape = RoundedCornerShape(50), color = Color(0x99000000)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(9.dp).background(color, CircleShape))
             Spacer(Modifier.width(6.dp))
             Text(text, color = Color.White, style = MaterialTheme.typography.labelMedium)
@@ -351,27 +497,123 @@ private fun GpsBadge(l: Location?) {
 }
 
 @Composable
-private fun RoundIcon(onClick: () -> Unit, size: Int = 48, content: @Composable () -> Unit) {
+private fun RoundIcon(onClick: () -> Unit, size: Int = 44, content: @Composable () -> Unit) {
     Box(Modifier.size(size.dp).background(Color(0x80000000), CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { content() }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StampSettings(o: StampOptions, onChange: (StampOptions) -> Unit, onClose: () -> Unit) {
+private fun NoteDialog(current: String, settings: StampSettings, onDismiss: () -> Unit, onSet: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    var saved by remember { mutableStateOf(settings.savedTexts()) }
+    val importTxt = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { settings.importTexts(uri); saved = settings.savedTexts() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Texto no carimbo") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(text, { text = it.take(240) }, Modifier.fillMaxWidth(), label = { Text("Até 4 linhas") }, minLines = 2, maxLines = 4)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { if (text.isNotBlank()) { settings.addText(text); saved = settings.savedTexts() } }) { Text("Salvar na lista") }
+                    TextButton(onClick = { importTxt.launch(arrayOf("text/plain")) }) { Text("Importar .txt") }
+                }
+                if (saved.isNotEmpty()) Text("Textos salvos", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    saved.forEach { t ->
+                        FilterChip(selected = t == text, onClick = { text = t }, label = { Text(t.lines().first(), maxLines = 1) },
+                            trailingIcon = { Icon(Icons.Filled.Close, "Remover", Modifier.size(16.dp).clickable { settings.removeText(t); saved = settings.savedTexts() }) })
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSet(text.trim()) }) { Text("Usar") } },
+        dismissButton = { TextButton(onClick = { onSet("") }) { Text("Limpar") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StampSettingsDialog(
+    o: StampOptions, settings: StampSettings, hasLogo: Boolean,
+    onChange: (StampOptions) -> Unit, onLogoChanged: () -> Unit, onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val pickLogo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && settings.importLogo(uri)) onLogoChanged()
+    }
+    var prefix by remember { mutableStateOf(o.filePrefix) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Carimbo") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Estilo", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Section("Estilo")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StampStyle.entries.forEach { s -> FilterChip(o.style == s, { onChange(o.copy(style = s)) }, { Text(s.label) }) }
                 }
-                Text("Posição", style = MaterialTheme.typography.titleSmall)
-                StampCorner.entries.forEach { c -> FilterChip(o.corner == c, { onChange(o.copy(corner = c)) }, { Text(c.label) }) }
-                CheckRow("Coordenadas decimais", o.showDecimal) { onChange(o.copy(showDecimal = it)) }
-                CheckRow("Altitude", o.showAltitude) { onChange(o.copy(showAltitude = it)) }
-                CheckRow("Azimute (direção da foto)", o.showHeading) { onChange(o.copy(showHeading = it)) }
-                Text("Data/hora, UTM, precisão do GPS, município e o ativo sempre aparecem.", style = MaterialTheme.typography.bodySmall)
+                Section("Posição")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StampCorner.entries.forEach { c -> FilterChip(o.corner == c, { onChange(o.copy(corner = c)) }, { Text(c.label) }) }
+                }
+                Section("Tamanho do texto")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StampSize.entries.forEach { s -> FilterChip(o.size == s, { onChange(o.copy(size = s)) }, { Text(s.label) }) }
+                }
+                if (o.style != StampStyle.CONTRAST) {
+                    Section("Cor do texto")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StampColor.entries.forEach { c ->
+                            FilterChip(o.color == c, { onChange(o.copy(color = c)) }, { Text(c.label) },
+                                leadingIcon = { Box(Modifier.size(12.dp).background(Color(c.argb), CircleShape).border(1.dp, Color.Gray, CircleShape)) })
+                        }
+                    }
+                }
+                if (o.style == StampStyle.CLASSIC) {
+                    Text("Opacidade do fundo: ${(o.backgroundAlpha * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(o.backgroundAlpha, { onChange(o.copy(backgroundAlpha = it)) }, valueRange = 0f..1f)
+                }
+                Section("Informações")
+                Check("Coordenadas decimais", o.showDecimal) { onChange(o.copy(showDecimal = it)) }
+                Check("Altitude", o.showAltitude) { onChange(o.copy(showAltitude = it)) }
+                Check("Velocidade", o.showSpeed) { onChange(o.copy(showSpeed = it)) }
+                Check("Azimute (texto)", o.showHeading) { onChange(o.copy(showHeading = it)) }
+                Check("Bússola desenhada", o.showCompass) { onChange(o.copy(showCompass = it)) }
+                Check("Número sequencial (próximo: Nº %04d)".format(settings.peekIndex()), o.showIndex) { onChange(o.copy(showIndex = it)) }
+                if (o.showIndex) TextButton(onClick = { settings.resetIndex(); onChange(o.copy()) }) { Text("Reiniciar numeração em 1") }
+
+                Section("Mini mapa (offline, com a rede elétrica)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MiniMapMode.entries.forEach { m -> FilterChip(o.miniMap == m, { onChange(o.copy(miniMap = m)) }, { Text(m.label) }) }
+                }
+                if (o.miniMap != MiniMapMode.OFF) {
+                    Text("Tamanho do mapa: ${(o.miniMapSize * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(o.miniMapSize, { onChange(o.copy(miniMapSize = it)) }, valueRange = 0.2f..0.45f)
+                }
+
+                Section("Logo / marca d'água")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { pickLogo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text(if (hasLogo) "Trocar logo" else "Importar logo")
+                    }
+                    if (hasLogo) TextButton(onClick = { settings.removeLogo(); onLogoChanged() }) { Text("Remover") }
+                }
+                if (hasLogo) {
+                    Check("Mostrar logo", o.showLogo) { onChange(o.copy(showLogo = it)) }
+                    Text("Tamanho do logo: ${(o.logoSize * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(o.logoSize, { onChange(o.copy(logoSize = it)) }, valueRange = 0.08f..0.4f)
+                    Text("Opacidade do logo: ${(o.logoAlpha * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(o.logoAlpha, { onChange(o.copy(logoAlpha = it)) }, valueRange = 0.2f..1f)
+                }
+
+                Section("Câmera e arquivo")
+                Check("Mostrar grade", o.grid) { onChange(o.copy(grid = it)) }
+                Check("Guardar também a foto original (sem carimbo)", o.keepOriginal) { onChange(o.copy(keepOriginal = it)) }
+                OutlinedTextField(prefix, { prefix = it.take(24); onChange(o.copy(filePrefix = prefix.ifBlank { "sHub" })) },
+                    Modifier.fillMaxWidth(), label = { Text("Prefixo do nome do arquivo") }, singleLine = true)
+                Text("Exemplo: " + StampText.fileName(StampData(System.currentTimeMillis(), null, null, null, null, null, null, null, ""), prefix.ifBlank { "sHub" }),
+                    style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Fechar") } },
@@ -379,7 +621,10 @@ private fun StampSettings(o: StampOptions, onChange: (StampOptions) -> Unit, onC
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun Section(title: String) = Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+
+@Composable
+private fun Check(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange)
         Text(label)
@@ -400,3 +645,4 @@ private suspend fun LifecycleCameraController.takePictureSuspend(context: Contex
         override fun onError(exception: ImageCaptureException) = cont.resumeWithException(exception)
     })
 }
+

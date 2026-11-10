@@ -23,6 +23,9 @@ enum class ExportFormat(val label: String, val ext: String, val mime: String) {
 
 /** Exporta os registros de campo para arquivos abertos em qualquer GIS/planilha e compartilha sem internet. */
 object Exporter {
+    /** BOM UTF-8: faz o Excel abrir o CSV com acentos corretos. */
+    private val BOM = Char(0xFEFF).toString()
+
     private fun iso(t: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT).apply { timeZone = TimeZone.getDefault() }.format(Date(t))
 
     private fun geometry(r: FieldRecord): JSONObject? = r.geometryJson?.let { JSONObject(it) }
@@ -92,7 +95,7 @@ object Exporter {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.ROOT).format(Date())
         val files = formats.map { f ->
             File(dir, "sHub_registros_$stamp.${f.ext}").apply {
-                writeText(when (f) { ExportFormat.GEOJSON -> geoJson(records); ExportFormat.KML -> kml(records); ExportFormat.CSV -> "﻿" + csv(records) })
+                writeText(when (f) { ExportFormat.GEOJSON -> geoJson(records); ExportFormat.KML -> kml(records); ExportFormat.CSV -> BOM + csv(records) })
             }
         }
         val authority = context.packageName + ".files"
