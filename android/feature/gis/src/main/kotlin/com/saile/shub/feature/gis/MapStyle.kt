@@ -175,7 +175,7 @@ object MapStyle {
                 "circle-radius", zoomInterp(15, 1.6, 19, 7.0),
                 "circle-opacity", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0.55,17,0.95]"),
                 "circle-stroke-opacity", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0.3,17,1]"),
-                "circle-color", JSONArray("[\"match\",[\"get\",\"s\"],\"READ\",\"#22C55E\",\"ABSENT\",\"#94A3B8\",\"ISSUE\",\"#EF4444\",\"SKIPPED\",\"#64748B\",\"#FBBF24\"]"),
+                "circle-color", "#FBBF24",
                 "circle-stroke-color", "#3b2a00", "circle-stroke-width", 1,
             )))
         l.put(layer(L_UC_LABEL, "symbol", SRC_UCS, minzoom = 17.0,

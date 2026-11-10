@@ -57,11 +57,6 @@ class PackagesTest {
     }
 
     @Test
-    fun `natural order for books and routes`() {
-        assertEquals(listOf("2", "10", "11", "A"), listOf("11", "A", "10", "2").sortedWith(ClientsDb.naturalOrder))
-    }
-
-    @Test
     fun `sha256 of file`() {
         val f = Files.createTempFile("x", ".bin").toFile().apply { writeText("abc"); deleteOnExit() }
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", PackageSync.sha256(f))

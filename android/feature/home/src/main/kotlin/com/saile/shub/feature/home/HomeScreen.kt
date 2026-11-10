@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +42,7 @@ import com.saile.shub.core.designsystem.StatusPill
 import com.saile.shub.data.packages.ActiveRegion
 import com.saile.shub.data.packages.PackageKind
 
-enum class Tool { GIS, ROUTE, CAMERA }
+enum class Tool { GIS, CAMERA }
 
 /** Resumo para a tela inicial (vem do SyncManager, sem acoplar os módulos). */
 data class HomeStatus(
@@ -92,15 +91,10 @@ fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, on
         }
 
         ToolTile(
-            "sGis", "Mapa da rede elétrica, satélite, busca de UC, medidor, cliente e ativos, medições e anomalias.",
+            "sGis", "Mapa da rede elétrica e satélite; busca de UC, medidor, cliente, ativo e coordenada; medições e anomalias.",
             Icons.Filled.Map, ShubColors.Gis, enabled = region?.network != null || region?.basemap != null,
             disabledHint = "Requer os dados da região",
         ) { onOpen(Tool.GIS) }
-        ToolTile(
-            "sRota", "Rotas de leitura: UCs na sequência, mapa, navegação e marcação de situação.",
-            Icons.Filled.Route, ShubColors.Route, enabled = region?.clients != null,
-            disabledHint = "Requer a base de clientes",
-        ) { onOpen(Tool.ROUTE) }
         ToolTile(
             "sFoto", "Câmera com carimbo: data e hora, coordenadas UTM, município, azimute e identificação do ativo.",
             Icons.Filled.CameraAlt, ShubColors.Camera, enabled = true,

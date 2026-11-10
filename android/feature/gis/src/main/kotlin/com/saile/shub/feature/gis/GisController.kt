@@ -262,8 +262,7 @@ class GisController(
         attributes = buildList {
             add("Cliente" to u.cliente)
             if (u.medidor.isNotBlank()) add("Medidor" to u.medidor)
-            add("Livro / rota" to "${u.livro} / ${u.rota}")
-            add("Sequência" to u.seq.toString())
+            if (u.livro.isNotBlank()) add("Livro / rota" to "${u.livro} / ${u.rota}")
             if (u.conta.isNotBlank()) add("Conta" to u.conta)
             u.precisao?.let { add("Precisão da coordenada" to "%.0f m".format(it)) }
             if (u.lat == null) add("Coordenada" to "Sem coordenada cadastrada")

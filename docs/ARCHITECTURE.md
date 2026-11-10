@@ -7,11 +7,10 @@
 :feature:home        hub: prontidão offline, atalhos das ferramentas
 :feature:sync        SyncManager, SyncService (foreground dataSync), ativação, atualização do app
 :feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime)
-:feature:route       sRota
 :feature:camera      sFoto (CameraX)
 :data:device         identidade (Android Keystore), HTTP só no Wi-Fi, GPS e bússola
 :data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
-:data:field          field.db (Room): anomalias, visitas de rota, metadados de fotos; envio em lote
+:data:field          field.db (Room): anomalias e metadados de fotos; envio em lote
 :core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
 :core:common         formatação pt-BR (JVM puro)
 :core:designsystem   tema escuro de alto contraste, componentes com área de toque de luva (56 dp)
@@ -27,7 +26,7 @@ Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brut
 | Arquivo | Conteúdo | Índices |
 |---|---|---|
 | `rede_<uf>.sqlite` | camadas e elementos; geometria em formato binário próprio; atributos em array alinhado a `layer.columns` | R*Tree por camada (`rtree_<id>`), FTS4 sem conteúdo |
-| `clientes_<uf>.sqlite` | UCs (1 por UC/rota), resumo de rotas | FTS4; (livro, rota, seq); cdc; medidor; (lon, lat) |
+| `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
 | `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
 | `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 | — |
 | `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP) | — |
@@ -48,7 +47,7 @@ e FTS3/4/5, ~1,9 MB por ABI): mesmo comportamento em qualquer aparelho. O `field
 
 A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs), com coordenadas diferentes
 (média ~500 m de diferença). O pipeline mantém 1 por (livro, rota, CDC): a coordenada de **melhor precisão** e a
-**menor conta** (posição mais cedo na sequência). As visitas no app usam o CDC como chave, que não muda entre versões do pacote.
+**menor conta** (posição mais cedo na sequência).
 
 ## Sincronização (só Wi-Fi)
 

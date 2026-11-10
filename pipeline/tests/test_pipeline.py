@@ -94,7 +94,8 @@ def test_clients_build(tmp_path):
     ]), encoding="utf-8")
     out = tmp_path / "clientes_xx.sqlite"
     st = clients.build(src, out, log=lambda *_: None)
-    assert st == {"ucs": 3, "routes": 2, "books": 1, "without_coords": 1, "merged_duplicates": 2}
+    assert st == {"ucs": 3, "without_coords": 1, "merged_duplicates": 2}
+    assert sqlite3.connect(out).execute("SELECT count(*) FROM sqlite_master WHERE name = 'route'").fetchone() == (0,)
     db = sqlite3.connect(out)
     seq = db.execute("SELECT cdc FROM uc WHERE livro='11' AND rota='20' ORDER BY seq").fetchall()
     assert seq == [("101",), ("100",)], "ordem de leitura pela conta"

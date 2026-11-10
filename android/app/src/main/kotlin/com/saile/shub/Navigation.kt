@@ -20,7 +20,6 @@ import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
-import com.saile.shub.feature.route.RouteScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
 import com.saile.shub.feature.sync.EnrollScreen
@@ -31,7 +30,6 @@ sealed interface Screen {
     data object Sync : Screen
     data class Enroll(val code: String) : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
-    data object Route : Screen
     data class Camera(val code: String? = null, val layer: String? = null) : Screen
 }
 
@@ -70,7 +68,6 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         nav.push(
                             when (it) {
                                 Tool.GIS -> Screen.Gis()
-                                Tool.ROUTE -> Screen.Route
                                 Tool.CAMERA -> Screen.Camera()
                             }
                         )
@@ -87,13 +84,6 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                     if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
                         region = r, field = container.field, focus = screen.focus, onBack = { nav.pop() },
                         onPhoto = { code, layer -> nav.push(Screen.Camera(code, layer)) },
-                    )
-                }
-                Screen.Route -> {
-                    val clients = region?.clients
-                    if (clients == null) LaunchedEffect(Unit) { nav.pop() } else RouteScreen(
-                        clients = clients, field = container.field, onBack = { nav.pop() },
-                        onOpenMap = { lat, lon, title -> nav.push(Screen.Gis(GisFocus(lat, lon, title))) },
                     )
                 }
                 is Screen.Camera -> CameraScreen(

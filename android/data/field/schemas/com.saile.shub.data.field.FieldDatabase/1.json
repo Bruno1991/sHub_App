@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "226c021c6cdaef63a57a0b975f214005",
+    "identityHash": "dd3f7f5042fcfdf538876b35237500a2",
     "entities": [
       {
         "tableName": "field_record",
@@ -108,76 +108,12 @@
           }
         ],
         "foreignKeys": []
-      },
-      {
-        "tableName": "route_visit",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`livro` TEXT NOT NULL, `rota` TEXT NOT NULL, `cdc` TEXT NOT NULL, `status` TEXT NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `lat` REAL, `lon` REAL, PRIMARY KEY(`livro`, `rota`, `cdc`))",
-        "fields": [
-          {
-            "fieldPath": "livro",
-            "columnName": "livro",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "rota",
-            "columnName": "rota",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "cdc",
-            "columnName": "cdc",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "status",
-            "columnName": "status",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "note",
-            "columnName": "note",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "at",
-            "columnName": "at",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lat",
-            "columnName": "lat",
-            "affinity": "REAL",
-            "notNull": false
-          },
-          {
-            "fieldPath": "lon",
-            "columnName": "lon",
-            "affinity": "REAL",
-            "notNull": false
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "livro",
-            "rota",
-            "cdc"
-          ]
-        },
-        "indices": [],
-        "foreignKeys": []
       }
     ],
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '226c021c6cdaef63a57a0b975f214005')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dd3f7f5042fcfdf538876b35237500a2')"
     ]
   }
 }

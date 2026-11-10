@@ -1,10 +1,9 @@
-"""Base de clientes (JSON) → clientes_<uf>.sqlite (busca FTS4 + rotas de leitura).
+"""Base de clientes (JSON) → clientes_<uf>.sqlite (busca de UC/medidor/cliente e UCs no mapa do sGis).
 
 Tabelas:
   uc(id, cdc, cliente, medidor, livro, rota, conta, seq, lat, lon, precisao)
-  route(livro, rota, total, with_coords, min_lon, min_lat, max_lon, max_lat)   -- resumo para o sRota
   uc_fts(cdc, medidor, cliente)  contentless, docid = uc.id
-`seq` = ordem dentro da rota (pela conta, que segue a sequência de leitura).
+`seq` = posição dentro do livro/rota pela conta (informativo).
 """
 from __future__ import annotations
 
@@ -66,8 +65,6 @@ def build(src: Path, out: Path, log=print) -> dict:
     db.executescript("""
         CREATE TABLE uc(id INTEGER PRIMARY KEY, cdc TEXT, cliente TEXT, medidor TEXT, livro TEXT, rota TEXT,
                         conta TEXT, seq INTEGER, lat REAL, lon REAL, precisao REAL);
-        CREATE TABLE route(livro TEXT, rota TEXT, total INTEGER, with_coords INTEGER,
-                           min_lon REAL, min_lat REAL, max_lon REAL, max_lat REAL, PRIMARY KEY (livro, rota));
         CREATE VIRTUAL TABLE uc_fts USING fts4(content="", cdc, medidor, cliente);
     """)
     groups: dict[tuple[str, str], list[dict]] = {}
@@ -76,33 +73,24 @@ def build(src: Path, out: Path, log=print) -> dict:
         groups.setdefault(key, []).append(r)
 
     uid = 0
-    rows, fts, routes = [], [], []
+    rows, fts = [], []
     merged_total = 0
     for (livro, rota), items in sorted(groups.items(), key=lambda kv: (_conta_key(kv[0][0]), _conta_key(kv[0][1]))):
         items, merged = _merge_duplicates(items)
         merged_total += merged
         items.sort(key=lambda r: _conta_key(r.get("CONTA")))
-        lons, lats = [], []
         for seq, r in enumerate(items, start=1):
             uid += 1
             lat, lon = _coord(r)
-            if lat is not None:
-                lats.append(lat); lons.append(lon)
             cdc, cli, med = (str(r.get(k) or "").strip() for k in ("CDC", "CLIENTE", "MEDIDOR"))
             rows.append((uid, cdc, cli, med, livro, rota, str(r.get("CONTA") or "").strip(), seq, lat, lon, _precision(r)))
             fts.append((uid, normalize(cdc), normalize(med), normalize(cli)))
-        routes.append((livro, rota, len(items), len(lats),
-                       min(lons) if lons else None, min(lats) if lats else None,
-                       max(lons) if lons else None, max(lats) if lats else None))
     db.executemany("INSERT INTO uc VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.executemany("INSERT INTO uc_fts(docid, cdc, medidor, cliente) VALUES (?,?,?,?)", fts)
-    db.executemany("INSERT INTO route VALUES (?,?,?,?,?,?,?,?)", routes)
-    db.execute("CREATE INDEX uc_route ON uc(livro, rota, seq)")
     db.execute("CREATE INDEX uc_cdc ON uc(cdc)")
     db.execute("CREATE INDEX uc_medidor ON uc(medidor)")
     db.execute("CREATE INDEX uc_lonlat ON uc(lon, lat)")
-    stats = {"ucs": len(rows), "routes": len(routes), "books": len({r[0] for r in routes}),
-             "without_coords": sum(1 for r in rows if r[8] is None), "merged_duplicates": merged_total}
+    stats = {"ucs": len(rows), "without_coords": sum(1 for r in rows if r[8] is None), "merged_duplicates": merged_total}
     finish_db(db)
     log(f"  clientes: {stats}")
     return stats

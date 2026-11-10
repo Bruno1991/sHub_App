@@ -2,7 +2,6 @@ package com.saile.shub.feature.gis
 
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.field.FieldRecord
-import com.saile.shub.data.field.RouteVisit
 import com.saile.shub.data.packages.NetworkFeature
 import com.saile.shub.data.packages.NetworkLayer
 import com.saile.shub.data.packages.Uc
@@ -28,7 +27,7 @@ internal object GeoJson {
         }
     }
 
-    fun ucs(ucs: List<Uc>, visits: Map<String, RouteVisit> = emptyMap()): String = collection { sb ->
+    fun ucs(ucs: List<Uc>): String = collection { sb ->
         var first = true
         for (u in ucs) {
             val lat = u.lat ?: continue
@@ -37,7 +36,6 @@ internal object GeoJson {
             first = false
             sb.append("{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[").num(lon).append(',').num(lat)
                 .append("]},\"properties\":{\"u\":").append(u.id).append(",\"l\":").str(u.cdc)
-            visits[u.cdc]?.let { sb.append(",\"s\":").str(it.status.name) }
             sb.append("}}")
         }
     }

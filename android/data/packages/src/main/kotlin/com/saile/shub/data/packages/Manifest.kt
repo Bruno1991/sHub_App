@@ -8,7 +8,7 @@ import java.util.Base64
 
 enum class PackageKind(val code: String, val title: String) {
     NETWORK("network", "Rede elétrica"),
-    CLIENTS("clients", "Clientes e rotas"),
+    CLIENTS("clients", "Clientes (UCs)"),
     MUNICIPALITIES("municipalities", "Municípios"),
     BASEMAP("basemap", "Mapa padrão"),
     SATELLITE("satellite", "Mapa satélite");

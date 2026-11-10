@@ -23,7 +23,6 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sGis: busca por prefixo de código ("cfca600") e voo até o resultado | ✅ |
 | sGis: híbrido (Sentinel-2 + vias + rede) | ✅ (10 m/pixel: borrado em zoom de rua, limitação da imagem) |
 | sGis: anomalia registrada no outbox | ✅ |
-| sRota: livros → rotas → UCs; marcar "Lida"; avanço automático | ✅ |
 | sFoto: carimbo com município offline, UTM, altitude, ±GPS, azimute | ✅ 3000×4000, EXIF conferido |
 
 Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (agora SQLite embutido); UCs
@@ -35,4 +34,4 @@ vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás 
 - Fluxo ponta a ponta com o servidor (convite → ativação → download no Wi-Fi → envio de registros → atualização
   do app): depende do deploy do Worker v4.
 - APK de release no aparelho (o debug foi validado; o release com R8 compila).
-- Uso real em campo (sol forte, luvas, rota completa) e consumo de bateria.
+- Uso real em campo (sol forte, luvas) e consumo de bateria.

@@ -20,4 +20,4 @@ rootProject.name = "sHub"
 include(":app")
 include(":core:common", ":core:geo", ":core:designsystem")
 include(":data:device", ":data:packages", ":data:field")
-include(":feature:home", ":feature:gis", ":feature:route", ":feature:camera", ":feature:sync")
+include(":feature:home", ":feature:gis", ":feature:camera", ":feature:sync")

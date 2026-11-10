@@ -5,7 +5,6 @@ Ferramentas de campo para eletricistas, **100% offline**. Dados e app são atual
 | Ferramenta | Para quê |
 |---|---|
 | **sGis** | Mapa offline (padrão, satélite, híbrido) com a rede elétrica: identificar ativo, buscar UC/medidor/cliente/código/coordenada, GPS com linha-guia, medir distância/área, registrar anomalias. |
-| **sRota** | Rotas de leitura: livro → rota → UCs na sequência, marcação (lida, ausente, ocorrência, pulada), próxima pendente e mais próxima pelo GPS. |
 | **sFoto** | Câmera com carimbo gravado na foto: data/hora, UTM SIRGAS 2000, altitude, precisão, azimute, município (IBGE), ativo/UC e observação; EXIF com GPS. |
 
 ## Como funciona
