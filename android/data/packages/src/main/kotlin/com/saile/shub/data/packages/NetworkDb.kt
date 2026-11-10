@@ -1,6 +1,5 @@
 package com.saile.shub.data.packages
 
-import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import java.io.Closeable
 import java.io.File
@@ -20,17 +19,13 @@ data class FeatureDetail(val feature: NetworkFeature, val layer: NetworkLayer, v
 
 data class Viewport(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double)
 
-/** Leitura somente da rede elétrica (rede_<uf>.sqlite). Thread-safe para leitura. */
+/** Leitura da rede elétrica (rede_<uf>.sqlite). Thread-safe. */
 class NetworkDb(file: File) : Closeable {
-    private val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+    private val db = ReadOnlyDb(file)
 
-    val layers: List<NetworkLayer> = db.rawQuery("SELECT id, name, kind, geom_type, count, min_zoom, color, columns FROM layer ORDER BY min_zoom, id", null).use { c ->
-        buildList {
-            while (c.moveToNext()) {
-                val cols = JSONArray(c.getString(7) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
-                add(NetworkLayer(c.getInt(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4), c.getDouble(5), c.getString(6), cols))
-            }
-        }
+    val layers: List<NetworkLayer> = db.query("SELECT id, name, kind, geom_type, count, min_zoom, color, columns FROM layer ORDER BY min_zoom, id") { r ->
+        val cols = JSONArray(r.textOrNull(7) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+        NetworkLayer(r.int(0), r.text(1), r.text(2), r.text(3), r.long(4), r.double(5), r.text(6), cols)
     }
     private val byId = layers.associateBy { it.id }
 
@@ -42,32 +37,24 @@ class NetworkDb(file: File) : Closeable {
         val out = ArrayList<NetworkFeature>()
         for (layer in layers) {
             if (layer.id !in enabled || zoom < layer.minZoom || cancelled()) continue
-            db.rawQuery(
+            out += db.query(
                 "SELECT f.id, f.kind, f.code, f.label, f.lon, f.lat, f.geom FROM rtree_${layer.id} r JOIN feature f ON f.id = r.id " +
                     "WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ? LIMIT $limitPerLayer",
-                arrayOf(v.maxLon.toString(), v.minLon.toString(), v.maxLat.toString(), v.minLat.toString())
-            ).use { c ->
-                while (c.moveToNext()) {
-                    out += NetworkFeature(
-                        c.getLong(0), layer.id, c.getString(1), c.getString(2), c.getString(3) ?: "",
-                        c.getDouble(4), c.getDouble(5), c.getBlob(6)?.let(Codec::decodeParts)
-                    )
-                }
+                v.maxLon, v.minLon, v.maxLat, v.minLat,
+            ) { r ->
+                NetworkFeature(r.long(0), layer.id, r.text(1), r.textOrNull(2), r.text(3), r.double(4), r.double(5), r.blobOrNull(6)?.let(Codec::decodeParts))
             }
         }
         return out
     }
 
-    fun detail(id: Long): FeatureDetail? = db.rawQuery(
-        "SELECT id, layer_id, kind, code, label, lon, lat, geom, props FROM feature WHERE id = ?", arrayOf(id.toString())
-    ).use { c ->
-        if (!c.moveToFirst()) return null
-        val layer = byId[c.getInt(1)] ?: return null
-        val f = NetworkFeature(c.getLong(0), layer.id, c.getString(2), c.getString(3), c.getString(4) ?: "", c.getDouble(5), c.getDouble(6), c.getBlob(7)?.let(Codec::decodeParts))
-        val values = JSONArray(c.getString(8) ?: "[]")
+    fun detail(id: Long): FeatureDetail? = db.firstOf("SELECT id, layer_id, kind, code, label, lon, lat, geom, props FROM feature WHERE id = ?", id) { r ->
+        val layer = byId[r.int(1)] ?: return@firstOf null
+        val f = NetworkFeature(r.long(0), layer.id, r.text(2), r.textOrNull(3), r.text(4), r.double(5), r.double(6), r.blobOrNull(7)?.let(Codec::decodeParts))
+        val values = JSONArray(r.textOrNull(8) ?: "[]")
         val attrs = layer.columns.indices.mapNotNull { i ->
             val v = values.opt(i)?.toString()?.trim()
-            if (v.isNullOrEmpty() || v == "null") null else readableKey(layer.columns[i]) to v
+            if (v.isNullOrEmpty() || v == "null" || layer.columns[i] in HIDDEN) null else readableKey(layer.columns[i]) to v
         }
         FeatureDetail(f, layer, attrs)
     }
@@ -75,12 +62,13 @@ class NetworkDb(file: File) : Closeable {
     /** Busca por código de ativo (prefixo, sem acento). */
     fun search(text: String, limit: Int = 30): List<NetworkFeature> {
         val q = Codec.ftsQuery(text) ?: return emptyList()
-        return db.rawQuery(
+        return db.query(
             "SELECT f.id, f.layer_id, f.kind, f.code, f.label, f.lon, f.lat FROM feature_fts JOIN feature f ON f.id = feature_fts.docid " +
-                "WHERE feature_fts MATCH ? LIMIT $limit", arrayOf(q)
-        ).use { c ->
-            buildList { while (c.moveToNext()) add(NetworkFeature(c.getLong(0), c.getInt(1), c.getString(2), c.getString(3), c.getString(4) ?: "", c.getDouble(5), c.getDouble(6), null)) }
-        }
+                "WHERE feature_fts MATCH ? LIMIT ${limit * 8}", q,
+        ) { r -> NetworkFeature(r.long(0), r.int(1), r.text(2), r.textOrNull(3), r.text(4), r.double(5), r.double(6), null) }
+            // mais curtos (mais parecidos com o digitado) primeiro, depois em ordem alfabética
+            .sortedWith(compareBy<NetworkFeature> { it.label.length }.thenBy { it.label })
+            .take(limit)
     }
 
     fun layer(id: Int) = byId[id]
@@ -88,7 +76,36 @@ class NetworkDb(file: File) : Closeable {
     override fun close() = db.close()
 
     companion object {
-        /** "TENSÃO_PRI" → "Tensão pri"; "NUMERO_OPERATIVO" → "Numero operativo". */
-        fun readableKey(k: String): String = k.replace('_', ' ').trim().lowercase().replaceFirstChar { it.uppercase() }
+        /** Nomes de coluna da origem (DBF, truncados em 10 letras) → rótulos legíveis em português. */
+        private val LABELS = mapOf(
+            "ID" to "ID", "ASSET_ID" to "ID do ativo", "COD_ID" to "Código", "SOURCE_ID" to "ID de origem", "ODI" to "ODI",
+            "NAME" to "Nome", "NAME_2" to "Nome (2)", "NAME_CONCA" to "Nome completo", "ALIAS" to "Apelido", "ALIAS_DESC" to "Descrição",
+            "NUMBER" to "Número", "NUMERO_OPERATIVO" to "Número operativo", "SIGLA_DA_S" to "Sigla da subestação",
+            "OWNER_TYPE" to "Proprietário", "OWNER_NAME" to "Empresa/regional", "COMPANY_AM" to "Empresa",
+            "DATE_INSTA" to "Data de instalação", "DATE_ACQUI" to "Data de aquisição", "DATE_MANUF" to "Data de fabricação",
+            "MANUFACTUR" to "Fabricante", "MANUFACT1" to "Fabricante (2)", "MATERIAL" to "Material", "MATERIAL_1" to "Material (2)",
+            "USAGE" to "Uso", "USE" to "Uso", "TYPE" to "Tipo", "CLASS" to "Classe", "SIZE" to "Tamanho", "WEIGHT" to "Peso",
+            "ALTURA" to "Altura", "CARREGAMEN" to "Carregamento", "ESFORÇO" to "Esforço", "RATED_STRE" to "Esforço nominal",
+            "CIRCUIT_ID" to "Circuito", "CIRCUIT_2" to "Circuito (2)", "CIRCUITO" to "Circuito", "NETWORK_TY" to "Tipo de rede",
+            "NOMINAL_VO" to "Tensão nominal", "TENSÃO_PRI" to "Tensão primária", "TENSÃO_SEC" to "Tensão secundária",
+            "FASEAMENTO" to "Faseamento", "QTDFASES" to "Nº de fases", "BITOLA" to "Bitola", "FORMAÇÃO" to "Formação",
+            "STRANDING" to "Encordoamento", "SPEC_NAME" to "Especificação", "SPEC_NAME_" to "Especificação (2)", "SPECIFICAT" to "Especificação",
+            "NOME_ESPEC" to "Especificação", "KVA" to "Potência (kVA)", "POTÊNCIA" to "Potência", "Potência" to "Potência",
+            "TIPOUNIDADE" to "Tipo de unidade", "CAPACITANC" to "Capacitância", "IMPEDÂNCIA" to "Impedância",
+            "RESISTANCE" to "Resistência", "RESISTAN1" to "Resistência (2)", "BANK_CONFI" to "Configuração do banco",
+            "CONFIGURAT" to "Configuração", "LOAD_SID1" to "Lado da carga", "STYLE_SUBC" to "Estado/estilo", "STYLE_SUBC_2" to "Estado/estilo (2)",
+            "OPERATING_" to "Estado operativo", "SCADA_TYPE" to "Telecomando (SCADA)", "GROUNDED_I" to "Aterrado",
+            "ELECTRIC_F" to "Função elétrica", "MINIMUM_BE" to "Raio mínimo", "ABRIGADA" to "Abrigada", "POSICIONAM" to "Posicionamento",
+            "QUANTIDADE" to "Quantidade", "CÓDIGO_DO_" to "Código da estrutura", "NÚMERO_DE_" to "Número de série",
+            "TIPO_DA_TO" to "Tipo de torre", "TIPO_DE_BA" to "Tipo de base", "TIPO_DE_CA" to "Tipo de cabo",
+            "TIPO_DE_ES" to "Tipo de estrutura", "TIPO_DE_IS" to "Tipo de isolador", "TIPO_DE_PO" to "Tipo de poste",
+            "TUC_TI_CM_" to "TUC/TI", "CM" to "CM", "COORDENADA" to "Coordenada", "REMARKS" to "Observações",
+        )
+
+        /** Colunas internas de migração, sem utilidade em campo. */
+        private val HIDDEN = setOf("ATOS_MIG1", "ATOS_MIG2", "ATOS_MIG3", "ATOS_MIGRA")
+
+        /** Rótulo conhecido ou, na falta, "NUMERO_OPERATIVO" → "Numero operativo". */
+        fun readableKey(k: String): String = LABELS[k] ?: k.replace('_', ' ').trim().lowercase().replaceFirstChar { it.uppercase() }
     }
 }

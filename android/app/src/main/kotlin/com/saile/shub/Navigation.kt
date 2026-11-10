@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.saile.shub.core.designsystem.SectionCard
 import com.saile.shub.core.designsystem.ShubScreen
+import com.saile.shub.feature.gis.GisFocus
+import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
@@ -30,6 +32,7 @@ sealed interface Screen {
     data object Sync : Screen
     data class Enroll(val code: String) : Screen
     data class ToolScreen(val tool: Tool) : Screen
+    data class Gis(val focus: GisFocus? = null) : Screen
 }
 
 /** Navegação simples por pilha (poucas telas, sem dependência extra). */
@@ -63,13 +66,20 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
                     ),
                     appVersion = version,
-                    onOpen = { nav.push(Screen.ToolScreen(it)) },
+                    onOpen = { nav.push(if (it == Tool.GIS) Screen.Gis() else Screen.ToolScreen(it)) },
                     onSync = { nav.push(Screen.Sync) },
                 )
                 Screen.Sync -> SyncScreen(container.sync, version) { nav.pop() }
                 is Screen.Enroll -> EnrollScreen(container.sync, screen.code) {
                     nav.pop()
                     nav.push(Screen.Sync)
+                }
+                is Screen.Gis -> {
+                    val r = region
+                    if (r == null) nav.pop() else GisScreen(
+                        region = r, field = container.field, focus = screen.focus, onBack = { nav.pop() },
+                        onPhoto = { _, _ -> nav.push(Screen.ToolScreen(Tool.CAMERA)) },
+                    )
                 }
                 is Screen.ToolScreen -> ShubScreen(screen.tool.name, onBack = { nav.pop() }) {
                     SectionCard { Text("Em construção.") }

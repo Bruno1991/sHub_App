@@ -10,4 +10,5 @@ dependencies {
     implementation(project(":core:geo"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.androidx.sqlite.bundled)
 }

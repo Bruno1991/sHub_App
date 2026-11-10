@@ -90,6 +90,7 @@ dependencies {
     implementation(project(":data:field"))
     implementation(project(":feature:home"))
     implementation(project(":feature:sync"))
+    implementation(project(":feature:gis"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -70,6 +70,8 @@ class PackagesTest {
 
     @Test
     fun `readable attribute keys`() {
-        assertEquals("Numero operativo", NetworkDb.readableKey("NUMERO_OPERATIVO"))
+        assertEquals("Número operativo", NetworkDb.readableKey("NUMERO_OPERATIVO"))
+        assertEquals("Data de instalação", NetworkDb.readableKey("DATE_INSTA"))
+        assertEquals("Campo novo", NetworkDb.readableKey("CAMPO_NOVO"))
     }
 }
