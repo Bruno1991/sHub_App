@@ -21,15 +21,14 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sGis: rede no zoom de rua (MT, BT, postes, trafos, chaves) e UCs | ✅ |
 | sGis: identificar transformador (atributos legíveis), UC, poste | ✅ |
 | sGis: busca por prefixo de código ("cfca600") e voo até o resultado | ✅ |
-| sGis: híbrido (Sentinel-2 + vias + rede) | ✅ (10 m/pixel: borrado em zoom de rua, limitação da imagem) |
-| sGis: anomalia registrada no outbox | ✅ |
-| sFoto: carimbo com município offline, UTM, altitude, ±GPS, azimute | ✅ 3000×4000, EXIF conferido |
-| sGis: coleta de ponto com encaixe no poste + formulário | ✅ vértice exatamente sobre o poste (id 340573) |
-| sGis: rastro GPS em segundo plano, retomado após reinstalação, salvo simplificado | ✅ 14 pontos → linha de 2 vértices, serviço `location` encerrado |
 | sGis: painel de posicionamento | ✅ ±4,4 m H / ±4,3 m V, 21 de 40 satélites |
-| sGis: lista de registros e exportação GeoJSON/KML/CSV | ✅ 3 arquivos gerados, compartilhar aberto (nada enviado) |
-| sFoto: mini mapa offline com a rede, bússola, cone de direção | ✅ na foto final 3000×4000 |
-| sFoto: carimbar foto da galeria | ✅ pede confirmação antes de usar o GPS atual |
+| sGis (10/11): ícones e cores do sGis original, sem UCs no mapa, barra de escala | ✅ |
+| sGis (10/11): Camadas → abas Mapas (Padrão/Satélite) e Elementos GPKG (marcar/desmarcar) | ✅ |
+| sGis (10/11): elemento mostra só dados do banco + Copiar info + Ir até | ✅ chave CACFU02181 |
+| sGis (10/11): toque longo mostra UTM uma única vez | ✅ |
+| sFoto (10/11, porte do original): carimbo com ícones, cor e posição, EXIF | ✅ |
+| sFoto (10/11): resolução máxima 4:3 após trocar o controlador por casos de uso diretos | ⬜ aguardando conferência |
+| sFoto (10/11): vídeo com carimbo e áudio | ⬜ |
 
 Problemas encontrados no aparelho e corrigidos (10/11): registro coletado invisível com a camada "Meus registros"
 desligada (agora religa ao salvar); "Voltar" fechava o sGis com painel aberto; contador do rastro zerava após

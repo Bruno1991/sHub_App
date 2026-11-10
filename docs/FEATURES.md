@@ -1,66 +1,37 @@
-# Funções: referências × sHub
+# Funções do sHub
 
-Inventário funcional feito a partir dos apps de referência (telas, textos e configurações do QField e do Timestamp Camera).
-**Nenhum código, imagem ou layout desses apps foi copiado**: as funções foram reescritas do zero.
-
-Diferenciais do sHub (o que os dois não têm):
-- **Busca de UC, medidor, cliente e ativo da rede**, offline, sem acento e por prefixo.
-- **Satélite offline** (Sentinel-2 em PMTiles) com a rede por cima e opacidade ajustável.
-- **Mini mapa no carimbo da foto com a rede elétrica**: poste, trafo, chave e vão perto de onde a foto foi tirada, com o cone de direção da câmera.
-- Município offline (malha IBGE) e UTM SIRGAS 2000 em tudo.
+O sHub é único e objetivo: **localizar elementos da rede elétrica e clientes, mostrar suas informações e gerar rota
+no Google Maps**, além da câmera de campo sFoto. Tudo offline; atualização só no Wi-Fi.
 
 Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não feito.
 
-## sGis × QField
+## sGis
 
-| Função (QField) | sHub | Observação |
+| Função | Estado | Observação |
 |---|---|---|
-| Mapa base offline | ✅ | padrão (OSM/Protomaps), satélite e híbrido |
-| Camadas: ligar/desligar, legenda por cor | ✅ | rede por camada, UCs, meus registros; opacidade do satélite |
-| Identificar elemento e ver atributos | ✅ | rótulos em português; equipamento ganha do poste no toque |
-| Busca (localizador) | ✅ | UC, medidor, cliente, código de ativo, coordenada (UTM/decimal/GMS) e favoritos |
-| Posição GPS e seguir | ✅ | |
-| Painel de posicionamento | ✅ | UTM/GMS, altitude, precisão H e V, velocidade, rumo, satélites em uso/visíveis |
-| Rastro GPS (tracking) | ✅ | serviço em primeiro plano, filtro de precisão (30 m) e de passo (3 m/30 s), continua com a tela desligada e após reinício do app |
-| Medir distância e área | ✅ | |
-| Coletar ponto, linha e área | ✅ | vértice na mira ou no GPS |
-| Encaixe (snapping) | ✅ | encaixa em poste/trafo/chave da rede (raio ~16 dp) |
-| Formulário de atributos | 🟡 | categorias + descrição fixas; anomalia com tipo e gravidade. Formulário configurável por camada: ⬜ |
-| Editar / excluir feição | 🟡 | edita título e observação e exclui enquanto não enviado. Editar vértices (reshape/split/anel): ⬜ |
-| Fotos anexadas | ✅ | foto pelo sFoto com o código do registro; botão "Fotos (n)" |
-| Favoritos (bookmarks) | ✅ | |
-| Barra de escala | ✅ | |
-| Exportar dados | ✅ | GeoJSON, KML e CSV (com UTM e WKT) pelo compartilhar do Android |
-| Sincronização | ✅ | só Wi-Fi, pelo Worker (QFieldCloud não se aplica) |
-| GNSS externo (Bluetooth/TCP/UDP/serial) | ⬜ | próximo passo útil para precisão submétrica |
-| Navegação até ponto | 🟡 | linha-guia (distância e rumo) e abrir no app de navegação; modo "stakeout" dedicado: ⬜ |
-| Perfil de elevação | ⬜ | precisa de modelo de terreno (MDT) no pacote |
-| Operações COGO (ponto por distância/azimute) | ⬜ | |
-| Impressão / layout em PDF | ⬜ | |
-| Abrir projetos/camadas do usuário (GPKG, SHP) | ⬜ | hoje só o pacote da região |
+| Mapa base offline: Padrão e Satélite | ✅ | botão de camadas → aba **Mapas** |
+| Elementos da rede (GPKG) com ícones e cores do sGis original | ✅ | aba **Elementos GPKG**: marcar/desmarcar cada camada, com ícone, quantidade e zoom mínimo |
+| Clientes no mapa | ✅ | **só o cliente pesquisado** aparece; nenhuma UC é desenhada por padrão |
+| Busca: UC, medidor, cliente, código de ativo, coordenada (UTM/decimal/GMS) | ✅ | offline, sem acento e por prefixo |
+| Toque em elemento | ✅ | informações do banco de dados + **Copiar info** + **Ir até** (rota no Google Maps) |
+| Toque longo no mapa (Ponto no mapa) | ✅ | município, UTM (SIRGAS 2000) uma única vez, decimal e GMS; Copiar info e Ir até |
+| Barra de escala | ✅ | varia com o zoom (1, 2, 5 × 10ⁿ m) |
+| Minha localização | ✅ | |
 
-## sFoto × Timestamp Camera
+Removidos de propósito: foto, anomalia e favoritos no elemento; medir, coletar, rastro GPS, exportação, registros de
+campo, mapa híbrido, balão de GPS ±m/UTM e as opções de configuração do mapa.
 
-| Função (Timestamp) | sFoto | Observação |
+## sFoto (porte fiel do sFoto original)
+
+| Função | Estado | Observação |
 |---|---|---|
-| Data e hora no carimbo | ✅ | com segundos |
-| Localização (coordenadas) | ✅ | UTM SIRGAS 2000 + decimal opcional |
-| Endereço | 🟡 | município offline (IBGE); rua/número exigiria geocodificação (online) ou base de logradouros: ⬜ |
-| Altitude e velocidade | ✅ | cada um opcional |
-| Bússola desenhada + azimute | ✅ | norte verdadeiro (declinação magnética) |
-| Mini mapa no carimbo (padrão/satélite, tamanho) | ✅ | offline e **com a rede elétrica** |
-| Texto personalizado, várias linhas | ✅ | até 4 linhas; lista de textos salvos; importar de .txt |
-| Logo / marca d'água (tamanho, opacidade) | ✅ | |
-| Estilo, posição (6 cantos), tamanho e cor da fonte, opacidade do fundo | ✅ | |
-| Ordem dos itens do carimbo (arrastar) | ⬜ | ordem fixa e lógica (data → posição → direção → ativo → texto → nº) |
-| Número sequencial | ✅ | com reinício |
-| Prefixo do nome do arquivo | ✅ | |
-| Manter foto original | ✅ | salva também sem carimbo |
-| Grade, flash, temporizador (3/5/10 s), câmera frontal | ✅ | |
-| Zoom por pinça e foco por toque | ✅ | |
-| Carimbar foto existente da galeria | ✅ | data do EXIF; o Android remove a localização ao escolher pela galeria, então o app **pergunta** antes de usar a posição atual |
-| Tags no EXIF | ⬜ | o EXIF já leva GPS, direção, datum, erro e a descrição completa |
-| Vídeo com carimbo | ⬜ | exige gravação com sobreposição (OpenGL); trabalho grande |
-| Enviar por e-mail após a foto | ⬜ | contraria o "100% offline"; compartilhar manual funciona |
-| Balanço de branco, trava de foco, modo economia | ⬜ | |
-| Foto por intervalo | ⬜ | |
+| Carimbo na foto e no vídeo | ✅ | UTM, GEO, altitude (±precisão), azimute (N/NE/L/SE/S/SO/O/NO), data e hora, endereço, nome do usuário, cada um com seu ícone |
+| Posição do carimbo | ✅ | 4 cantos e meio inferior; logo no canto diagonal oposto |
+| Cor da fonte | ✅ | Amarelo, Verde, Ciano, Magenta, Vermelho, Laranja, Branco |
+| Fundo de alto contraste, grade 3x3, som do obturador | ✅ | |
+| Logo | ✅ | Nenhuma ou um dos logos SVG embutidos |
+| Foto | 🟡 | `Pictures/sHub/sHub_yyyyMMdd_HHmmss_SSS.jpg`, EXIF (data, GPS, altitude, direção, software, operador, endereço); resolução máxima 4:3 corrigida, aguardando conferência no aparelho |
+| Vídeo com áudio | 🟡 | `Movies/sHub/sHub_VID_yyyyMMdd_HHmmss.mp4`; ainda não gravado no aparelho nesta versão |
+| Flash (auto/ligado/desligado), trocar câmera, atualizar localização | ✅ | |
+| Galeria sHub | ✅ | só a mídia do próprio app; visualizar, Metadados (Copiar metadados, Gerar rota no Google Maps), compartilhar, excluir |
+| Endereço | 🟡 | Geocoder do Android: precisa de internet; offline o carimbo fica sem endereço (como no original) |

@@ -1,21 +1,20 @@
 package com.saile.shub.feature.gis
 
-import com.saile.shub.core.map.BaseMode
-import com.saile.shub.core.map.GeoJson
-import com.saile.shub.core.map.MapStyle
-
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,61 +23,58 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.KeyValueRow
 import com.saile.shub.core.designsystem.ShubColors
-import com.saile.shub.core.geo.UtmConverter
+import com.saile.shub.core.map.BaseMode
+import com.saile.shub.core.map.NetworkSymbols
 import com.saile.shub.data.packages.ActiveRegion
+import com.saile.shub.data.packages.NetworkLayer
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
 private val PanelShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
@@ -139,84 +135,28 @@ internal fun InfoChip(text: String) {
     }
 }
 
+/** Painel do elemento/cliente/ponto: só as informações do banco, "Copiar info" e "Ir até". */
 @Composable
-internal fun CoordinateChip(ui: GisUi, onClick: () -> Unit) {
-    val me = ui.myLocation
-    val p = me ?: ui.center ?: return
-    val utm = UtmConverter.toUtm(p).format()
-    Box(Modifier.fillMaxWidth().padding(12.dp)) {
-        Surface(
-            Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
-            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Text(
-                    if (me != null) "GPS" + (ui.accuracy?.let { " ±%.0f m".format(it) } ?: "") else "Centro do mapa",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(utm, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SelectionPanel(
-    selection: Selection,
-    guide: String?,
-    onClose: () -> Unit,
-    onPhoto: () -> Unit,
-    onAnomaly: () -> Unit,
-    onNavigate: () -> Unit,
-    extra: @Composable ColumnScope.() -> Unit = {},
-) {
-    val clipboard = LocalClipboardManager.current
+internal fun SelectionPanel(selection: Selection, canNavigate: Boolean, onClose: () -> Unit, onCopy: () -> Unit, onNavigate: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = PanelShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
-        Column(Modifier.padding(16.dp).heightIn(max = 420.dp)) {
+        Column(Modifier.padding(16.dp).heightIn(max = 440.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     Text(selection.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(selection.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (guide != null) Text("Do GPS: $guide", style = MaterialTheme.typography.labelLarge, color = ShubColors.Primary)
+                    if (selection.subtitle.isNotBlank()) {
+                        Text(selection.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
             }
             Spacer(Modifier.size(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FieldButton("Foto", onPhoto, Modifier.weight(1f), icon = Icons.Filled.CameraAlt, tonal = true, color = ShubColors.Camera)
-                FieldButton("Anomalia", onAnomaly, Modifier.weight(1f), icon = Icons.Filled.ReportProblem, tonal = true, color = ShubColors.Warn)
+                FieldButton("Copiar info", onCopy, Modifier.weight(1f), icon = Icons.Filled.ContentCopy, tonal = true)
+                FieldButton("Ir até", onNavigate, Modifier.weight(1f), icon = Icons.Filled.Directions, enabled = canNavigate)
             }
-            Spacer(Modifier.size(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FieldButton("Ir até", onNavigate, Modifier.weight(1f), icon = Icons.Filled.Directions, tonal = true)
-                FieldButton("Copiar", {
-                    val p = selection.point
-                    clipboard.setText(AnnotatedString("${selection.title}\n${UtmConverter.toUtm(p).format()}\n${UtmConverter.formatDecimal(p)}"))
-                }, Modifier.weight(1f), icon = Icons.Filled.ContentCopy, tonal = true)
-            }
-            extra()
             Spacer(Modifier.size(10.dp))
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                val p = selection.point
-                if (!(p.lat == 0.0 && p.lon == 0.0)) KeyValueRow("UTM", UtmConverter.toUtm(p).format())
                 selection.attributes.forEach { (k, v) -> KeyValueRow(k, v) }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MeasureBar(text: String, area: Boolean, onUndo: () -> Unit, onToggleArea: () -> Unit, onClose: () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = PanelShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (area) "Medir área" else "Medir distância", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
-            }
-            Text(text, style = MaterialTheme.typography.titleLarge, color = ShubColors.Primary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FieldButton("Desfazer", onUndo, Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Undo, tonal = true)
-                FieldButton(if (area) "Distância" else "Área", onToggleArea, Modifier.weight(1f), tonal = true)
             }
         }
     }
@@ -229,101 +169,73 @@ internal fun MessageBar(text: String, onDismiss: () -> Unit, modifier: Modifier 
     }
 }
 
+/** Camadas: aba "Mapas" (padrão/satélite) e aba "Elementos GPKG" (o que desenhar da rede). */
 @Composable
-internal fun LayersPanel(ui: GisUi, region: ActiveRegion, controller: GisController, onClose: () -> Unit) {
+internal fun LayersPanel(ui: GisUi, region: ActiveRegion, icons: Map<String, Bitmap>, controller: GisController, onClose: () -> Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(onClick = onClose)) {
-        Surface(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clickable(enabled = false) {},
-            shape = PanelShape, color = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(Modifier.navigationBarsPadding().padding(16.dp).heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }, shape = PanelShape, color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Camadas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
                 }
-                Text("Mapa base", style = MaterialTheme.typography.titleSmall)
-                val modes = BaseMode.entries.filter { m ->
-                    when (m) {
-                        BaseMode.STANDARD -> region.basemap != null
-                        BaseMode.SATELLITE -> region.satellite != null
-                        BaseMode.HYBRID -> region.satellite != null && region.basemap != null
+                TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab(tab == 0, { tab = 0 }, text = { Text("Mapas") }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Tab(tab == 1, { tab = 1 }, text = { Text("Elementos GPKG") }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(Modifier.padding(16.dp).heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (tab == 0) {
+                        val modes = BaseMode.entries.filter { if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null }
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            modes.forEachIndexed { i, m ->
+                                SegmentedButton(selected = ui.baseMode == m, onClick = { controller.setBaseMode(m) },
+                                    shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(m.label) }
+                            }
+                        }
+                    } else {
+                        if (ui.layers.isEmpty()) Text("Sem elementos da rede nesta região.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ui.layers.forEach { l -> ElementRow(l, icons, l.id in ui.enabled) { controller.toggleLayer(l.id) } }
                     }
                 }
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { i, m ->
-                        SegmentedButton(
-                            selected = ui.baseMode == m, onClick = { controller.setBaseMode(m) },
-                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                        ) { Text(m.label) }
-                    }
-                }
-                if (ui.baseMode != BaseMode.STANDARD && region.satellite != null) {
-                    Text("Opacidade do satélite: ${(ui.satOpacity * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                    Slider(ui.satOpacity, controller::setSatOpacity, valueRange = 0.2f..1f)
-                }
-                Spacer(Modifier.size(6.dp))
-                Text("Rede elétrica", style = MaterialTheme.typography.titleSmall)
-                ui.layers.forEach { l ->
-                    LayerRow(l.name, "a partir do zoom ${l.minZoom.toInt()}", parseColor(l.color), l.id in ui.enabled) { controller.toggleLayer(l.id) }
-                }
-                Spacer(Modifier.size(6.dp))
-                Text("Campo", style = MaterialTheme.typography.titleSmall)
-                if (region.clients != null) LayerRow("Unidades consumidoras", "a partir do zoom 15", ShubColors.Route, ui.showUcs, controller::toggleUcs)
-                LayerRow("Meus registros", "anomalias registradas", Color(0xFFF43F5E), ui.showRecords, controller::toggleRecords)
             }
         }
     }
 }
 
 @Composable
-private fun LayerRow(name: String, hint: String, color: Color, checked: Boolean, onToggle: () -> Unit) {
+private fun ElementRow(layer: NetworkLayer, icons: Map<String, Bitmap>, checked: Boolean, onToggle: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(14.dp).clip(CircleShape).background(color))
+        val isLine = !layer.geomType.contains("POINT") && layer.kind != "substation"
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            val icon = icons[NetworkSymbols.kindOf(layer.kind).iconId]
+            if (isLine || icon == null) {
+                Box(Modifier.width(24.dp).height(NetworkSymbols.lineWidth(layer.kind).dp + 1.dp)
+                    .background(Color(android.graphics.Color.parseColor(NetworkSymbols.lineColor(layer.kind)))))
+            } else Image(icon.asImageBitmap(), null, Modifier.size(24.dp))
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(layer.name, style = MaterialTheme.typography.bodyLarge)
+            Text("${Formats.integer(layer.count)} · a partir do zoom ${layer.minZoom.toInt()}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Checkbox(checked = checked, onCheckedChange = { onToggle() })
     }
 }
 
-private fun parseColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.Gray)
-
-@OptIn(ExperimentalLayoutApi::class)
+/** Barra de escala com valor redondo (1, 2, 5 × 10ⁿ m), que varia com o zoom. */
 @Composable
-internal fun AnomalyDialog(
-    target: String?,
-    hasGps: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (anomaly: String, severity: String, notes: String, useGps: Boolean) -> Unit,
-) {
-    var anomaly by remember { mutableStateOf<String?>(null) }
-    var severity by remember { mutableStateOf("Média") }
-    var notes by remember { mutableStateOf("") }
-    var useGps by remember { mutableStateOf(target == null && hasGps) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Registrar anomalia") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (target != null) Text("Ativo: $target", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text("Tipo", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GisController.ANOMALIES.forEach { a -> FilterChip(selected = anomaly == a, onClick = { anomaly = a }, label = { Text(a) }) }
-                }
-                Text("Gravidade", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GisController.SEVERITIES.forEach { s -> FilterChip(selected = severity == s, onClick = { severity = s }, label = { Text(s) }) }
-                }
-                OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("Observação") }, minLines = 2)
-                if (hasGps) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { useGps = !useGps }) {
-                    Checkbox(useGps, { useGps = it })
-                    Text("Usar minha posição GPS" + if (target != null) " (em vez da posição do ativo)" else "")
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(anomaly!!, severity, notes.trim(), useGps) }, enabled = anomaly != null) { Text("Salvar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
+internal fun ScaleBar(metersPerDp: Double, modifier: Modifier = Modifier) {
+    if (metersPerDp <= 0 || metersPerDp.isNaN()) return
+    val maxM = metersPerDp * 110
+    val pow = 10.0.pow(floor(log10(maxM)))
+    val nice = listOf(5.0, 2.0, 1.0).map { it * pow }.first { it <= maxM }
+    val widthDp = (nice / metersPerDp).toFloat()
+    Column(modifier) {
+        Text(Formats.distance(nice), style = MaterialTheme.typography.labelMedium, color = Color.Black,
+            modifier = Modifier.background(Color.White.copy(alpha = 0.8f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+        Spacer(Modifier.height(2.dp))
+        Box(Modifier.width(widthDp.dp).height(7.dp).border(2.dp, Color.Black).background(Color.White.copy(alpha = 0.7f)))
+    }
 }

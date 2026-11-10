@@ -9,7 +9,6 @@ import com.saile.shub.data.device.DeviceIdentity
 import com.saile.shub.data.device.Enrollment
 import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncHttp
-import com.saile.shub.data.field.FieldRepository
 import com.saile.shub.data.packages.AppUpdate
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestRejectedException
@@ -52,15 +51,14 @@ data class SyncState(
     val regions: List<RegionRow> = emptyList(),
     val appUpdate: AppUpdate? = null,
     val apkReady: File? = null,
-    val unsent: Int = 0,
     val lastCheck: Long? = null,
     val message: String? = null,
     val isError: Boolean = false,
 )
 
 /**
- * Orquestra tudo o que usa a rede — sempre só no Wi-Fi: ativação, catálogo de regiões, download de pacotes,
- * atualização do app e envio dos registros de campo. Trabalhos longos rodam com o [SyncService] em primeiro plano.
+ * Orquestra tudo o que usa a rede — sempre só no Wi-Fi: ativação, catálogo de regiões, download de pacotes
+ * e atualização do app. Trabalhos longos rodam com o [SyncService] em primeiro plano.
  */
 class SyncManager(
     private val context: Context,
@@ -71,7 +69,6 @@ class SyncManager(
     private val store: RegionStore,
     private val offline: OfflineData,
     private val updater: AppUpdater,
-    private val field: FieldRepository,
     private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(SyncState(enrolled = identity.isEnrolled, deviceNote = identity.note))
@@ -88,7 +85,6 @@ class SyncManager(
                 if (wifi && identity.isEnrolled && System.currentTimeMillis() - last > AUTO_CHECK_INTERVAL_MS) refresh(quiet = true)
             }
         }
-        scope.launch { field.unsentCount.collect { n -> _state.update { it.copy(unsent = n) } } }
     }
 
     suspend fun enroll(code: String): Enrollment.Result {
@@ -98,11 +94,10 @@ class SyncManager(
         return r
     }
 
-    /** Consulta catálogo + atualização do app e envia registros pendentes. Rápido; não baixa pacotes. */
+    /** Consulta o catálogo de regiões e a atualização do app. Rápido; não baixa pacotes. */
     fun refresh(quiet: Boolean = false) {
         if (_state.value.busy) return
         launchJob("Verificando atualizações", foreground = false, quiet = quiet) {
-            val sent = field.upload()
             val installedActive = store.activeRegion
             val rows = packages.regions(force = !quiet).map { r ->
                 val installed = store.installed(r.uf)
@@ -114,7 +109,6 @@ class SyncManager(
             buildString {
                 append(if (rows.all { it.pendingBytes == 0L || it.installedVersion == null }) "Tudo em dia." else "Há atualização de dados.")
                 if (app != null) append(" Nova versão do app: ${app.manifest.versionName}.")
-                if (sent > 0) append(" $sent registro(s) enviados.")
             }
         }
     }
@@ -176,13 +170,6 @@ class SyncManager(
         }
     }
 
-    fun uploadNow() {
-        if (_state.value.busy) return
-        launchJob("Enviando registros", foreground = false) {
-            val n = field.upload()
-            if (n == 0) "Nada pendente para enviar." else "$n registro(s) enviados."
-        }
-    }
 
     fun cancel() {
         job?.cancel()

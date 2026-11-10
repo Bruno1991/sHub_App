@@ -6,8 +6,8 @@ Hub de ferramentas de campo para eletricistas, **100% offline**; dados e app atu
 
 | Ferramenta | O que é | Referência funcional |
 |---|---|---|
-| **sGis** | Mapa de campo: padrão/satélite offline, rede elétrica, identificar elemento, busca (ativo, UC, medidor, cliente, coordenada), GPS/rastro, medir, registrar pontos/anomalias com formulário, exportar. | QField (funcionalidades públicas) + extras |
-| **sFoto** | Câmera técnica com carimbo: data/hora, UTM/GEO, altitude, precisão, azimute, endereço/município offline, ativo/UC, observação, logo, modelos de cor. | Timestamp Camera (funcionalidades públicas) |
+| **sGis** | Localizar elementos da rede elétrica e clientes: mapa padrão/satélite offline, elementos GPKG com ícones, busca (ativo, UC, medidor, cliente, coordenada), informações do banco, copiar e rota no Google Maps. | sGis original (estilo e ícones) |
+| **sFoto** | Câmera técnica com carimbo na foto e no vídeo: UTM, GEO, altitude, azimute, data/hora, endereço, nome, logo; galeria própria. | sFoto original (porte fiel) |
 
 Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 
@@ -28,7 +28,7 @@ pipeline/ (Python, PC)                 server/worker (Cloudflare)          andro
          PMTiles padrão/satélite,  ──▶  /download/:id (Range)        ──▶   :feature:home  :feature:gis
          IBGE municípios                /enroll /i/:convite                 :feature:camera
  saída por região (ex. RO):             /upload  (dados de campo)           :feature:sync
-   rede_ro.sqlite (R-Tree+FTS)          /admin/* (convites, aparelhos)      :data:packages :data:field
+   rede_ro.sqlite (R-Tree+FTS)          /admin/* (convites, aparelhos)      :data:packages
    clientes_ro.sqlite (FTS)             KV: aparelhos/convites              :data:device
    municipios_ro.sqlite                 Drive privado (Service Account)     :core:geo :core:common
    padrao_ro.pmtiles, satelite_ro.pmtiles                                   :core:designsystem
@@ -45,9 +45,9 @@ pipeline/ (Python, PC)                 server/worker (Cloudflare)          andro
 | `satelite_<uf>.pmtiles` | Sentinel-2 (ou imagem licenciada) | mapa satélite |
 | `manifest_<uf>.json` + `.sig` | versão, arquivos, tamanhos, SHA-256; assinatura ECDSA P-256 (DER, Base64) | atualização segura |
 
-### Dados de campo (criados no celular)
-`field.db` (Room): anomalias com formulário e metadados de fotos.
-Fila de envio: no Wi-Fi, sobe para `/upload` (registros apenas acrescentados; sem conflito).
+### Dados criados no celular
+Nenhum registro de campo é criado nem enviado: o app só consulta o pacote da região. O sFoto grava fotos e vídeos
+em `Pictures/sHub` e `Movies/sHub`. O endpoint `/upload` do Worker fica sem uso pelo app.
 
 ## Marcos
 
@@ -57,8 +57,8 @@ Fila de envio: no Wi-Fi, sobe para `/upload` (registros apenas acrescentados; se
 | M1 | Pipeline do pacote de região + assinatura | pacote RO gerado e validado por testes | ✅ RO: 1,88 mi elementos, 89.071 UCs |
 | M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy | 🟡 11/11 testes; **deploy pendente de autorização** |
 | M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO | 🟡 pronto no app; teste ponta a ponta depende do deploy (pacote validado no A23 por adb) |
-| M4 | sGis: mapa, rede, identificar, busca, GPS, medir, anomalias | A23 com pacote RO | ✅ validado no A23; **rastro GPS e exportação ainda não feitos** |
+| M4 | sGis: mapa, elementos GPKG, identificar, busca, rota | A23 com pacote RO | ✅ validado no A23 (10/11/2026: escopo reduzido a localizar e mostrar informações) |
 | M5 | ~~sRota~~ | — | ❌ removido a pedido (09/11/2026): a busca de UC/cliente/medidor fica no sGis |
-| M6 | sFoto | foto com carimbo completo offline | ✅ 3000×4000, carimbo + EXIF validados no A23 |
-| M7 | Dados de campo: anomalias com formulário + envio | registro sobe ao conectar no Wi-Fi | 🟡 gravação local validada; envio depende do deploy |
+| M6 | sFoto (porte fiel do original) | foto e vídeo com carimbo | 🟡 carimbo, EXIF, configurações e galeria no A23; resolução máxima e vídeo aguardam conferência |
+| M7 | ~~Dados de campo~~ | — | ❌ removido a pedido (10/11/2026): app objetivo, sem foto/anomalia/favoritos no sGis |
 | M8 | Release assinada, documentação, relatório | APK publicado, docs atualizadas | 🟡 release assinada gera; publicação depende do deploy |

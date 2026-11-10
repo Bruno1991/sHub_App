@@ -8,6 +8,5 @@ dependencies {
     implementation(project(":core:geo"))
     implementation(project(":data:device"))
     implementation(project(":data:packages"))
-    implementation(project(":data:field"))
     implementation(project(":core:map"))
 }

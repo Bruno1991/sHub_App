@@ -87,7 +87,6 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":data:device"))
     implementation(project(":data:packages"))
-    implementation(project(":data:field"))
     implementation(project(":feature:home"))
     implementation(project(":feature:sync"))
     implementation(project(":feature:gis"))

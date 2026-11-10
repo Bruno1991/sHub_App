@@ -2,64 +2,56 @@ package com.saile.shub.feature.camera
 
 import com.saile.shub.core.geo.LatLon
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.ZoneId
+import java.util.TimeZone
 
 class StampTextTest {
-    private val porto = ZoneId.of("America/Porto_Velho")
-    // 2026-11-09 20:45:12 em Rondônia (UTC-4)
-    private val t = 1_794_271_512_000L
+    private val utc = TimeZone.getTimeZone("UTC")
+    private val porto = LatLon(-8.7612, -63.9004)
+    private fun data(
+        position: LatLon? = porto, altitude: Double? = 92.4, accuracy: Float? = 3.25f, azimuth: Float? = 17f, address: String? = null,
+    ) = StampData(1_700_000_000_123L, position, altitude, accuracy, azimuth, address, "sFoto")
 
-    private fun data(position: LatLon? = LatLon(-11.423588, -61.447459), code: String? = "CACTD01647") = StampData(
-        timeMs = t, position = position, altitudeM = 212.4, accuracyM = 4.2f, headingDeg = 347,
-        municipality = "Cacoal - RO", code = code, layer = "Transformador", note = "Poste 12",
-    )
+    @Test fun geoUsesSevenDecimalsWithDot() = assertEquals("-8.7612000, -63.9004000", StampText.geo(data()))
 
-    @Test
-    fun `full stamp lines`() {
-        assertEquals(
-            listOf(
-                "09/11/2026 20:45:12 · Cacoal - RO",
-                "UTM 20L 669378 8736729 (SIRGAS 2000)",
-                "-11.423588, -61.447459 · Alt. 212 m · ±4 m",
-                "Azimute 347° N",
-                "CACTD01647 · Transformador",
-                "Poste 12",
-            ),
-            StampText.lines(data(), StampOptions(), porto),
-        )
+    @Test fun utmHasZoneBandAndMeters() = assertTrue(StampText.utm(data()).matches(Regex("""20L \d{6} \d{7}""")))
+
+    @Test fun altitudeVariants() {
+        assertEquals("Alt: 92m (±3.3m)", StampText.altitude(data(accuracy = 3.3f)))
+        assertEquals("Alt: 92m", StampText.altitude(data(accuracy = null)))
+        assertEquals("Precisão: ±3.3m", StampText.altitude(data(altitude = null, accuracy = 3.3f)))
+        assertEquals(StampText.UNAVAILABLE, StampText.altitude(data(position = null)))
     }
 
-    @Test
-    fun `optional parts can be hidden and missing GPS is explicit`() {
-        val lines = StampText.lines(data(position = null, code = null), StampOptions(showHeading = false), porto)
-        assertEquals(listOf("09/11/2026 20:45:12 · Cacoal - RO", "Sem posição GPS", "Poste 12"), lines)
+    @Test fun azimuthWithPortugueseCardinals() {
+        assertEquals("17° N", StampText.azimuth(data()))
+        assertEquals("90° L", StampText.azimuth(data(azimuth = 90f)))
+        assertEquals("270° O", StampText.azimuth(data(azimuth = -90f)))
+        assertEquals("SO", StampText.cardinal(225f))
+        assertEquals(StampText.UNAVAILABLE, StampText.azimuth(data(azimuth = null)))
     }
 
-    @Test
-    fun `speed, index and multi-line note`() {
-        val d = data().copy(speedKmh = 42.4f, index = 7, note = "Linha 1\n\nLinha 2")
-        val lines = StampText.lines(d, StampOptions(showSpeed = true, showIndex = true), porto)
-        assertEquals("Azimute 347° N · Vel. 42 km/h", lines[3])
-        assertEquals(listOf("Linha 1", "Linha 2", "Nº 0007"), lines.takeLast(3))
+    @Test fun missingPositionIsUnavailable() {
+        assertEquals(StampText.UNAVAILABLE, StampText.utm(data(position = null)))
+        assertEquals(StampText.UNAVAILABLE, StampText.geo(data(position = null)))
     }
 
-    @Test
-    fun `exif time honours the stored offset`() {
-        // 2026-11-09 20:45:12 em Rondônia (UTC-4)
-        assertEquals(t, PhotoSaver.parseExifTime("2026:11:09 20:45:12", "-04:00"))
-        assertEquals(null, PhotoSaver.parseExifTime("lixo", null))
+    @Test fun dateAndFileNames() {
+        assertEquals("14/11/2023 22:13:20", StampText.dateTime(data(), utc))
+        assertEquals("sHub_20231114_221320_123.jpg", StampText.photoName(1_700_000_000_123L, utc))
+        assertEquals("sHub_VID_20231114_221320.mp4", StampText.videoName(1_700_000_000_123L, utc))
     }
 
-    @Test
-    fun `exif description is plain ascii`() {
-        assertEquals("09/11/2026 - Cacoal | +/-4 m | Azimute 347 graus N | Sao Joao", PhotoSaver.toAscii("09/11/2026 · Cacoal | ±4 m | Azimute 347° N | São João"))
+    @Test fun overlayLinesIncludeAddressOnlyWhenKnown() {
+        assertEquals(5, StampText.overlayLines(data(), utc).size)
+        val lines = StampText.overlayLines(data(address = "Rua A - Centro - Porto Velho-RO"), utc)
+        assertEquals("Endereço: Rua A - Centro - Porto Velho-RO", lines.last())
+        assertEquals("AZ: 17° N", lines[3])
     }
 
-    @Test
-    fun `file name is sortable and safe`() {
-        assertEquals("sHub_20261109_204512_CACTD01647.jpg", StampText.fileName(data(code = "CACTD/01647"), zone = porto))
-        assertEquals("sHub_20261109_204512.jpg", StampText.fileName(data(code = null), zone = porto))
-        assertEquals("Equipe1_20261109_204512_original.jpg", StampText.fileName(data(code = null), "Equipe 1", "original", porto))
+    @Test fun ufAbbreviation() {
+        assertEquals("RO", StampText.ufOf("Rondônia"))
+        assertEquals("SP", StampText.ufOf("São Paulo"))
     }
 }

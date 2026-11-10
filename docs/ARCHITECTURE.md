@@ -6,11 +6,10 @@
 :app                 Application (DI manual), MainActivity, navegação, BuildConfig a partir do .env
 :feature:home        hub: prontidão offline, atalhos das ferramentas
 :feature:sync        SyncManager, SyncService (foreground dataSync), ativação, atualização do app
-:feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime)
-:feature:camera      sFoto (CameraX)
+:feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime, ícones SVG do sGis original)
+:feature:camera      sFoto (CameraX + OverlayEffect: carimbo na prévia, foto e vídeo; galeria)
 :data:device         identidade (Android Keystore), HTTP só no Wi-Fi, GPS e bússola
 :data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
-:data:field          field.db (Room): anomalias e metadados de fotos; envio em lote
 :core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
 :core:common         formatação pt-BR (JVM puro)
 :core:designsystem   tema escuro de alto contraste, componentes com área de toque de luva (56 dp)

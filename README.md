@@ -4,8 +4,8 @@ Ferramentas de campo para eletricistas, **100% offline**. Dados e app são atual
 
 | Ferramenta | Para quê |
 |---|---|
-| **sGis** | Mapa offline (padrão, satélite, híbrido) com a rede elétrica: identificar ativo, buscar UC/medidor/cliente/código/coordenada, coletar ponto/linha/área com encaixe na rede, rastro GPS, medir, anomalias, favoritos, exportar GeoJSON/KML/CSV. |
-| **sFoto** | Câmera com carimbo gravado na foto: data/hora, UTM SIRGAS 2000, altitude, velocidade, bússola, município (IBGE), **mini mapa offline com a rede**, ativo/UC, textos salvos, logo, nº sequencial; carimba fotos da galeria. |
+| **sGis** | Localizar elementos da rede elétrica e clientes no mapa offline (padrão ou satélite): buscar UC/medidor/cliente/código/coordenada, ver as informações do banco, copiar e gerar rota no Google Maps. |
+| **sFoto** | Câmera técnica de campo com carimbo na foto e no vídeo: UTM, GEO, altitude, azimute, data/hora, endereço, nome e logo; galeria com metadados e rota. |
 
 ## Como funciona
 
@@ -17,7 +17,7 @@ malha IBGE                        convites, aparelhos, /upload        de uma vez
 ```
 
 O servidor prepara pacotes por região já indexados; o celular só baixa, confere e usa.
-Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções comparadas ao QField e ao Timestamp: [docs/FEATURES.md](docs/FEATURES.md).
+Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Estrutura
 
@@ -25,7 +25,7 @@ Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções comparadas a
 |---|---|
 | `android/` | App Kotlin/Compose multi-módulo (`:app`, `:feature:*`, `:data:*`, `:core:*`) |
 | `pipeline/` | Gera e publica o pacote de uma região (Python 3.12) |
-| `server/worker/` | Cloudflare Worker v4: ativação, catálogo, downloads, registros de campo |
+| `server/worker/` | Cloudflare Worker v4: ativação, catálogo, downloads |
 | `tools/shub.py` | Administração: convites, aparelhos, registros, deploy, publicação do app |
 | `config/` | Chave **pública** de verificação dos manifestos (embutida no app) |
 | `docs/` | Plano, arquitetura, operação, segurança, testes |

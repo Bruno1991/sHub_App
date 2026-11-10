@@ -43,7 +43,6 @@ Segredos do Worker (uma vez): `wrangler secret put GDRIVE_SA_EMAIL`, `GDRIVE_SA_
 python tools/shub.py invite --note "Fulano - Cacoal"   # gera link de uso único
 python tools/shub.py devices                           # lista aparelhos
 python tools/shub.py revoke <deviceId>                 # bloqueia (restore para desbloquear)
-python tools/shub.py field --csv registros.csv         # registros de campo enviados
 ```
 
 Ativação: abrir o link no celular com o sHub instalado e o Wi-Fi ligado → **Ativar**.

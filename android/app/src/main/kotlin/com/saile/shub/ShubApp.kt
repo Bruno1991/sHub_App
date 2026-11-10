@@ -5,9 +5,6 @@ import com.saile.shub.data.device.DeviceIdentity
 import com.saile.shub.data.device.Enrollment
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncHttp
-import com.saile.shub.data.field.FieldDatabase
-import com.saile.shub.data.field.FieldHost
-import com.saile.shub.data.field.FieldRepository
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestVerifier
 import com.saile.shub.data.packages.OfflineData
@@ -36,7 +33,6 @@ class AppContainer(app: Application) {
     private val verifier = ManifestVerifier(config.manifestPublicKey)
     private val store = RegionStore(app)
     val offline = OfflineData(store, verifier)
-    val field = FieldRepository(FieldDatabase.create(app).dao(), http)
 
     val sync = SyncManager(
         context = app,
@@ -47,7 +43,6 @@ class AppContainer(app: Application) {
         store = store,
         offline = offline,
         updater = AppUpdater(http, verifier, config, File(app.filesDir, "updates")),
-        field = field,
         scope = scope,
     )
 
@@ -56,12 +51,11 @@ class AppContainer(app: Application) {
     }
 }
 
-class ShubApp : Application(), SyncHost, FieldHost {
+class ShubApp : Application(), SyncHost {
     lateinit var container: AppContainer
         private set
 
     override val syncManager: SyncManager get() = container.sync
-    override val fieldRepository: FieldRepository get() = container.field
 
     override fun onCreate() {
         super.onCreate()

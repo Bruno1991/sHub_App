@@ -4,40 +4,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-enum class BaseMode(val label: String) { STANDARD("Padrão"), SATELLITE("Satélite"), HYBRID("Híbrido") }
+enum class BaseMode(val label: String) { STANDARD("Padrão"), SATELLITE("Satélite") }
 
 /**
- * Estilo MapLibre 100% offline: mapa padrão (vetorial Protomaps v4, PMTiles local), satélite (raster PMTiles local),
- * fontes nos assets e as camadas do sHub (rede, UCs, seleção, medição, registros) como fontes GeoJSON vazias,
- * preenchidas conforme a área visível.
+ * Estilo MapLibre 100% offline: mapa padrão (vetorial Protomaps v4, PMTiles local) ou satélite (raster PMTiles local),
+ * fontes nos assets e a rede elétrica (fonte GeoJSON preenchida conforme a área visível) com o visual do sGis original:
+ * ícones por tipo de elemento ([NetworkSymbols]), cores/espessuras dos vãos e seleção em anel amarelo.
  */
 object MapStyle {
-    const val SRC_NETWORK = "rede"
-    const val SRC_UCS = "ucs"
-    const val SRC_SELECTION = "sel"
-    const val SRC_MEASURE = "medida"
-    const val SRC_RECORDS = "registros"
-    const val SRC_TRACK = "rastro"
-    const val SRC_SKETCH = "coleta"
+    const val SRC_NETWORK = "net"
+    const val SRC_SELECTION = "selection"
 
-    const val L_NET_FILL = "rede-area"
-    const val L_NET_LINE = "rede-linha"
-    const val L_NET_POINT = "rede-ponto"
-    const val L_NET_LABEL = "rede-rotulo"
-    const val L_UC = "uc-ponto"
-    const val L_UC_LABEL = "uc-rotulo"
-    const val L_RECORDS = "registro-ponto"
-    const val L_RECORDS_LINE = "registro-linha"
-    const val L_RECORDS_FILL = "registro-area"
+    const val L_NET_LINE = "net-lines"
+    const val L_NET_POINT = "net-points"
 
     /** Camadas consultadas no toque (identificação). */
-    val identifiable = arrayOf(L_RECORDS, L_RECORDS_LINE, L_RECORDS_FILL, L_UC, L_NET_POINT, L_NET_LINE, L_NET_FILL)
-
-    /** Pontos da rede onde a coleta "encaixa" o vértice (poste, trafo, chave…). */
-    val snappable = arrayOf(L_NET_POINT)
-
-    /** Cor por tipo de registro de campo. */
-    private val RECORD_COLOR = JSONArray("[\"match\",[\"get\",\"t\"],\"anomaly\",\"#F43F5E\",\"survey\",\"#A78BFA\",\"track\",\"#F97316\",\"photo\",\"#EC4899\",\"#F43F5E\"]")
+    val identifiable = arrayOf(L_NET_POINT, L_NET_LINE)
 
     private const val FONT = "Noto Sans Regular"
     private const val FONT_MEDIUM = "Noto Sans Medium"
@@ -46,20 +28,20 @@ object MapStyle {
     fun build(mode: BaseMode, basemap: File?, satellite: File?): String {
         val sources = JSONObject()
         val layers = JSONArray()
-        val useSat = mode != BaseMode.STANDARD && satellite != null
-        val useVector = basemap != null && (mode != BaseMode.SATELLITE || satellite == null)
+        val useSat = mode == BaseMode.SATELLITE && satellite != null
 
         layers.put(layer("fundo", "background", paint = obj("background-color", if (useSat) "#1b1f16" else "#efece6")))
         if (useSat) {
             sources.put("sat", obj("type", "raster", "url", "pmtiles://file://" + satellite!!.absolutePath, "tileSize", 256))
             layers.put(layer("satelite", "raster", source = "sat", paint = obj("raster-fade-duration", 0)))
-        }
-        if (basemap != null && (useVector || mode == BaseMode.HYBRID)) {
+        } else if (basemap != null) {
             sources.put("base", obj("type", "vector", "url", "pmtiles://file://" + basemap.absolutePath))
-            if (useSat) hybridLayers(layers) else standardLayers(layers)
+            standardLayers(layers)
         }
-        overlaySources(sources)
-        overlayLayers(layers, satellite = useSat)
+        for (id in listOf(SRC_NETWORK, SRC_SELECTION)) {
+            sources.put(id, obj("type", "geojson", "data", JSONObject("{\"type\":\"FeatureCollection\",\"features\":[]}"), "tolerance", 0.2, "buffer", 32))
+        }
+        networkLayers(layers)
 
         return JSONObject()
             .put("version", 8)
@@ -68,14 +50,6 @@ object MapStyle {
             .put("sources", sources)
             .put("layers", layers)
             .toString()
-    }
-
-    /** Estilo com dados já embutidos nas fontes GeoJSON (para imagens estáticas, como o mini mapa do sFoto). */
-    fun withSourceData(styleJson: String, data: Map<String, String>): String {
-        val o = JSONObject(styleJson)
-        val sources = o.getJSONObject("sources")
-        data.forEach { (id, geojson) -> sources.optJSONObject(id)?.put("data", JSONObject(geojson)) }
-        return o.toString()
     }
 
     // ---------- mapa padrão (claro, legível ao sol) ----------
@@ -97,14 +71,6 @@ object MapStyle {
             paint = obj("line-color", "#9d8bb5", "line-width", 1.2, "line-dasharray", JSONArray("[3,2]"))))
         roadLayers(l, hybrid = false)
         labelLayers(l, hybrid = false)
-    }
-
-    /** Satélite + vias e nomes por cima. */
-    private fun hybridLayers(l: JSONArray) {
-        roadLayers(l, hybrid = true)
-        l.put(layer("limite", "line", "base", "boundaries", filter = JSONArray("[\"<=\",[\"get\",\"kind_detail\"],4]"),
-            paint = obj("line-color", "#ffffff", "line-opacity", 0.6, "line-width", 1.2, "line-dasharray", JSONArray("[3,2]"))))
-        labelLayers(l, hybrid = true)
     }
 
     private fun roadLayers(l: JSONArray, hybrid: Boolean) {
@@ -152,87 +118,38 @@ object MapStyle {
             paint = obj("text-color", if (hybrid) "#ffffff" else "#1f1d1a", "text-halo-color", halo, "text-halo-width", 1.8)))
     }
 
-    // ---------- camadas do sHub ----------
+    // ---------- rede elétrica (visual do sGis original) ----------
 
-    private fun overlaySources(s: JSONObject) {
-        for (id in listOf(SRC_NETWORK, SRC_UCS, SRC_SELECTION, SRC_MEASURE, SRC_RECORDS, SRC_TRACK, SRC_SKETCH)) {
-            s.put(id, obj("type", "geojson", "data", JSONObject("{\"type\":\"FeatureCollection\",\"features\":[]}"), "tolerance", 0.2, "buffer", 32))
-        }
-    }
-
-    private fun overlayLayers(l: JSONArray, satellite: Boolean) {
-        val halo = if (satellite) "#000000" else "#ffffff"
-        val labelColor = if (satellite) "#ffffff" else "#111111"
-        // Rede: cor por camada vinda dos dados ("c"), espessura por tipo ("k")
-        l.put(layer(L_NET_FILL, "fill", SRC_NETWORK, filter = geom("Polygon"),
-            paint = obj("fill-color", JSONArray("[\"get\",\"c\"]"), "fill-opacity", 0.35, "fill-outline-color", JSONArray("[\"get\",\"c\"]"))))
-        l.put(layer(L_NET_LINE, "line", SRC_NETWORK, filter = geom("LineString"),
+    private fun networkLayers(l: JSONArray) {
+        // vãos e contorno de subestação: cor e espessura vêm de cada elemento ("color", "width")
+        l.put(layer(L_NET_LINE, "line", SRC_NETWORK, filter = JSONArray().put("!=").put("\$type").put("Point"),
             layout = obj("line-cap", "round", "line-join", "round"),
             paint = obj(
-                "line-color", JSONArray("[\"get\",\"c\"]"),
-                "line-width", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],8,[\"match\",[\"get\",\"k\"],\"span_at\",1.6,\"span_mt\",1.0,0.6],18,[\"match\",[\"get\",\"k\"],\"span_at\",5,\"span_mt\",4,3]]"),
+                "line-color", JSONArray("[\"get\",\"color\"]"),
+                "line-width", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],10,[\"*\",[\"get\",\"width\"],0.6],16,[\"get\",\"width\"],19,[\"*\",[\"get\",\"width\"],1.8]]"),
             )))
-        l.put(layer(L_NET_POINT, "circle", SRC_NETWORK, filter = geom("Point"),
-            paint = obj(
-                "circle-radius", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],11,[\"match\",[\"get\",\"k\"],\"pole\",1.5,3],18,[\"match\",[\"get\",\"k\"],\"pole\",5,\"transformer\",9,\"switch_na\",8,\"switch_nf\",8,\"switch\",8,7]]"),
-                // chave NA (normalmente aberta) = miolo branco; NF = cheia
-                "circle-color", JSONArray("[\"match\",[\"get\",\"k\"],\"switch_na\",\"#ffffff\",[\"get\",\"c\"]]"),
-                "circle-stroke-color", JSONArray("[\"match\",[\"get\",\"k\"],\"switch_na\",[\"get\",\"c\"],\"pole\",\"#4b5563\",\"#ffffff\"]"),
-                "circle-stroke-width", JSONArray("[\"match\",[\"get\",\"k\"],\"switch_na\",2.5,1]"),
-            )))
-        l.put(layer(L_NET_LABEL, "symbol", SRC_NETWORK,
-            filter = JSONArray("[\"any\",[\"==\",[\"get\",\"k\"],\"substation\"],[\">=\",[\"zoom\"],16]]"),
+        // pontos: ícone por tipo, prioridade de desenho e rótulo a partir do zoom 15,5
+        l.put(layer(L_NET_POINT, "symbol", SRC_NETWORK, filter = geom("Point"),
             layout = obj(
-                "text-field", JSONArray("[\"get\",\"l\"]"), "text-font", JSONArray().put(FONT_MEDIUM), "text-size", 12,
-                "text-offset", JSONArray("[0,1.1]"), "text-anchor", "top", "text-optional", true, "symbol-placement", "point",
+                "icon-image", JSONArray("[\"get\",\"icon\"]"),
+                "icon-size", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],8,0.6,14,0.85,18,1.1]"),
+                "icon-allow-overlap", false,
+                "icon-padding", 1,
+                "symbol-sort-key", JSONArray("[\"get\",\"prio\"]"),
+                "text-field", JSONArray("[\"step\",[\"zoom\"],\"\",15.5,[\"get\",\"label\"]]"),
+                "text-font", JSONArray().put(FONT_MEDIUM),
+                "text-size", 12,
+                "text-offset", JSONArray("[0,1.3]"),
+                "text-anchor", "top",
+                "text-optional", true,
             ),
-            paint = obj("text-color", labelColor, "text-halo-color", halo, "text-halo-width", 1.6)))
-
-        l.put(layer(L_UC, "circle", SRC_UCS,
-            paint = obj(
-                "circle-radius", zoomInterp(15, 1.6, 19, 7.0),
-                "circle-opacity", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0.55,17,0.95]"),
-                "circle-stroke-opacity", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],15,0.3,17,1]"),
-                "circle-color", "#FBBF24",
-                "circle-stroke-color", "#3b2a00", "circle-stroke-width", 1,
-            )))
-        l.put(layer(L_UC_LABEL, "symbol", SRC_UCS, minzoom = 17.0,
-            layout = obj("text-field", JSONArray("[\"get\",\"l\"]"), "text-font", JSONArray().put(FONT), "text-size", 11,
-                "text-offset", JSONArray("[0,1.0]"), "text-anchor", "top", "text-optional", true),
-            paint = obj("text-color", labelColor, "text-halo-color", halo, "text-halo-width", 1.5)))
-
-        l.put(layer(L_RECORDS_FILL, "fill", SRC_RECORDS, filter = geom("Polygon"),
-            paint = obj("fill-color", RECORD_COLOR, "fill-opacity", 0.25, "fill-outline-color", RECORD_COLOR)))
-        l.put(layer(L_RECORDS_LINE, "line", SRC_RECORDS, filter = JSONArray().put("!=").put("\$type").put("Point"),
+            paint = obj("text-color", "#111111", "text-halo-color", "#ffffff", "text-halo-width", 1.6)))
+        // seleção: anel amarelo (pontos) ou traço amarelo (vãos)
+        l.put(layer("selection-line", "line", SRC_SELECTION, filter = JSONArray().put("!=").put("\$type").put("Point"),
             layout = obj("line-cap", "round", "line-join", "round"),
-            paint = obj("line-color", RECORD_COLOR, "line-width", 4, "line-opacity", 0.9)))
-        l.put(layer(L_RECORDS, "circle", SRC_RECORDS, filter = geom("Point"),
-            paint = obj(
-                "circle-radius", JSONArray("[\"match\",[\"get\",\"t\"],\"photo\",5,7]"),
-                "circle-color", RECORD_COLOR, "circle-stroke-color", "#ffffff", "circle-stroke-width", 2,
-            )))
-
-        // rastro em gravação
-        l.put(layer("rastro-linha", "line", SRC_TRACK, layout = obj("line-cap", "round", "line-join", "round"),
-            paint = obj("line-color", "#F97316", "line-width", 5, "line-opacity", 0.85)))
-
-        // coleta em andamento (vértices + linha/área)
-        l.put(layer("coleta-area", "fill", SRC_SKETCH, filter = geom("Polygon"), paint = obj("fill-color", "#A78BFA", "fill-opacity", 0.25)))
-        l.put(layer("coleta-linha", "line", SRC_SKETCH, filter = geom("LineString"),
-            paint = obj("line-color", "#A78BFA", "line-width", 4, "line-dasharray", JSONArray("[2,1]"))))
-        l.put(layer("coleta-ponto", "circle", SRC_SKETCH, filter = geom("Point"),
-            paint = obj("circle-radius", 7, "circle-color", "#A78BFA", "circle-stroke-color", "#ffffff", "circle-stroke-width", 2)))
-
-        l.put(layer("medida-linha", "line", SRC_MEASURE, filter = geom("LineString"),
-            paint = obj("line-color", "#22D3EE", "line-width", 3, "line-dasharray", JSONArray("[2,1]"))))
-        l.put(layer("medida-area", "fill", SRC_MEASURE, filter = geom("Polygon"), paint = obj("fill-color", "#22D3EE", "fill-opacity", 0.2)))
-        l.put(layer("medida-ponto", "circle", SRC_MEASURE, filter = geom("Point"),
-            paint = obj("circle-radius", 6, "circle-color", "#22D3EE", "circle-stroke-color", "#003a44", "circle-stroke-width", 2)))
-
-        l.put(layer("sel-linha", "line", SRC_SELECTION, filter = JSONArray().put("!=").put("\$type").put("Point"),
-            paint = obj("line-color", "#00E5FF", "line-width", 7, "line-opacity", 0.75)))
-        l.put(layer("sel-ponto", "circle", SRC_SELECTION, filter = geom("Point"),
-            paint = obj("circle-radius", 14, "circle-color", "#00E5FF", "circle-opacity", 0.25, "circle-stroke-color", "#00E5FF", "circle-stroke-width", 3)))
+            paint = obj("line-color", "#FFEB3B", "line-width", 7, "line-opacity", 0.8)))
+        l.put(layer("selection", "circle", SRC_SELECTION, filter = geom("Point"),
+            paint = obj("circle-radius", 20, "circle-color", "#FFEB3B", "circle-opacity", 0, "circle-stroke-color", "#FFEB3B", "circle-stroke-width", 4)))
     }
 
     // ---------- utilitários ----------

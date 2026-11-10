@@ -30,7 +30,7 @@ sealed interface Screen {
     data object Sync : Screen
     data class Enroll(val code: String) : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
-    data class Camera(val code: String? = null, val layer: String? = null) : Screen
+    data object Camera : Screen
 }
 
 /** Navegação simples por pilha (poucas telas, sem dependência extra). */
@@ -60,7 +60,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                 Screen.Home -> HomeScreen(
                     region = region,
                     status = HomeStatus(
-                        wifi = sync.wifi, enrolled = sync.enrolled, busyTask = sync.task, unsent = sync.unsent,
+                        wifi = sync.wifi, enrolled = sync.enrolled, busyTask = sync.task,
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
                     ),
                     appVersion = version,
@@ -68,7 +68,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         nav.push(
                             when (it) {
                                 Tool.GIS -> Screen.Gis()
-                                Tool.CAMERA -> Screen.Camera()
+                                Tool.CAMERA -> Screen.Camera
                             }
                         )
                     },
@@ -82,14 +82,10 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                 is Screen.Gis -> {
                     val r = region
                     if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
-                        region = r, field = container.field, focus = screen.focus, onBack = { nav.pop() },
-                        onPhoto = { code, layer -> nav.push(Screen.Camera(code, layer)) },
+                        region = r, focus = screen.focus, onBack = { nav.pop() },
                     )
                 }
-                is Screen.Camera -> CameraScreen(
-                    field = container.field, region = region, code = screen.code, layer = screen.layer,
-                    onBack = { nav.pop() },
-                )
+                Screen.Camera -> CameraScreen(onBack = { nav.pop() })
             }
         }
     }

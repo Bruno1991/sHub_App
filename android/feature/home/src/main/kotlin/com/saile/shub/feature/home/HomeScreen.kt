@@ -49,7 +49,6 @@ data class HomeStatus(
     val wifi: Boolean,
     val enrolled: Boolean,
     val busyTask: String?,
-    val unsent: Int,
     val updatesAvailable: Boolean,
 )
 
@@ -91,12 +90,12 @@ fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, on
         }
 
         ToolTile(
-            "sGis", "Mapa da rede elétrica e satélite; busca de UC, medidor, cliente, ativo e coordenada; medições e anomalias.",
+            "sGis", "Mapa da rede elétrica e satélite; localize elementos da rede, UC, medidor e cliente, com rota pelo Google Maps.",
             Icons.Filled.Map, ShubColors.Gis, enabled = region?.network != null || region?.basemap != null,
             disabledHint = "Requer os dados da região",
         ) { onOpen(Tool.GIS) }
         ToolTile(
-            "sFoto", "Câmera com carimbo: data e hora, coordenadas UTM, município, azimute e identificação do ativo.",
+            "sFoto", "Câmera técnica de campo com carimbo: UTM, GEO, altitude, azimute, data e hora, endereço e logo.",
             Icons.Filled.CameraAlt, ShubColors.Camera, enabled = true,
         ) { onOpen(Tool.CAMERA) }
 
@@ -156,7 +155,6 @@ private fun SyncRow(s: HomeStatus, onSync: () -> Unit) {
                         s.busyTask != null -> s.busyTask
                         !s.enrolled -> "Aparelho não ativado"
                         s.updatesAvailable -> "Há atualização disponível"
-                        s.unsent > 0 -> "${s.unsent} registro(s) aguardando envio"
                         !s.wifi -> "Sem Wi-Fi · trabalhando offline"
                         else -> "Em dia"
                     },

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,7 +32,7 @@ import com.saile.shub.core.designsystem.ShubScreen
 import com.saile.shub.core.designsystem.StatusLevel
 import com.saile.shub.core.designsystem.StatusPill
 
-/** Central de atualização: dados da região, versão do app e envio de registros — tudo só no Wi-Fi. */
+/** Central de atualização: dados da região e versão do app — tudo só no Wi-Fi. */
 @Composable
 fun SyncScreen(manager: SyncManager, appVersion: String, onBack: () -> Unit) {
     val s by manager.state.collectAsStateWithLifecycle()
@@ -117,13 +116,6 @@ fun SyncScreen(manager: SyncManager, appVersion: String, onBack: () -> Unit) {
                 }
             }
 
-            SectionCard(title = "Registros de campo") {
-                Text(
-                    if (s.unsent == 0) "Todos os registros foram enviados." else "${s.unsent} registro(s) aguardando Wi-Fi para envio.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (s.unsent > 0) FieldButton("Enviar agora", manager::uploadNow, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudUpload, enabled = s.wifi && !s.busy, tonal = true)
-            }
 
             FieldButton("Verificar agora", { manager.refresh() }, Modifier.fillMaxWidth(), icon = Icons.Filled.Refresh, enabled = s.wifi && !s.busy)
             s.lastCheck?.let {
