@@ -92,6 +92,7 @@ dependencies {
     implementation(project(":feature:sync"))
     implementation(project(":feature:gis"))
     implementation(project(":feature:route"))
+    implementation(project(":feature:camera"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

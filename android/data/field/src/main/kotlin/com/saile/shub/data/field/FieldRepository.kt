@@ -26,6 +26,20 @@ class FieldRepository(private val dao: FieldDao, private val http: SyncHttp) {
         return r
     }
 
+    /** Metadados da foto (a imagem fica no aparelho, em Pictures/sHub). */
+    suspend fun addPhoto(
+        uri: String, lat: Double?, lon: Double?, accuracyM: Float?, headingDeg: Int?,
+        targetCode: String?, targetLayer: String?, note: String, stamp: List<String>,
+    ) = dao.insert(
+        FieldRecord(
+            uuid = UUID.randomUUID().toString(), type = "photo", createdAt = System.currentTimeMillis(),
+            lat = lat, lon = lon, accuracyM = accuracyM, targetCode = targetCode, targetLayer = targetLayer,
+            title = "Foto" + (targetCode?.let { " · $it" } ?: ""),
+            payloadJson = JSONObject().put("heading", headingDeg).put("note", note).put("stamp", JSONArray(stamp)).toString(),
+            photoUris = JSONArray(listOf(uri)).toString(),
+        )
+    )
+
     suspend fun markVisit(livro: String, rota: String, cdc: String, status: VisitStatus, note: String, lat: Double?, lon: Double?) {
         val now = System.currentTimeMillis()
         dao.upsertVisit(RouteVisit(livro, rota, cdc, status, note, now, lat, lon))

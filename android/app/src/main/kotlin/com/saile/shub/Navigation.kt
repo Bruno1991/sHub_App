@@ -8,7 +8,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -17,8 +16,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.saile.shub.core.designsystem.SectionCard
-import com.saile.shub.core.designsystem.ShubScreen
+import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
@@ -32,9 +30,9 @@ sealed interface Screen {
     data object Home : Screen
     data object Sync : Screen
     data class Enroll(val code: String) : Screen
-    data class ToolScreen(val tool: Tool) : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
     data object Route : Screen
+    data class Camera(val code: String? = null, val layer: String? = null) : Screen
 }
 
 /** Navegação simples por pilha (poucas telas, sem dependência extra). */
@@ -73,7 +71,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                             when (it) {
                                 Tool.GIS -> Screen.Gis()
                                 Tool.ROUTE -> Screen.Route
-                                else -> Screen.ToolScreen(it)
+                                Tool.CAMERA -> Screen.Camera()
                             }
                         )
                     },
@@ -88,7 +86,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                     val r = region
                     if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
                         region = r, field = container.field, focus = screen.focus, onBack = { nav.pop() },
-                        onPhoto = { _, _ -> nav.push(Screen.ToolScreen(Tool.CAMERA)) },
+                        onPhoto = { code, layer -> nav.push(Screen.Camera(code, layer)) },
                     )
                 }
                 Screen.Route -> {
@@ -98,9 +96,11 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         onOpenMap = { lat, lon, title -> nav.push(Screen.Gis(GisFocus(lat, lon, title))) },
                     )
                 }
-                is Screen.ToolScreen -> ShubScreen(screen.tool.name, onBack = { nav.pop() }) {
-                    SectionCard { Text("Em construção.") }
-                }
+                is Screen.Camera -> CameraScreen(
+                    field = container.field, code = screen.code, layer = screen.layer,
+                    locateMunicipality = { lat, lon -> region?.municipalities?.locate(lat, lon) },
+                    onBack = { nav.pop() },
+                )
             }
         }
     }
