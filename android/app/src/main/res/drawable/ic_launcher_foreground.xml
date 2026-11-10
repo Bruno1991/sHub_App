@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Raio dentro de um hexágono: ferramenta de campo para rede elétrica. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#4C9AFF"
+        android:pathData="M54,24 L80,39 L80,69 L54,84 L28,69 L28,39 Z" />
+    <path
+        android:fillColor="#0E1116"
+        android:pathData="M54,30 L75,42 L75,66 L54,78 L33,66 L33,42 Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M58,36 L42,57 L52,57 L48,72 L66,49 L55,49 Z" />
+</vector>

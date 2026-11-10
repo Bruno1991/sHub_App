@@ -1,18 +1,10 @@
 package com.saile.shub.data.packages
 
-import com.saile.shub.data.device.DeniedException
-import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncHttp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
-import java.net.HttpURLConnection
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -48,6 +40,8 @@ class PackageSync(
     private val store: RegionStore,
     private val verifier: ManifestVerifier,
 ) {
+    private val downloader = ResumableDownloader(http)
+
     suspend fun regions(force: Boolean = false): List<RemoteRegion> {
         val arr = http.json("GET", "/regions" + if (force) "?force=1" else "").getJSONArray("regions")
         return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
@@ -71,81 +65,38 @@ class PackageSync(
         return RegionUpdate(m, sig, links, pending)
     }
 
-    /** Baixa e instala. [onProgress] é chamado com frequência limitada. */
+    /**
+     * Baixa e instala. Primeiro baixa e confere TODOS os arquivos em .partial; só então troca os arquivos
+     * (renomeação atômica) e grava o manifesto por último: uma interrupção nunca deixa a região meio trocada.
+     */
     suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit): Int = withContext(Dispatchers.IO) {
         val uf = update.manifest.region
-        var installed = 0
-        update.pending.forEachIndexed { i, f ->
+        val total = update.pending.size
+        val staged = update.pending.mapIndexed { i, f ->
             val link = update.links[f.name] ?: throw IOException("Arquivo ausente no servidor: ${f.name}")
             val part = File(store.partialDir(uf), f.name + "." + f.sha256.take(12))
-            download(link, part, f, i, update.pending.size, onProgress)
-            onProgress(SyncProgress.Verifying(f, i + 1, update.pending.size))
+            downloader.download(link, part, f.size, onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }) { done ->
+                onProgress(SyncProgress.Downloading(f, i + 1, total, done, f.size))
+            }
+            onProgress(SyncProgress.Verifying(f, i + 1, total))
             if (sha256(part) != f.sha256) {
                 part.delete()
                 throw IOException("Arquivo corrompido: ${f.name} (tente de novo)")
             }
+            f to part
+        }
+        for ((f, part) in staged) {
             val target = store.file(uf, f.name)
             if (!part.renameTo(target)) {
                 target.delete()
                 check(part.renameTo(target)) { "Não foi possível instalar ${f.name}" }
             }
-            installed++
         }
         store.commitManifest(uf, update.manifest.raw, update.signature)
         store.cleanup(uf)
         store.partialDir(uf).deleteRecursively()
         if (store.activeRegion == null) store.activeRegion = uf
-        installed
-    }
-
-    private suspend fun download(link: String, part: File, f: PackageFile, index: Int, total: Int, onProgress: (SyncProgress) -> Unit) {
-        var attempt = 0
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val have = if (part.exists()) part.length() else 0L
-            if (have == f.size) return
-            if (have > f.size) part.delete()
-            var conn: HttpURLConnection? = null
-            try {
-                conn = http.open("GET", link).apply { if (have > 0) setRequestProperty("Range", "bytes=$have-") }
-                val code = conn.responseCode
-                if (code == 401 || code == 403) throw DeniedException(code, "Acesso negado")
-                if (code != 200 && code != 206) throw IOException("HTTP $code")
-                val start = if (code == 206) have else 0L
-                RandomAccessFile(part, "rw").use { raf ->
-                    raf.setLength(start)
-                    raf.seek(start)
-                    conn.inputStream.use { input ->
-                        val buf = ByteArray(256 * 1024)
-                        var done = start
-                        var last = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            currentCoroutineContext().ensureActive()
-                            raf.write(buf, 0, n)
-                            done += n
-                            val now = System.currentTimeMillis()
-                            if (now - last > 300) { last = now; onProgress(SyncProgress.Downloading(f, index + 1, total, done, f.size)) }
-                        }
-                    }
-                }
-                attempt = 0
-            } catch (e: NoWifiException) {
-                onProgress(SyncProgress.WaitingWifi)
-                http.observeWifi().first { it }           // pausa até o Wi-Fi voltar; retoma do mesmo byte
-            } catch (e: DeniedException) {
-                throw e
-            } catch (e: IOException) {
-                if (++attempt > 8) throw e
-                if (http.wifiNetwork() == null) {
-                    onProgress(SyncProgress.WaitingWifi)
-                    http.observeWifi().first { it }
-                } else delay(2_000L * attempt)
-            } finally {
-                conn?.disconnect()
-            }
-        }
+        staged.size
     }
 
     companion object {
