@@ -32,7 +32,9 @@ campo, mapa híbrido, balão de GPS ±m/UTM e as opções de configuração do m
 | Tela da câmera | ✅ | obturador menor e barras mais finas; prévia de foto mais alta que 3:4 sem cortar o carimbo (limite calculado da margem do carimbo) |
 | Logo | ✅ | Nenhuma ou um dos logos SVG embutidos |
 | Foto | ✅ | `Pictures/sHub/sHub_yyyyMMdd_HHmmss_SSS.jpg` em resolução máxima (3060×4080 no A23), carimbo desenhado na imagem com o mesmo desenho da prévia, EXIF (data, GPS, altitude, direção, software, operador, endereço) |
-| Vídeo com áudio | 🟡 | `Movies/sHub/sHub_VID_yyyyMMdd_HHmmss.mp4` com carimbo (720×1280 no A23). Áudio depende da permissão de microfone, agora pedida ao abrir e ao entrar no modo vídeo; gravação com áudio ainda não conferida |
+| Vídeo com áudio | ✅ | `Movies/sHub/sHub_VID_yyyyMMdd_HHmmss.mp4` em 4:3 (1080×1440 no A23), com áudio; carimbo inteiro, sem recorte |
 | Flash (auto/ligado/desligado), trocar câmera, atualizar localização | ✅ | |
+| Foco por toque | ✅ | anel branco no ponto tocado; verde quando a câmera confirma o foco |
+| Celular deitado | ✅ | a tela fica em retrato e só os ícones giram; o carimbo segue a posição da câmera e a foto/vídeo saem deitados (4080×3060), com o carimbo em pé |
 | Galeria sHub | ✅ | só a mídia do próprio app; deslizar entre fotos/vídeos ("n / total"), barra de avanço no vídeo, Metadados (Copiar metadados, Gerar rota no Google Maps), compartilhar, excluir |
 | Endereço | 🟡 | Geocoder do Android: precisa de internet; offline o carimbo fica sem endereço (como no original) |

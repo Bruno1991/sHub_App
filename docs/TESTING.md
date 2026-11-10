@@ -32,7 +32,11 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sFoto (10/11): galeria desliza entre fotos | ✅ "1 / 72" → "2 / 72" |
 | sGis (10/11): Configurações (Mapas + Elementos GPKG), marcar/desmarcar camada | ✅ |
 | sFoto (10/11): vídeo com carimbo | ✅ 720×1280, 8 s; **sem áudio** porque o microfone nunca tinha sido pedido (corrigido: agora pede) |
-| sFoto (10/11): vídeo com áudio | ⬜ aguardando o usuário permitir o microfone |
+| sFoto (10/11): vídeo com áudio | ✅ após o usuário liberar o microfone |
+| sFoto (10/11): vídeo em 4:3 com carimbo inteiro | ✅ 1080×1440; antes 720×1280 recortado do quadro 3:4 (carimbo e logo cortados, aspecto de zoom) |
+| sFoto (10/11): celular deitado — ícones giram, carimbo acompanha | ✅ foto 4080×3060 e vídeo com rotação -90° no arquivo, carimbo em pé no canto inferior direito |
+| sFoto (10/11): foco por toque | ✅ anel no ponto; câmera confirmou o foco |
+| sGis (10/11): Configurações abrem com as seções recolhidas | ✅ |
 
 Problemas encontrados no aparelho e corrigidos (10/11, porte do sFoto): foto em 1440×1080 — no A23 (câmera nível
 LIMITED) o CameraX só usa 4080×3060 com `CAPTURE_MODE_MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`,

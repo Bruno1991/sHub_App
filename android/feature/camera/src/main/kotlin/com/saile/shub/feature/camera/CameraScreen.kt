@@ -5,10 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.Mutex
 import android.graphics.Matrix
-import androidx.camera.core.ImageProxy
 import android.graphics.PorterDuff
 import android.media.MediaActionSound
 import android.os.Handler
@@ -18,34 +15,38 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
-import androidx.camera.effects.Frame
-import androidx.camera.effects.OverlayEffect
-import androidx.camera.core.Camera
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.effects.Frame
+import androidx.camera.effects.OverlayEffect
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
-import androidx.camera.video.VideoCapture
-import android.view.Surface
-import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,9 +88,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -100,9 +104,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.device.HeadingSensor
 import com.saile.shub.data.device.LocationTracker
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private enum class SFotoPage { CAMERA, SETTINGS, GALLERY }
@@ -120,6 +127,7 @@ fun CameraScreen(onBack: () -> Unit) {
     var page by remember { mutableStateOf(SFotoPage.CAMERA) }
     fun update(p: PhotoPrefs) { prefs = p; store.save(p) }
 
+    LockPortrait()
     BackHandler(enabled = page != SFotoPage.CAMERA) { page = SFotoPage.CAMERA }
     when (page) {
         SFotoPage.CAMERA -> CameraPage(prefs, repo, ::update, onBack, onSettings = { page = SFotoPage.SETTINGS }, onGallery = { page = SFotoPage.GALLERY })
@@ -172,6 +180,9 @@ private fun CameraPage(
     var message by remember { mutableStateOf<String?>(null) }
     var lastThumb by remember { mutableStateOf<Bitmap?>(null) }
     var locationRequest by remember { mutableLongStateOf(0L) }
+    // a tela fica em retrato; a posição física do aparelho gira só os ícones, o carimbo e a foto/vídeo gravados
+    val deviceRotation by rememberDeviceRotation()
+    val iconAngle by animateFloatAsState(DeviceOrientation.iconAngle(deviceRotation), label = "icones")
 
     LaunchedEffect(hasLocation, locationRequest) {
         if (hasLocation) tracker.updates(1000).collect { loc ->
@@ -189,7 +200,7 @@ private fun CameraPage(
 
     // câmera + efeito de sobreposição (o carimbo vai para prévia, foto e vídeo), como no sFoto original:
     // foto = Preview + ImageCapture (resolução máxima 4:3); vídeo = Preview + VideoCapture com áudio.
-    val previewView = remember { PreviewView(context) }
+    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -198,8 +209,6 @@ private fun CameraPage(
 
     DisposableEffect(hasCamera, videoMode, prefs.lensFacingBack, lifecycleOwner) {
         if (!hasCamera) return@DisposableEffect onDispose { }
-        // foto: quadro 4:3 recortado só nas laterais (PREVIEW_ASPECT); vídeo: quadro 16:9 inteiro, sem recorte
-        previewView.scaleType = if (videoMode) PreviewView.ScaleType.FIT_CENTER else PreviewView.ScaleType.FILL_CENTER
         val future = ProcessCameraProvider.getInstance(context)
         var effect: OverlayEffect? = null
         var disposed = false
@@ -207,7 +216,7 @@ private fun CameraPage(
             if (disposed) return@addListener
             val provider = future.get()
             val ratio = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
-            val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+            val rotation = deviceRotation
             val preview = Preview.Builder().setResolutionSelector(ratio).build().also { it.surfaceProvider = previewView.surfaceProvider }
             // o efeito na captura de foto faria o CameraX tirar a foto do fluxo da prévia (1440×1080);
             // por isso na foto ele fica só na prévia e o carimbo é desenhado na imagem em resolução máxima (stampedPhoto)
@@ -217,7 +226,8 @@ private fun CameraPage(
             effect = e
             val group = UseCaseGroup.Builder().addUseCase(preview).addEffect(e)
             if (videoMode) {
-                val recorder = Recorder.Builder().setQualitySelector(
+                // 4:3 como o quadro em que o carimbo é desenhado: em 16:9 o vídeo recortava as laterais (carimbo cortado, "zoom")
+                val recorder = Recorder.Builder().setAspectRatio(AspectRatio.RATIO_4_3).setQualitySelector(
                     QualitySelector.fromOrderedList(listOf(Quality.FHD, Quality.HD, Quality.SD), FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)),
                 ).build()
                 val vc = VideoCapture.Builder(recorder).setTargetRotation(rotation).build()
@@ -248,6 +258,12 @@ private fun CameraPage(
             camera = null
             effect?.close()
         }
+    }
+    LaunchedEffect(deviceRotation, recording, imageCapture, videoCapture) {
+        if (recording != null) return@LaunchedEffect // o vídeo mantém a posição do início da gravação
+        stamp.deviceDegrees = DeviceOrientation.degreesOf(deviceRotation)
+        imageCapture?.targetRotation = deviceRotation
+        videoCapture?.targetRotation = deviceRotation
     }
     LaunchedEffect(prefs.flashMode, imageCapture, camera, videoMode) {
         imageCapture?.flashMode = prefs.flashMode
@@ -334,13 +350,13 @@ private fun CameraPage(
                 }) {
                     Icon(
                         when (prefs.flashMode) { ImageCapture.FLASH_MODE_ON -> Icons.Filled.FlashOn; ImageCapture.FLASH_MODE_OFF -> Icons.Filled.FlashOff; else -> Icons.Filled.FlashAuto },
-                        "Flash", tint = Color.White, modifier = Modifier.size(30.dp),
+                        "Flash", tint = Color.White, modifier = Modifier.size(30.dp).rotate(iconAngle),
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 if (recording != null) RecordingTimer(recordStart)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSettings, enabled = recording == null) { Icon(Icons.Filled.Settings, "Configurações", tint = Color.White, modifier = Modifier.size(30.dp)) }
+                IconButton(onClick = onSettings, enabled = recording == null) { Icon(Icons.Filled.Settings, "Configurações", tint = Color.White, modifier = Modifier.size(30.dp).rotate(iconAngle)) }
             }
 
             // prévia (o carimbo já vem desenhado pelo efeito): ocupa a altura até a proporção do sFoto original;
@@ -352,6 +368,33 @@ private fun CameraPage(
                             factory = { previewView },
                             modifier = Modifier.fillMaxSize(),
                         )
+                        // foco e exposição no ponto tocado
+                        // anel branco enquanto foca; verde quando a câmera confirma o foco
+                        var focusAt by remember { mutableStateOf<Offset?>(null) }
+                        var focused by remember { mutableStateOf(false) }
+                        Box(Modifier.fillMaxSize().pointerInput(camera) {
+                            detectTapGestures { pos ->
+                                val cam = camera ?: return@detectTapGestures
+                                val point = previewView.meteringPointFactory.createPoint(pos.x, pos.y)
+                                val result = cam.cameraControl.startFocusAndMetering(
+                                    FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                        .setAutoCancelDuration(3, TimeUnit.SECONDS).build(),
+                                )
+                                focusAt = pos
+                                focused = false
+                                result.addListener({
+                                    val ok = runCatching { result.get().isFocusSuccessful }.getOrDefault(false)
+                                    Log.d("sFotoFoco", "foco no toque: ${if (ok) "ok" else "não confirmado"}")
+                                    if (focusAt == pos) focused = ok
+                                }, ContextCompat.getMainExecutor(context))
+                            }
+                        })
+                        focusAt?.let { at ->
+                            LaunchedEffect(at) { delay(1500); if (focusAt == at) focusAt = null }
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawCircle(if (focused) Color(0xFF4CAF50) else Color.White, radius = 34.dp.toPx(), center = at, style = Stroke(2.dp.toPx()))
+                            }
+                        }
                         if (prefs.showGrid) Canvas(Modifier.fillMaxSize()) {
                             val c = Color.White.copy(alpha = 0.5f)
                             for (i in 1..2) {
@@ -376,7 +419,7 @@ private fun CameraPage(
             // barra inferior: galeria, foto/vídeo, obturador, trocar câmera, atualizar localização
             Row(Modifier.fillMaxWidth().height(132.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null, onClick = onGallery),
+                Box(Modifier.size(56.dp).rotate(iconAngle).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null, onClick = onGallery),
                     contentAlignment = Alignment.Center) {
                     val t = lastThumb
                     if (t != null) Image(t.asImageBitmap(), "Galeria", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -388,7 +431,7 @@ private fun CameraPage(
                     if (videoMode && !granted(context, Manifest.permission.RECORD_AUDIO)) permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                 }, enabled = recording == null) {
                     Icon(if (videoMode) Icons.Filled.PhotoCamera else Icons.Filled.Videocam, if (videoMode) "Modo foto" else "Modo vídeo",
-                        tint = Color.White, modifier = Modifier.size(36.dp))
+                        tint = Color.White, modifier = Modifier.size(36.dp).rotate(iconAngle))
                 }
                 Box(
                     Modifier.size(74.dp).border(4.dp, Color.White, CircleShape).padding(8.dp)
@@ -396,11 +439,11 @@ private fun CameraPage(
                         .clickable(enabled = hasCamera) { if (videoMode) toggleRecording() else takePhoto() },
                 )
                 IconButton(onClick = { onPrefs(prefs.copy(lensFacingBack = !prefs.lensFacingBack)) }, enabled = recording == null) {
-                    Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White, modifier = Modifier.size(36.dp))
+                    Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White, modifier = Modifier.size(36.dp).rotate(iconAngle))
                 }
                 IconButton(onClick = {
                     if (!hasLocation) requestPermissions() else { message = "Atualizando localização..."; locationRequest = System.currentTimeMillis() }
-                }) { Icon(Icons.Filled.GpsFixed, "Atualizar localização", tint = Color.White, modifier = Modifier.size(36.dp)) }
+                }) { Icon(Icons.Filled.GpsFixed, "Atualizar localização", tint = Color.White, modifier = Modifier.size(36.dp).rotate(iconAngle)) }
             }
         }
     }
@@ -431,16 +474,19 @@ private class StampHolder {
     @Volatile var prefs: PhotoPrefs = PhotoPrefs()
     @Volatile var data: StampData = StampData(System.currentTimeMillis(), null, null, null, null, null, "sFoto")
 
+    /** Posição do aparelho em graus (0, 90, 180, 270): o carimbo é desenhado em pé para quem segura o celular. */
+    @Volatile var deviceDegrees: Int = 0
+
     @Synchronized fun update(f: (StampData) -> StampData) { data = f(data).copy(userName = prefs.userName) }
 }
 
-/** Desenha o carimbo no quadro, compensando rotação e espelhamento do sensor. */
+/** Desenha o carimbo no quadro, compensando a rotação do sensor, a posição do aparelho e o espelhamento. */
 private fun drawStamp(frame: Frame, painter: StampPainter, stamp: StampHolder) {
     val canvas = frame.overlayCanvas
     canvas.drawColor(0, PorterDuff.Mode.CLEAR)
     val bw = canvas.width.toFloat()
     val bh = canvas.height.toFloat()
-    val rot = frame.rotationDegrees
+    val rot = DeviceOrientation.stampRotation(frame.rotationDegrees, stamp.deviceDegrees, frame.isMirroring)
     canvas.save()
     when (rot) {
         90 -> { canvas.translate(0f, bh); canvas.rotate(-90f) }

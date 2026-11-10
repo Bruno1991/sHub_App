@@ -33,8 +33,8 @@ import com.saile.shub.data.packages.NetworkLayer
 internal fun GisSettingsScreen(ui: GisUi, region: ActiveRegion, icons: Map<String, Bitmap>, controller: GisController, onBack: () -> Unit) {
     SettingsScreen(onBack) {
         val modes = BaseMode.entries.filter { if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null }
-        SettingsChoice("Mapas", modes.map { it.label to it }, ui.baseMode, initiallyOpen = true, onSelect = controller::setBaseMode)
-        SettingsSection("Elementos GPKG", initiallyOpen = true) {
+        SettingsChoice("Mapas", modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
+        SettingsSection("Elementos GPKG") {
             if (ui.layers.isEmpty()) Text("Sem elementos da rede nesta região.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             ui.layers.forEach { l ->
                 SettingsCheckbox(
