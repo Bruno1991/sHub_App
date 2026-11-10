@@ -27,8 +27,17 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sGis (10/11): elemento mostra só dados do banco + Copiar info + Ir até | ✅ chave CACFU02181 |
 | sGis (10/11): toque longo mostra UTM uma única vez | ✅ |
 | sFoto (10/11, porte do original): carimbo com ícones, cor e posição, EXIF | ✅ |
-| sFoto (10/11): resolução máxima 4:3 após trocar o controlador por casos de uso diretos | ⬜ aguardando conferência |
-| sFoto (10/11): vídeo com carimbo e áudio | ⬜ |
+| sFoto (10/11): foto em resolução máxima com carimbo | ✅ 3060×4080, EXIF com GPS/altitude/direção; carimbo idêntico ao da prévia |
+| sFoto (10/11): barras mais finas, obturador menor, carimbo inteiro na prévia | ✅ |
+| sFoto (10/11): galeria desliza entre fotos | ✅ "1 / 72" → "2 / 72" |
+| sGis (10/11): Configurações (Mapas + Elementos GPKG), marcar/desmarcar camada | ✅ |
+| sFoto (10/11): vídeo com carimbo | ✅ 720×1280, 8 s; **sem áudio** porque o microfone nunca tinha sido pedido (corrigido: agora pede) |
+| sFoto (10/11): vídeo com áudio | ⬜ aguardando o usuário permitir o microfone |
+
+Problemas encontrados no aparelho e corrigidos (10/11, porte do sFoto): foto em 1440×1080 — no A23 (câmera nível
+LIMITED) o CameraX só usa 4080×3060 com `CAPTURE_MODE_MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`,
+e o efeito de carimbo na captura também puxa a foto para o fluxo da prévia (agora o carimbo é desenhado na foto);
+microfone nunca pedido porque o pedido só disparava se faltasse câmera ou localização.
 
 Problemas encontrados no aparelho e corrigidos (10/11): registro coletado invisível com a camada "Meus registros"
 desligada (agora religa ao salvar); "Voltar" fechava o sGis com painel aberto; contador do rastro zerava após

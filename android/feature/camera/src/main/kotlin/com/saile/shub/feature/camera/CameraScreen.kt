@@ -5,6 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import android.graphics.Matrix
+import androidx.camera.core.ImageProxy
 import android.graphics.PorterDuff
 import android.media.MediaActionSound
 import android.os.Handler
@@ -25,6 +29,7 @@ import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
@@ -137,6 +142,8 @@ private fun CameraPage(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val painter = remember { StampPainter(context) }
+    val photoPainter = remember { StampPainter(context) }
+    val photoLock = remember { Mutex() }
     val address = remember { AddressResolver(context) }
     val tracker = remember { LocationTracker(context) }
     val sound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK); load(MediaActionSound.START_VIDEO_RECORDING); load(MediaActionSound.STOP_VIDEO_RECORDING) } }
@@ -149,12 +156,12 @@ private fun CameraPage(
         hasLocation = r[Manifest.permission.ACCESS_FINE_LOCATION] ?: hasLocation
         askedOnce = true
     }
-    fun requestPermissions() = permissions.launch(buildList {
-        add(Manifest.permission.CAMERA); add(Manifest.permission.RECORD_AUDIO)
-        add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (android.os.Build.VERSION.SDK_INT < 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    }.toTypedArray())
-    LaunchedEffect(Unit) { if (!hasCamera || !hasLocation) requestPermissions() }
+    /** Pede só o que ainda falta (câmera, microfone para o vídeo, localização e, no Android 9-, gravação). */
+    fun requestPermissions() {
+        val missing = REQUIRED_PERMISSIONS.filterNot { granted(context, it) }
+        if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
+    }
+    LaunchedEffect(Unit) { requestPermissions() }
 
     // dados do carimbo, lidos pelo efeito de sobreposição a cada quadro
     val stamp = remember { StampHolder() }
@@ -202,8 +209,9 @@ private fun CameraPage(
             val ratio = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
             val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
             val preview = Preview.Builder().setResolutionSelector(ratio).build().also { it.surfaceProvider = previewView.surfaceProvider }
-            val targets = if (videoMode) CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE
-            else CameraEffect.PREVIEW or CameraEffect.IMAGE_CAPTURE or CameraEffect.VIDEO_CAPTURE
+            // o efeito na captura de foto faria o CameraX tirar a foto do fluxo da prévia (1440×1080);
+            // por isso na foto ele fica só na prévia e o carimbo é desenhado na imagem em resolução máxima (stampedPhoto)
+            val targets = if (videoMode) CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE else CameraEffect.PREVIEW
             val e = OverlayEffect(targets, 0, Handler(effectThread.looper), Consumer { t -> Log.w("sFotoOverlay", "Falha no overlay", t) })
             e.setOnDrawListener { frame -> drawStamp(frame, painter, stamp); true }
             effect = e
@@ -215,8 +223,14 @@ private fun CameraPage(
                 val vc = VideoCapture.Builder(recorder).setTargetRotation(rotation).build()
                 group.addUseCase(vc); videoCapture = vc; imageCapture = null
             } else {
-                val ic = ImageCapture.Builder().setResolutionSelector(ratio).setTargetRotation(rotation)
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setFlashMode(prefs.flashMode).build()
+                // foto na maior resolução 4:3 do sensor. Em câmeras de nível LIMITED (Galaxy A23) o CameraX descarta
+                // 4080×3060 por não sustentar a taxa normal e o modo de baixa latência usa YUV ≤ 1080p: sem as duas
+                // opções abaixo a foto sai em 1440×1080
+                val full = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE).build()
+                val ic = ImageCapture.Builder().setResolutionSelector(full).setTargetRotation(rotation)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setFlashMode(prefs.flashMode).build()
                 group.addUseCase(ic); imageCapture = ic; videoCapture = null
             }
             val selector = if (prefs.lensFacingBack) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
@@ -242,21 +256,26 @@ private fun CameraPage(
     }
 
     fun takePhoto() {
-        val d = stamp.data
-        val name = StampText.photoName(System.currentTimeMillis())
-        val options = ImageCapture.OutputFileOptions.Builder(context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, repo.photoValues(name, d.time)).build()
         val capture = imageCapture ?: run { message = "Câmera ainda não está pronta."; return }
-        if (prefs.playShutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
-        stamp.frozen = d // o carimbo da foto mostra o instante do disparo (igual ao EXIF)
-        capture.takePicture(options, ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
-            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                stamp.frozen = null
-                val uri = output.savedUri
-                if (uri == null) { message = "Foto salva, mas o URI não foi informado pelo sistema."; return }
-                scope.launch(Dispatchers.IO) {
-                    repo.writeExif(uri, d)
+        val d = stamp.data // dados do instante do disparo (os mesmos do EXIF)
+        val p = prefs
+        val name = StampText.photoName(System.currentTimeMillis())
+        if (p.playShutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        capture.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) {
+                scope.launch(Dispatchers.Default) {
+                    val uri = photoLock.withLock {
+                        runCatching {
+                            val bmp = image.use { stampedPhoto(it, photoPainter, p, d) }
+                            try { repo.savePhoto(bmp, name, d) } finally { bmp.recycle() }
+                        }.getOrNull()
+                    }
+                    if (uri == null) {
+                        withContext(Dispatchers.Main) { message = "Falha ao salvar a foto." }
+                        return@launch
+                    }
                     val ok = runCatching { repo.saveInfo(name, CaptureInfo(StampText.overlayLines(d), d.position)) }.isSuccess
-                    val thumb = repo.list().firstOrNull()?.let { repo.thumbnail(it, 192) }
+                    val thumb = withContext(Dispatchers.IO) { repo.list().firstOrNull()?.let { repo.thumbnail(it, 192) } }
                     withContext(Dispatchers.Main) {
                         lastThumb = thumb ?: lastThumb
                         message = if (ok) "Foto salva em Pictures/sHub." else "Foto salva, mas não foi possível registrar os metadados."
@@ -265,8 +284,7 @@ private fun CameraPage(
             }
 
             override fun onError(e: ImageCaptureException) {
-                stamp.frozen = null
-                message = "Falha ao salvar a foto: ${e.message ?: "erro da câmera"}"
+                message = "Falha ao tirar a foto: ${e.message ?: "erro da câmera"}"
             }
         })
     }
@@ -364,7 +382,11 @@ private fun CameraPage(
                     if (t != null) Image(t.asImageBitmap(), "Galeria", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     else Icon(Icons.Filled.Image, "Galeria", tint = Color.White, modifier = Modifier.size(32.dp))
                 }
-                IconButton(onClick = { videoMode = !videoMode }, enabled = recording == null) {
+                IconButton(onClick = {
+                    videoMode = !videoMode
+                    // o vídeo grava com áudio: se o microfone ainda não foi liberado, pede ao entrar no modo vídeo
+                    if (videoMode && !granted(context, Manifest.permission.RECORD_AUDIO)) permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }, enabled = recording == null) {
                     Icon(if (videoMode) Icons.Filled.PhotoCamera else Icons.Filled.Videocam, if (videoMode) "Modo foto" else "Modo vídeo",
                         tint = Color.White, modifier = Modifier.size(36.dp))
                 }
@@ -409,8 +431,6 @@ private class StampHolder {
     @Volatile var prefs: PhotoPrefs = PhotoPrefs()
     @Volatile var data: StampData = StampData(System.currentTimeMillis(), null, null, null, null, null, "sFoto")
 
-    /** Dados congelados durante o disparo da foto. */
-    @Volatile var frozen: StampData? = null
     @Synchronized fun update(f: (StampData) -> StampData) { data = f(data).copy(userName = prefs.userName) }
 }
 
@@ -430,8 +450,25 @@ private fun drawStamp(frame: Frame, painter: StampPainter, stamp: StampHolder) {
     val w = if (rot == 90 || rot == 270) bh else bw
     val h = if (rot == 90 || rot == 270) bw else bh
     if (frame.isMirroring) { canvas.translate(w, 0f); canvas.scale(-1f, 1f) }
-    painter.draw(canvas, w, h, stamp.prefs, stamp.frozen ?: stamp.data)
+    painter.draw(canvas, w, h, stamp.prefs, stamp.data)
     canvas.restore()
+}
+
+/** Foto em resolução máxima, em pé, com o carimbo desenhado pelo mesmo [StampPainter] da prévia. */
+private fun stampedPhoto(image: ImageProxy, painter: StampPainter, prefs: PhotoPrefs, d: StampData): Bitmap {
+    val src = image.toBitmap()
+    val rotation = image.imageInfo.rotationDegrees
+    val upright = if (rotation == 0) src else Bitmap.createBitmap(src, 0, 0, src.width, src.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        .also { if (it !== src) src.recycle() }
+    val out = if (upright.isMutable) upright else upright.copy(Bitmap.Config.ARGB_8888, true).also { upright.recycle() }
+    painter.draw(android.graphics.Canvas(out), out.width.toFloat(), out.height.toFloat(), prefs, d)
+    return out
+}
+
+private val REQUIRED_PERMISSIONS = buildList {
+    add(Manifest.permission.CAMERA); add(Manifest.permission.RECORD_AUDIO)
+    add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION)
+    if (android.os.Build.VERSION.SDK_INT < 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
 }
 
 private fun granted(context: Context, p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED

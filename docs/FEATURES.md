@@ -9,7 +9,7 @@ Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não fe
 
 | Função | Estado | Observação |
 |---|---|---|
-| Mapa base offline: Padrão e Satélite | ✅ | engrenagem → **Configurações** → Mapas (mesmo padrão das configurações do sFoto; tela nova ainda não conferida no aparelho) |
+| Mapa base offline: Padrão e Satélite | ✅ | engrenagem → **Configurações** → Mapas (mesmo padrão das configurações do sFoto) |
 | Elementos da rede (GPKG) com ícones e cores do sGis original | ✅ | Configurações → **Elementos GPKG**: marcar/desmarcar cada camada, com ícone, quantidade e zoom mínimo |
 | Clientes no mapa | ✅ | **só o cliente pesquisado** aparece; nenhuma UC é desenhada por padrão |
 | Busca: UC, medidor, cliente, código de ativo, coordenada (UTM/decimal/GMS) | ✅ | offline, sem acento e por prefixo |
@@ -29,10 +29,10 @@ campo, mapa híbrido, balão de GPS ±m/UTM e as opções de configuração do m
 | Posição do carimbo | ✅ | 4 cantos e meio inferior; logo no canto diagonal oposto |
 | Cor da fonte | ✅ | Amarelo, Verde, Ciano, Magenta, Vermelho, Laranja, Branco |
 | Fundo de alto contraste, grade 3x3, som do obturador | ✅ | |
-| Tela da câmera | 🟡 | obturador menor e barras mais finas; prévia de foto mais alta que 3:4 sem cortar o carimbo (limite calculado da margem do carimbo). Não conferido no aparelho |
+| Tela da câmera | ✅ | obturador menor e barras mais finas; prévia de foto mais alta que 3:4 sem cortar o carimbo (limite calculado da margem do carimbo) |
 | Logo | ✅ | Nenhuma ou um dos logos SVG embutidos |
-| Foto | 🟡 | `Pictures/sHub/sHub_yyyyMMdd_HHmmss_SSS.jpg`, EXIF (data, GPS, altitude, direção, software, operador, endereço); resolução máxima 4:3 corrigida, aguardando conferência no aparelho |
-| Vídeo com áudio | 🟡 | `Movies/sHub/sHub_VID_yyyyMMdd_HHmmss.mp4`; ainda não gravado no aparelho nesta versão |
+| Foto | ✅ | `Pictures/sHub/sHub_yyyyMMdd_HHmmss_SSS.jpg` em resolução máxima (3060×4080 no A23), carimbo desenhado na imagem com o mesmo desenho da prévia, EXIF (data, GPS, altitude, direção, software, operador, endereço) |
+| Vídeo com áudio | 🟡 | `Movies/sHub/sHub_VID_yyyyMMdd_HHmmss.mp4` com carimbo (720×1280 no A23). Áudio depende da permissão de microfone, agora pedida ao abrir e ao entrar no modo vídeo; gravação com áudio ainda não conferida |
 | Flash (auto/ligado/desligado), trocar câmera, atualizar localização | ✅ | |
-| Galeria sHub | 🟡 | só a mídia do próprio app; deslizar entre fotos/vídeos, barra de avanço no vídeo, Metadados (Copiar metadados, Gerar rota no Google Maps), compartilhar, excluir. Deslize ainda não conferido no aparelho |
+| Galeria sHub | ✅ | só a mídia do próprio app; deslizar entre fotos/vídeos ("n / total"), barra de avanço no vídeo, Metadados (Copiar metadados, Gerar rota no Google Maps), compartilhar, excluir |
 | Endereço | 🟡 | Geocoder do Android: precisa de internet; offline o carimbo fica sem endereço (como no original) |

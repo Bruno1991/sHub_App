@@ -52,6 +52,25 @@ class MediaRepository(private val context: Context) {
         else @Suppress("DEPRECATION") put(MediaStore.Video.Media.DATA, legacyPath(Environment.DIRECTORY_MOVIES, name))
     }
 
+    /**
+     * Grava a foto já carimbada (JPEG 95) em Pictures/sHub com o EXIF. No Android 10+ o arquivo fica "pendente"
+     * até terminar, então a galeria nunca vê uma foto pela metade. Devolve null se falhar (e apaga o que sobrou).
+     */
+    fun savePhoto(bitmap: Bitmap, name: String, d: StampData): Uri? {
+        val values = photoValues(name, d.time).apply { if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.IS_PENDING, 1) }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        return try {
+            val written = resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) } ?: false
+            check(written) { "não foi possível gravar a foto" }
+            writeExif(uri, d)
+            if (Build.VERSION.SDK_INT >= 29) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            uri
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun legacyPath(dir: String, name: String) =
         File(File(Environment.getExternalStoragePublicDirectory(dir), "sHub").apply { mkdirs() }, name).absolutePath
