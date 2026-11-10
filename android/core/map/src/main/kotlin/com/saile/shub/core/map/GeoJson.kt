@@ -1,4 +1,4 @@
-package com.saile.shub.feature.gis
+package com.saile.shub.core.map
 
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.field.FieldRecord
@@ -8,7 +8,7 @@ import com.saile.shub.data.packages.Uc
 import java.util.Locale
 
 /** Montagem direta de GeoJSON em texto (rápido, sem objetos intermediários). */
-internal object GeoJson {
+object GeoJson {
     const val EMPTY = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 
     fun network(features: List<NetworkFeature>, layers: Map<Int, NetworkLayer>): String = collection { sb ->
@@ -40,16 +40,27 @@ internal object GeoJson {
         }
     }
 
+    /** Registros de campo: ponto, ou a geometria completa (linha/área/rastro) quando houver. */
     fun records(records: List<FieldRecord>): String = collection { sb ->
         var first = true
         for (r in records) {
-            val lat = r.lat ?: continue
-            val lon = r.lon ?: continue
+            val g = r.geometryJson
+            if (g == null && (r.lat == null || r.lon == null)) continue
             if (!first) sb.append(',')
             first = false
-            sb.append("{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[").num(lon).append(',').num(lat)
-                .append("]},\"properties\":{\"r\":").str(r.uuid).append("}}")
+            sb.append("{\"type\":\"Feature\",\"geometry\":")
+            if (g != null) sb.append(g)
+            else sb.append("{\"type\":\"Point\",\"coordinates\":[").num(r.lon!!).append(',').num(r.lat!!).append("]}")
+            sb.append(",\"properties\":{\"r\":").str(r.uuid).append(",\"t\":").str(r.type).append("}}")
         }
+    }
+
+    /** Linha simples (rastro ao vivo). */
+    fun line(points: List<LatLon>): String = collection { sb ->
+        if (points.size < 2) return@collection
+        sb.append("{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
+        points.forEachIndexed { i, p -> if (i > 0) sb.append(','); sb.append('[').num(p.lon).append(',').num(p.lat).append(']') }
+        sb.append("]},\"properties\":{}}")
     }
 
     fun selection(f: NetworkFeature?, layer: NetworkLayer?, point: LatLon?): String = collection { sb ->
@@ -129,7 +140,7 @@ internal object GeoJson {
     }
 
     /** 6 casas decimais (~10 cm) sem String.format: milhares de vértices por quadro. */
-    internal fun StringBuilder.num(v: Double): StringBuilder {
+    fun StringBuilder.num(v: Double): StringBuilder {
         var n = Math.round(v * 1_000_000.0)
         if (n < 0) { append('-'); n = -n }
         append(n / 1_000_000).append('.')

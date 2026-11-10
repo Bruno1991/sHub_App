@@ -6,6 +6,7 @@ import com.saile.shub.data.device.Enrollment
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.field.FieldDatabase
+import com.saile.shub.data.field.FieldHost
 import com.saile.shub.data.field.FieldRepository
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestVerifier
@@ -55,11 +56,12 @@ class AppContainer(app: Application) {
     }
 }
 
-class ShubApp : Application(), SyncHost {
+class ShubApp : Application(), SyncHost, FieldHost {
     lateinit var container: AppContainer
         private set
 
     override val syncManager: SyncManager get() = container.sync
+    override val fieldRepository: FieldRepository get() = container.field
 
     override fun onCreate() {
         super.onCreate()

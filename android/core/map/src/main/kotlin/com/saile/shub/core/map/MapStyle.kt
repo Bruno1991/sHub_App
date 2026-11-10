@@ -1,4 +1,4 @@
-package com.saile.shub.feature.gis
+package com.saile.shub.core.map
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +17,8 @@ object MapStyle {
     const val SRC_SELECTION = "sel"
     const val SRC_MEASURE = "medida"
     const val SRC_RECORDS = "registros"
+    const val SRC_TRACK = "rastro"
+    const val SRC_SKETCH = "coleta"
 
     const val L_NET_FILL = "rede-area"
     const val L_NET_LINE = "rede-linha"
@@ -25,9 +27,17 @@ object MapStyle {
     const val L_UC = "uc-ponto"
     const val L_UC_LABEL = "uc-rotulo"
     const val L_RECORDS = "registro-ponto"
+    const val L_RECORDS_LINE = "registro-linha"
+    const val L_RECORDS_FILL = "registro-area"
 
     /** Camadas consultadas no toque (identificação). */
-    val identifiable = arrayOf(L_RECORDS, L_UC, L_NET_POINT, L_NET_LINE, L_NET_FILL)
+    val identifiable = arrayOf(L_RECORDS, L_RECORDS_LINE, L_RECORDS_FILL, L_UC, L_NET_POINT, L_NET_LINE, L_NET_FILL)
+
+    /** Pontos da rede onde a coleta "encaixa" o vértice (poste, trafo, chave…). */
+    val snappable = arrayOf(L_NET_POINT)
+
+    /** Cor por tipo de registro de campo. */
+    private val RECORD_COLOR = JSONArray("[\"match\",[\"get\",\"t\"],\"anomaly\",\"#F43F5E\",\"survey\",\"#A78BFA\",\"track\",\"#F97316\",\"photo\",\"#EC4899\",\"#F43F5E\"]")
 
     private const val FONT = "Noto Sans Regular"
     private const val FONT_MEDIUM = "Noto Sans Medium"
@@ -137,7 +147,7 @@ object MapStyle {
     // ---------- camadas do sHub ----------
 
     private fun overlaySources(s: JSONObject) {
-        for (id in listOf(SRC_NETWORK, SRC_UCS, SRC_SELECTION, SRC_MEASURE, SRC_RECORDS)) {
+        for (id in listOf(SRC_NETWORK, SRC_UCS, SRC_SELECTION, SRC_MEASURE, SRC_RECORDS, SRC_TRACK, SRC_SKETCH)) {
             s.put(id, obj("type", "geojson", "data", JSONObject("{\"type\":\"FeatureCollection\",\"features\":[]}"), "tolerance", 0.2, "buffer", 32))
         }
     }
@@ -183,8 +193,27 @@ object MapStyle {
                 "text-offset", JSONArray("[0,1.0]"), "text-anchor", "top", "text-optional", true),
             paint = obj("text-color", labelColor, "text-halo-color", halo, "text-halo-width", 1.5)))
 
-        l.put(layer(L_RECORDS, "circle", SRC_RECORDS,
-            paint = obj("circle-radius", 7, "circle-color", "#F43F5E", "circle-stroke-color", "#ffffff", "circle-stroke-width", 2)))
+        l.put(layer(L_RECORDS_FILL, "fill", SRC_RECORDS, filter = geom("Polygon"),
+            paint = obj("fill-color", RECORD_COLOR, "fill-opacity", 0.25, "fill-outline-color", RECORD_COLOR)))
+        l.put(layer(L_RECORDS_LINE, "line", SRC_RECORDS, filter = JSONArray().put("!=").put("\$type").put("Point"),
+            layout = obj("line-cap", "round", "line-join", "round"),
+            paint = obj("line-color", RECORD_COLOR, "line-width", 4, "line-opacity", 0.9)))
+        l.put(layer(L_RECORDS, "circle", SRC_RECORDS, filter = geom("Point"),
+            paint = obj(
+                "circle-radius", JSONArray("[\"match\",[\"get\",\"t\"],\"photo\",5,7]"),
+                "circle-color", RECORD_COLOR, "circle-stroke-color", "#ffffff", "circle-stroke-width", 2,
+            )))
+
+        // rastro em gravação
+        l.put(layer("rastro-linha", "line", SRC_TRACK, layout = obj("line-cap", "round", "line-join", "round"),
+            paint = obj("line-color", "#F97316", "line-width", 5, "line-opacity", 0.85)))
+
+        // coleta em andamento (vértices + linha/área)
+        l.put(layer("coleta-area", "fill", SRC_SKETCH, filter = geom("Polygon"), paint = obj("fill-color", "#A78BFA", "fill-opacity", 0.25)))
+        l.put(layer("coleta-linha", "line", SRC_SKETCH, filter = geom("LineString"),
+            paint = obj("line-color", "#A78BFA", "line-width", 4, "line-dasharray", JSONArray("[2,1]"))))
+        l.put(layer("coleta-ponto", "circle", SRC_SKETCH, filter = geom("Point"),
+            paint = obj("circle-radius", 7, "circle-color", "#A78BFA", "circle-stroke-color", "#ffffff", "circle-stroke-width", 2)))
 
         l.put(layer("medida-linha", "line", SRC_MEASURE, filter = geom("LineString"),
             paint = obj("line-color", "#22D3EE", "line-width", 3, "line-dasharray", JSONArray("[2,1]"))))

@@ -1,10 +1,15 @@
 package com.saile.shub.feature.gis
 
+import com.saile.shub.core.map.BaseMode
+import com.saile.shub.core.map.GeoJson
+import com.saile.shub.core.map.MapStyle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -44,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
@@ -134,14 +140,13 @@ internal fun InfoChip(text: String) {
 }
 
 @Composable
-internal fun CoordinateChip(ui: GisUi) {
-    val clipboard = LocalClipboardManager.current
+internal fun CoordinateChip(ui: GisUi, onClick: () -> Unit) {
     val me = ui.myLocation
     val p = me ?: ui.center ?: return
     val utm = UtmConverter.toUtm(p).format()
     Box(Modifier.fillMaxWidth().padding(12.dp)) {
         Surface(
-            Modifier.clip(RoundedCornerShape(16.dp)).clickable { clipboard.setText(AnnotatedString(utm)) },
+            Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
             shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -163,6 +168,7 @@ internal fun SelectionPanel(
     onPhoto: () -> Unit,
     onAnomaly: () -> Unit,
     onNavigate: () -> Unit,
+    extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     Surface(Modifier.fillMaxWidth(), shape = PanelShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
@@ -188,6 +194,7 @@ internal fun SelectionPanel(
                     clipboard.setText(AnnotatedString("${selection.title}\n${UtmConverter.toUtm(p).format()}\n${UtmConverter.formatDecimal(p)}"))
                 }, Modifier.weight(1f), icon = Icons.Filled.ContentCopy, tonal = true)
             }
+            extra()
             Spacer(Modifier.size(10.dp))
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val p = selection.point
@@ -249,6 +256,10 @@ internal fun LayersPanel(ui: GisUi, region: ActiveRegion, controller: GisControl
                             shape = SegmentedButtonDefaults.itemShape(i, modes.size),
                         ) { Text(m.label) }
                     }
+                }
+                if (ui.baseMode != BaseMode.STANDARD && region.satellite != null) {
+                    Text("Opacidade do satélite: ${(ui.satOpacity * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(ui.satOpacity, controller::setSatOpacity, valueRange = 0.2f..1f)
                 }
                 Spacer(Modifier.size(6.dp))
                 Text("Rede elétrica", style = MaterialTheme.typography.titleSmall)

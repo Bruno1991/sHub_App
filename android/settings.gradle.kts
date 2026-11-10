@@ -18,6 +18,6 @@ dependencyResolutionManagement {
 rootProject.name = "sHub"
 
 include(":app")
-include(":core:common", ":core:geo", ":core:designsystem")
+include(":core:common", ":core:geo", ":core:designsystem", ":core:map")
 include(":data:device", ":data:packages", ":data:field")
 include(":feature:home", ":feature:gis", ":feature:camera", ":feature:sync")

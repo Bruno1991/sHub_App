@@ -8,7 +8,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.GnssStatus
 import android.location.Location
+import android.os.Handler
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
@@ -57,6 +59,21 @@ class LocationTracker(private val context: Context) {
             }
         }
         awaitClose { lm.removeUpdates(listener) }
+    }.conflate()
+
+    /** Satélites (usados no fix, visíveis), pelo status GNSS do aparelho. */
+    @SuppressLint("MissingPermission")
+    fun satellites(): Flow<Pair<Int, Int>> = callbackFlow {
+        if (!hasPermission()) { close(); return@callbackFlow }
+        val cb = object : GnssStatus.Callback() {
+            override fun onSatelliteStatusChanged(status: GnssStatus) {
+                var used = 0
+                for (i in 0 until status.satelliteCount) if (status.usedInFix(i)) used++
+                trySend(used to status.satelliteCount)
+            }
+        }
+        lm.registerGnssStatusCallback(cb, Handler(Looper.getMainLooper()))
+        awaitClose { lm.unregisterGnssStatusCallback(cb) }
     }.conflate()
 }
 

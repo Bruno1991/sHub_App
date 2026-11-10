@@ -19,7 +19,7 @@ import { admin, enroll, landing } from "./enroll.js";
 import * as catalog from "./catalog.js";
 import { stream } from "./drive.js";
 
-const MAX_UPLOAD = 256 * 1024;
+const MAX_UPLOAD = 1024 * 1024; // rastros GPS longos; o app divide os lotes em até ~900 KB
 const MAX_RECORDS = 500;
 
 async function touch(env, device, ctx) {

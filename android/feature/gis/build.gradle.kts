@@ -9,5 +9,5 @@ dependencies {
     implementation(project(":data:device"))
     implementation(project(":data:packages"))
     implementation(project(":data:field"))
-    implementation(libs.maplibre.android)
+    implementation(project(":core:map"))
 }

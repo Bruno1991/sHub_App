@@ -1,6 +1,14 @@
 package com.saile.shub.feature.gis
 
+import com.saile.shub.core.map.BaseMode
+import com.saile.shub.core.map.GeoJson
+import com.saile.shub.core.map.MapStyle
+
 import android.content.Context
+import android.location.Location
+import com.saile.shub.data.field.SurveyGeometry
+import com.saile.shub.data.field.TrackPoint
+import kotlinx.coroutines.flow.collectLatest
 import com.saile.shub.core.common.Formats
 import com.saile.shub.core.geo.CoordinateParser
 import com.saile.shub.core.geo.Geodesy
@@ -62,6 +70,22 @@ data class GisUi(
     val following: Boolean = false,
     val truncated: Boolean = false,
     val message: String? = null,
+    // GPS completo (painel de posicionamento)
+    val location: Location? = null,
+    val satellites: Pair<Int, Int>? = null,
+    // satélite
+    val satOpacity: Float = 1f,
+    // coleta livre (ponto/linha/área)
+    val surveying: SurveyGeometry? = null,
+    val surveyPoints: List<LatLon> = emptyList(),
+    val surveySnaps: List<String?> = emptyList(),
+    // rastro GPS
+    val track: TrackRecorder.State = TrackRecorder.State(),
+    /** Calculados dos pontos gravados no banco (sobrevivem ao app ser reiniciado). */
+    val trackPoints: Int = 0,
+    val trackLengthM: Double = 0.0,
+    // favoritos
+    val favorites: List<Favorite> = emptyList(),
 )
 
 /** Pedido de movimento de câmera para a tela (o controlador não conhece o MapView). */
@@ -87,8 +111,10 @@ class GisController(
                 ?: layersById.keys,
             showUcs = prefs.getBoolean("ucs", true),
             showRecords = prefs.getBoolean("records", true),
+            satOpacity = prefs.getFloat("satOpacity", 1f),
         )
     )
+    private val favoritesStore = FavoritesStore(context)
     val ui: StateFlow<GisUi> = _ui.asStateFlow()
 
     private val _camera = MutableStateFlow<CameraRequest?>(null)
@@ -107,12 +133,39 @@ class GisController(
     private var records: List<FieldRecord> = emptyList()
     private var networkJson = GeoJson.EMPTY
     private var ucJson = GeoJson.EMPTY
+    private var trackJson = GeoJson.EMPTY
 
     init {
+        _ui.update { it.copy(favorites = favoritesStore.all()) }
         scope.launch {
             field.records.collect { list ->
                 records = list
                 if (_ui.value.showRecords) draw(MapStyle.SRC_RECORDS, GeoJson.records(list))
+                // seleção de registro editado/excluído acompanha o banco
+                _ui.value.selection?.record?.let { sel ->
+                    val now = list.firstOrNull { it.uuid == sel.uuid }
+                    if (now == null) select(null) else if (now != sel) selectRecord(now.uuid)
+                }
+            }
+        }
+        // rastro em gravação: desenha ao vivo
+        scope.launch {
+            TrackRecorder.state.collect { st -> _ui.update { it.copy(track = st) } }
+        }
+        scope.launch {
+            TrackRecorder.state.collectLatest { st ->
+                val id = st.trackId
+                if (id == null) {
+                    trackJson = GeoJson.EMPTY; draw(MapStyle.SRC_TRACK, trackJson)
+                    _ui.update { it.copy(trackPoints = 0, trackLengthM = 0.0) }
+                    return@collectLatest
+                }
+                field.trackPoints(id).collect { pts: List<TrackPoint> ->
+                    val line = pts.map { LatLon(it.lat, it.lon) }
+                    trackJson = GeoJson.line(line)
+                    draw(MapStyle.SRC_TRACK, trackJson)
+                    _ui.update { it.copy(trackPoints = pts.size, trackLengthM = Geodesy.pathLength(line)) }
+                }
             }
         }
     }
@@ -171,6 +224,8 @@ class GisController(
         draw(MapStyle.SRC_RECORDS, if (_ui.value.showRecords) GeoJson.records(records) else GeoJson.EMPTY)
         drawSelection()
         drawMeasure()
+        drawSketch()
+        draw(MapStyle.SRC_TRACK, trackJson)
     }
 
     private fun draw(source: String, json: String) {
@@ -205,6 +260,11 @@ class GisController(
         draw(MapStyle.SRC_RECORDS, if (v) GeoJson.records(records) else GeoJson.EMPTY)
     }
 
+    fun setSatOpacity(v: Float) {
+        prefs.edit().putFloat("satOpacity", v).apply()
+        _ui.update { it.copy(satOpacity = v) }
+    }
+
     private fun reload() {
         lastViewport?.let { refreshData(it, _ui.value.zoom) }
     }
@@ -233,7 +293,7 @@ class GisController(
         select(ucSelection(u))
     }
 
-    fun selectRecord(uuid: String) {
+    fun selectRecord(uuid: String, move: Boolean = false) {
         val r = records.firstOrNull { it.uuid == uuid } ?: return
         val data = runCatching { JSONObject(r.payloadJson) }.getOrNull()
         select(
@@ -242,16 +302,29 @@ class GisController(
                 subtitle = "Registro de campo · " + Formats.dateTime(r.createdAt) + if (r.sentAt == null) " · aguardando envio" else " · enviado",
                 point = LatLon(r.lat ?: return, r.lon ?: return),
                 attributes = buildList {
+                    add("Tipo" to RECORD_TYPES[r.type].orEmpty().ifBlank { r.type })
                     data?.optString("anomaly")?.takeIf { it.isNotBlank() }?.let { add("Anomalia" to it) }
                     data?.optString("severity")?.takeIf { it.isNotBlank() }?.let { add("Gravidade" to it) }
+                    data?.optString("category")?.takeIf { it.isNotBlank() }?.let { add("Categoria" to it) }
+                    data?.optString("geometry")?.takeIf { it.isNotBlank() }?.let { g -> add("Geometria" to runCatching { SurveyGeometry.valueOf(g).label }.getOrDefault(g)) }
                     data?.optString("notes")?.takeIf { it.isNotBlank() }?.let { add("Observação" to it) }
+                    data?.optString("note")?.takeIf { it.isNotBlank() }?.let { add("Observação" to it) }
+                    if (r.type == "track") {
+                        data?.optDouble("lengthM")?.takeIf { !it.isNaN() }?.let { add("Comprimento" to Formats.distance(it)) }
+                        data?.optLong("durationS")?.let { add("Duração" to "%d min".format(it / 60)) }
+                        data?.optInt("points")?.let { add("Pontos gravados" to it.toString()) }
+                    }
+                    r.geometryJson?.let { g -> geometryMeasure(g)?.let { add(it) } }
                     r.targetCode?.let { add("Ativo" to it) }
                     r.accuracyM?.let { add("Precisão GPS" to "%.0f m".format(it)) }
+                    if (r.updatedAt != null) add("Editado em" to Formats.dateTime(r.updatedAt!!))
                 },
-                code = r.targetCode,
+                // sem ativo: um código curto do próprio registro (vai no carimbo das fotos e as vincula)
+                code = r.targetCode ?: if (r.type != "photo" && r.type != "track") "REG-" + r.uuid.take(8).uppercase() else null,
                 layerName = r.targetLayer,
                 record = r,
-            )
+            ),
+            moveCamera = move,
         )
     }
 
@@ -286,6 +359,19 @@ class GisController(
         draw(MapStyle.SRC_SELECTION, GeoJson.selection(s?.network, layer, s?.point?.takeIf { s.uc?.lat != null || s.network == null || layer?.geomType?.contains("POINT") == true }))
     }
 
+    /** Comprimento ou área de uma geometria GeoJSON de registro. */
+    private fun geometryMeasure(g: String): Pair<String, String>? = runCatching {
+        val o = JSONObject(g)
+        fun pts(a: org.json.JSONArray) = List(a.length()) { i -> a.getJSONArray(i).let { LatLon(it.getDouble(1), it.getDouble(0)) } }
+        when (o.getString("type")) {
+            "LineString" -> "Comprimento" to Formats.distance(Geodesy.pathLength(pts(o.getJSONArray("coordinates"))))
+            "Polygon" -> pts(o.getJSONArray("coordinates").getJSONArray(0)).dropLast(1).let { ring ->
+                "Área" to "${Formats.area(Geodesy.area(ring))} · perímetro ${Formats.distance(Geodesy.pathLength(ring + ring.first()))}"
+            }
+            else -> null
+        }
+    }.getOrNull()
+
     /** Lê a geometria completa (a busca devolve só o ponto) para destacar linhas inteiras. */
     private suspend fun fullFeature(id: Long) = withContext(Dispatchers.IO) { region.network?.detail(id) }
 
@@ -300,6 +386,10 @@ class GisController(
             _ui.update { it.copy(searching = true) }
             val hits = withContext(Dispatchers.IO) {
                 buildList {
+                    val q = text.trim().lowercase()
+                    _ui.value.favorites.filter { it.name.lowercase().contains(q) }.forEach { f ->
+                        add(SearchHit(f.name, "Favorito · " + UtmConverter.toUtm(f.point).format(), "fav") { openFavorite(f) })
+                    }
                     CoordinateParser.parse(text)?.let { p ->
                         add(SearchHit("Coordenada", UtmConverter.toUtm(p).format() + " · " + UtmConverter.formatDecimal(p, 5), "coord") {
                             select(Selection("Ponto pesquisado", UtmConverter.toUtm(p).format(), p, coordinateAttributes(p)), moveCamera = true)
@@ -346,7 +436,11 @@ class GisController(
 
     // ---------- GPS ----------
 
-    fun onLocation(p: LatLon, accuracy: Float?) = _ui.update { it.copy(myLocation = p, accuracy = accuracy) }
+    fun onLocation(loc: Location) = _ui.update {
+        it.copy(myLocation = LatLon(loc.latitude, loc.longitude), accuracy = if (loc.hasAccuracy()) loc.accuracy else null, location = loc)
+    }
+
+    fun onSatellites(used: Int, visible: Int) = _ui.update { it.copy(satellites = used to visible) }
 
     fun setFollowing(v: Boolean) = _ui.update { it.copy(following = v) }
 
@@ -363,6 +457,7 @@ class GisController(
     // ---------- medição ----------
 
     fun startMeasure(area: Boolean) {
+        cancelSurvey()
         _ui.update { it.copy(measuring = true, measureArea = area, measurePoints = emptyList(), selection = null) }
         drawSelection(); drawMeasure()
     }
@@ -409,10 +504,133 @@ class GisController(
             lat = p?.lat, lon = p?.lon, accuracyM = if (useGps && gps != null) s.accuracy else null,
             targetCode = sel?.code, targetLayer = sel?.layerName, photos = photos,
         )
+        ensureRecordsVisible()
         _ui.update { it.copy(message = "Anomalia registrada. Será enviada no próximo Wi-Fi.") }
     }
 
     fun dismissMessage() = _ui.update { it.copy(message = null) }
+
+    fun message(text: String) = _ui.update { it.copy(message = text) }
+
+    /** Depois de salvar algo, a camada "Meus registros" precisa estar visível para o usuário ver o resultado. */
+    private fun ensureRecordsVisible() {
+        if (!_ui.value.showRecords) toggleRecords()
+    }
+
+    suspend fun editRecord(uuid: String, title: String, notes: String): Boolean {
+        val r = field.byUuid(uuid) ?: return false
+        val data = runCatching { JSONObject(r.payloadJson) }.getOrDefault(JSONObject())
+        data.put(if (r.type == "photo") "note" else "notes", notes)
+        if (r.type == "survey") data.put("category", title)
+        val ok = field.edit(uuid, title, data)
+        message(if (ok) "Registro atualizado." else "Este registro já foi enviado e não pode ser editado.")
+        return ok
+    }
+
+    suspend fun deleteRecord(uuid: String) {
+        field.delete(uuid)
+        select(null)
+        message("Registro excluído do aparelho.")
+    }
+
+    fun photosFor(code: String) = field.photosFor(code)
+
+    suspend fun allRecords() = field.allRecords()
+
+    // ---------- coleta livre (como no QField: ponto, linha, área) ----------
+
+    fun startSurvey(g: SurveyGeometry) {
+        stopMeasure()
+        _ui.update { it.copy(surveying = g, surveyPoints = emptyList(), surveySnaps = emptyList(), selection = null) }
+        drawSelection(); drawSketch()
+    }
+
+    /** Vértice na mira (encaixado num ativo da rede, se houver um perto) ou na posição do GPS. */
+    fun addSurveyPoint(p: LatLon, snappedTo: String?) {
+        val s = _ui.value
+        val g = s.surveying ?: return
+        if (g == SurveyGeometry.POINT && s.surveyPoints.isNotEmpty()) {
+            _ui.update { it.copy(surveyPoints = listOf(p), surveySnaps = listOf(snappedTo)) }
+        } else {
+            _ui.update { it.copy(surveyPoints = it.surveyPoints + p, surveySnaps = it.surveySnaps + snappedTo) }
+        }
+        drawSketch()
+    }
+
+    fun undoSurvey() {
+        _ui.update { it.copy(surveyPoints = it.surveyPoints.dropLast(1), surveySnaps = it.surveySnaps.dropLast(1)) }
+        drawSketch()
+    }
+
+    fun cancelSurvey() {
+        _ui.update { it.copy(surveying = null, surveyPoints = emptyList(), surveySnaps = emptyList()) }
+        drawSketch()
+    }
+
+    fun surveyReady(): Boolean {
+        val s = _ui.value
+        return when (s.surveying) {
+            SurveyGeometry.POINT -> s.surveyPoints.size == 1
+            SurveyGeometry.LINE -> s.surveyPoints.size >= 2
+            SurveyGeometry.POLYGON -> s.surveyPoints.size >= 3
+            null -> false
+        }
+    }
+
+    fun surveyText(): String {
+        val s = _ui.value
+        val pts = s.surveyPoints
+        return when (s.surveying) {
+            SurveyGeometry.POINT -> if (pts.isEmpty()) "Mire o ponto e toque em Na mira" else UtmConverter.toUtm(pts[0]).format()
+            SurveyGeometry.LINE -> if (pts.size < 2) "Adicione os vértices da linha (${pts.size})" else "Linha ${Formats.distance(Geodesy.pathLength(pts))} · ${pts.size} vértices"
+            SurveyGeometry.POLYGON -> if (pts.size < 3) "Adicione os vértices da área (${pts.size})" else "Área ${Formats.area(Geodesy.area(pts))} · ${pts.size} vértices"
+            null -> ""
+        }
+    }
+
+    suspend fun saveSurvey(category: String, notes: String) {
+        val s = _ui.value
+        val g = s.surveying ?: return
+        if (!surveyReady()) return
+        val snapped = s.surveySnaps.filterNotNull().distinct().joinToString(", ").ifBlank { null }
+        field.addSurvey(g, s.surveyPoints.map { it.lat to it.lon }, category, notes, s.accuracy, snapped)
+        cancelSurvey()
+        ensureRecordsVisible()
+        message("${g.label} salvo(a). Será enviado(a) no próximo Wi-Fi.")
+    }
+
+    private fun drawSketch() {
+        val s = _ui.value
+        draw(MapStyle.SRC_SKETCH, if (s.surveying != null) GeoJson.measure(s.surveyPoints, s.surveying == SurveyGeometry.POLYGON) else GeoJson.EMPTY)
+    }
+
+    // ---------- rastro ----------
+
+    suspend fun stopTrack(context: Context, save: Boolean, name: String) {
+        val id = TrackRecorder.stop(context) ?: return
+        if (!save) { field.discardTrack(id); message("Rastro descartado."); return }
+        val r = field.finishTrack(id, name)
+        if (r != null) ensureRecordsVisible()
+        message(if (r == null) "Rastro muito curto; nada foi salvo." else "Rastro salvo. Será enviado no próximo Wi-Fi.")
+    }
+
+    // ---------- favoritos ----------
+
+    fun addFavorite(name: String, point: LatLon) {
+        favoritesStore.add(Favorite(name.trim(), point, maxOf(_ui.value.zoom, 16.0), System.currentTimeMillis()))
+        _ui.update { it.copy(favorites = favoritesStore.all()) }
+        message("Favorito salvo: ${name.trim()}")
+    }
+
+    fun removeFavorite(name: String) {
+        favoritesStore.remove(name)
+        _ui.update { it.copy(favorites = favoritesStore.all()) }
+    }
+
+    fun openFavorite(f: Favorite) {
+        select(Selection(f.name, "Favorito", f.point, coordinateAttributes(f.point)))
+        _camera.value = CameraRequest(f.point, f.zoom)
+    }
 
     fun focus(target: LatLon, title: String?, zoom: Double = 18.0) {
         if (title != null) select(Selection(title, UtmConverter.toUtm(target).format(), target, coordinateAttributes(target)))
@@ -429,5 +647,13 @@ class GisController(
             "Para-raios danificado", "Aterramento danificado", "Ligação irregular", "Medidor danificado", "Placa de identificação ausente", "Outro",
         )
         val SEVERITIES = listOf("Baixa", "Média", "Alta", "Urgente")
+
+        /** Categorias da coleta livre (lista curta para campo; "Outro" + descrição cobre o resto). */
+        val SURVEY_CATEGORIES = listOf(
+            "Poste novo", "Rede nova", "Ramal de ligação", "Derivação", "Iluminação pública", "Obstáculo",
+            "Vegetação", "Travessia", "Acesso / porteira", "Ponto de referência", "Área de serviço", "Outro",
+        )
+
+        val RECORD_TYPES = mapOf("anomaly" to "Anomalia", "survey" to "Coleta", "track" to "Rastro GPS", "photo" to "Foto")
     }
 }
