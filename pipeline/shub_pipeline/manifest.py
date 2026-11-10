@@ -38,7 +38,12 @@ def public_key_b64(sk: SigningKey) -> str:
 
 
 def build(region: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
-    """[files] = [(kind, caminho)]; kinds: metadata, network, clients, municipalities, basemap, satellite."""
+    """[files] = [(kind, caminho)].
+
+    kinds: network, clients, municipalities, basemap (padrao_<uf>.pmtiles, vetorial), satellite
+    (satelite_<uf>.pmtiles, Sentinel-2 da região) e satellite_detail (detalhe_<uf>.pmtiles, mosaico de alta
+    resolução de parte da região, desenhado por cima do satellite). O app ignora kinds que não conhece.
+    """
     now = datetime.now(timezone.utc)
     return {
         "schema": 1,

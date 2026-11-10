@@ -115,3 +115,28 @@ def test_manifest_sign_and_tamper(tmp_path):
     assert manifest.verify(body, sig, pub)
     assert m["files"][0]["sha256"] == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert not manifest.verify(body.replace(b'"Teste"', b'"Outro"'), sig, pub)
+
+
+def test_satellite_detail_map_is_packaged_with_cbers_attribution(tmp_path):
+    import build_region
+
+    src, out = tmp_path / "src", tmp_path / "out"
+    src.mkdir(); out.mkdir()
+    for name in ("padrao_xx.pmtiles", "satelite_xx.pmtiles"):
+        (src / name).write_bytes(b"PMTiles\x03" + name.encode())
+    maps = build_region.copy_maps("xx", src, out)
+    assert [k for k, _ in maps] == ["basemap", "satellite"]
+    assert "Imagem CBERS-4A © INPE (CC BY 4.0)" not in build_region.attribution({k for k, _ in maps})
+
+    (src / "detalhe_xx.pmtiles").write_bytes(b"PMTiles\x03detalhe")
+    maps = build_region.copy_maps("xx", src, out)
+    assert maps[-1] == ("satellite_detail", out / "detalhe_xx.pmtiles")
+    assert (out / "detalhe_xx.pmtiles").read_bytes() == b"PMTiles\x03detalhe"
+    assert build_region.attribution({k for k, _ in maps})[-1] == "Imagem CBERS-4A © INPE (CC BY 4.0)"
+
+    sk = manifest.load_or_create_key(tmp_path / "k.pem")
+    m = manifest.build({"uf": "XX", "name": "Teste", "bounds": [0, 0, 1, 1], "center": [0.5, 0.5, 6]}, maps, "1")
+    body, sig = manifest.sign(m, sk)
+    assert manifest.verify(body, sig, manifest.public_key_b64(sk))
+    detail = next(f for f in m["files"] if f["kind"] == "satellite_detail")
+    assert detail["name"] == "detalhe_xx.pmtiles" and detail["size"] == len(b"PMTiles\x03detalhe")

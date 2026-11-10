@@ -4,7 +4,8 @@
   .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia" --publish  # gera e envia ao Drive
 
 Fontes esperadas em ../.data/sources/<uf>/:  rd_<uf>.gpkg, uc_<uf>.json, padrao_<uf>.pmtiles, satelite_<uf>.pmtiles
-Saída em ../.data/packages/<uf>/.
+e, opcional, detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal).
+Saída em ../.data/packages/<uf>/ — a mesma pasta serve para importar no app ("Importar dados de uma pasta").
 """
 from __future__ import annotations
 
@@ -25,6 +26,27 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent / ".data"
+
+BASE_ATTRIBUTION = ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"]
+DETAIL_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
+
+
+def map_files(uf: str) -> list[tuple[str, str]]:
+    """(kind, arquivo) dos mapas PMTiles, na ordem do manifesto; cada um entra só se existir."""
+    return [("basemap", f"padrao_{uf}.pmtiles"), ("satellite", f"satelite_{uf}.pmtiles"), ("satellite_detail", f"detalhe_{uf}.pmtiles")]
+
+
+def copy_maps(uf: str, src: Path, out: Path) -> list[tuple[str, Path]]:
+    """Copia os PMTiles das fontes (só se mudaram de tamanho) e devolve os que estão na saída."""
+    for _, name in map_files(uf):
+        if (src / name).exists() and (not (out / name).exists() or (out / name).stat().st_size != (src / name).stat().st_size):
+            shutil.copy2(src / name, out / name)
+    return [(k, out / n) for k, n in map_files(uf) if (out / n).exists()]
+
+
+def attribution(map_kinds: set[str]) -> list[str]:
+    """Atribuições da região; a do CBERS-4A só quando o satélite detalhado faz parte do pacote."""
+    return BASE_ATTRIBUTION + ([DETAIL_ATTRIBUTION] if "satellite_detail" in map_kinds else [])
 
 
 def main() -> int:
@@ -61,19 +83,17 @@ def main() -> int:
         clients.build(src / f"uc_{uf}.json", cli)
 
     print("[4/5] mapas", flush=True)
-    for name in (f"padrao_{uf}.pmtiles", f"satelite_{uf}.pmtiles"):
-        if (src / name).exists() and (not (out / name).exists() or (out / name).stat().st_size != (src / name).stat().st_size):
-            shutil.copy2(src / name, out / name)
+    maps = copy_maps(uf, src, out)
 
     print("[5/5] manifesto assinado", flush=True)
     region = {
         "uf": a.uf.upper(), "name": a.name,
         "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
         "center": [round(c.x, 5), round(c.y, 5), 6.5],
-        "attribution": ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"],
+        "attribution": attribution({k for k, _ in maps}),
     }
     files = [("network", net), ("clients", cli), ("municipalities", mun)]
-    files += [(k, out / n) for k, n in (("basemap", f"padrao_{uf}.pmtiles"), ("satellite", f"satelite_{uf}.pmtiles")) if (out / n).exists()]
+    files += maps
     sk = manifest.load_or_create_key()
     m = manifest.build(region, files)
     body, sig = manifest.sign(m, sk)
