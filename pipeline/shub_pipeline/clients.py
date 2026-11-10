@@ -68,6 +68,7 @@ def build(src: Path, out: Path, log=print) -> dict:
     db.execute("CREATE INDEX uc_route ON uc(livro, rota, seq)")
     db.execute("CREATE INDEX uc_cdc ON uc(cdc)")
     db.execute("CREATE INDEX uc_medidor ON uc(medidor)")
+    db.execute("CREATE INDEX uc_lonlat ON uc(lon, lat)")
     stats = {"ucs": len(rows), "routes": len(routes), "books": len({r[0] for r in routes}),
              "without_coords": sum(1 for r in rows if r[8] is None)}
     finish_db(db)
