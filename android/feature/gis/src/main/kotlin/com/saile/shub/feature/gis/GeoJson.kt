@@ -28,7 +28,7 @@ internal object GeoJson {
         }
     }
 
-    fun ucs(ucs: List<Uc>, visits: Map<Long, RouteVisit> = emptyMap()): String = collection { sb ->
+    fun ucs(ucs: List<Uc>, visits: Map<String, RouteVisit> = emptyMap()): String = collection { sb ->
         var first = true
         for (u in ucs) {
             val lat = u.lat ?: continue
@@ -37,7 +37,7 @@ internal object GeoJson {
             first = false
             sb.append("{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[").num(lon).append(',').num(lat)
                 .append("]},\"properties\":{\"u\":").append(u.id).append(",\"l\":").str(u.cdc)
-            visits[u.id]?.let { sb.append(",\"s\":").str(it.status.name) }
+            visits[u.cdc]?.let { sb.append(",\"s\":").str(it.status.name) }
             sb.append("}}")
         }
     }

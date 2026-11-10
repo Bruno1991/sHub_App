@@ -36,12 +36,15 @@ data class FieldRecord(
 
 enum class VisitStatus(val label: String) { READ("Lida"), ABSENT("Ausente"), ISSUE("Ocorrência"), SKIPPED("Pulada") }
 
-/** Situação de cada UC na rota (última marcação vale). */
-@Entity(tableName = "route_visit", primaryKeys = ["livro", "rota", "ucId"])
+/**
+ * Situação de cada UC na rota (última marcação vale). Chave pelo CDC (estável entre versões do pacote;
+ * o id interno da UC muda a cada geração da base).
+ */
+@Entity(tableName = "route_visit", primaryKeys = ["livro", "rota", "cdc"])
 data class RouteVisit(
     val livro: String,
     val rota: String,
-    val ucId: Long,
+    val cdc: String,
     val status: VisitStatus,
     val note: String,
     val at: Long,
@@ -69,12 +72,21 @@ interface FieldDao {
     @Upsert
     suspend fun upsertVisit(v: RouteVisit)
 
-    @Query("DELETE FROM route_visit WHERE livro = :livro AND rota = :rota AND ucId = :ucId")
-    suspend fun clearVisit(livro: String, rota: String, ucId: Long)
+    @Query("DELETE FROM route_visit WHERE livro = :livro AND rota = :rota AND cdc = :cdc")
+    suspend fun clearVisit(livro: String, rota: String, cdc: String)
 
     @Query("SELECT * FROM route_visit WHERE livro = :livro AND rota = :rota")
     fun observeVisits(livro: String, rota: String): Flow<List<RouteVisit>>
+
+    @Query("SELECT livro, rota, count(*) AS done FROM route_visit GROUP BY livro, rota")
+    fun observeProgress(): Flow<List<RouteProgress>>
+
+    @Query("DELETE FROM route_visit WHERE livro = :livro AND rota = :rota")
+    suspend fun resetRoute(livro: String, rota: String)
 }
+
+/** UCs já marcadas por rota (para a lista de rotas). */
+data class RouteProgress(val livro: String, val rota: String, val done: Int)
 
 @Database(entities = [FieldRecord::class, RouteVisit::class], version = 1, exportSchema = true)
 @androidx.room.TypeConverters(Converters::class)

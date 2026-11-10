@@ -87,13 +87,19 @@ def test_clients_build(tmp_path):
         {"CDC": "100", "CLIENTE": "João da Silva", "MEDIDOR": "A1", "LATITUDE": -11.4, "LONGITUDE": -61.4, "PRECISÃO": 5, "LIVRO": "11", "ROTA": "20", "CONTA": "8400"},
         {"CDC": "101", "CLIENTE": "Maria", "MEDIDOR": "A2", "LATITUDE": -11.41, "LONGITUDE": -61.41, "PRECISÃO": 5, "LIVRO": "11", "ROTA": "20", "CONTA": "8380"},
         {"CDC": "102", "CLIENTE": "Sem Coord", "MEDIDOR": "A3", "LATITUDE": 0, "LONGITUDE": 0, "LIVRO": "11", "ROTA": "21", "CONTA": "10"},
+        # mesma UC repetida (outro ciclo): coordenada pior e conta maior → mesclada na de cima
+        {"CDC": "100", "CLIENTE": "João da Silva", "MEDIDOR": "A1", "LATITUDE": -11.5, "LONGITUDE": -61.5, "PRECISÃO": 30, "LIVRO": "11", "ROTA": "20", "CONTA": "8500"},
+        # repetida com conta MENOR e coordenada pior: fica a conta menor e a coordenada melhor
+        {"CDC": "101", "CLIENTE": "Maria", "MEDIDOR": "A2", "LATITUDE": -11.6, "LONGITUDE": -61.6, "PRECISÃO": 50, "LIVRO": "11", "ROTA": "20", "CONTA": "8300"},
     ]), encoding="utf-8")
     out = tmp_path / "clientes_xx.sqlite"
     st = clients.build(src, out, log=lambda *_: None)
-    assert st == {"ucs": 3, "routes": 2, "books": 1, "without_coords": 1}
+    assert st == {"ucs": 3, "routes": 2, "books": 1, "without_coords": 1, "merged_duplicates": 2}
     db = sqlite3.connect(out)
     seq = db.execute("SELECT cdc FROM uc WHERE livro='11' AND rota='20' ORDER BY seq").fetchall()
     assert seq == [("101",), ("100",)], "ordem de leitura pela conta"
+    assert db.execute("SELECT conta, lat, precisao FROM uc WHERE cdc='101'").fetchone() == ("8300", -11.41, 5.0)
+    assert db.execute("SELECT conta, lat FROM uc WHERE cdc='100'").fetchone() == ("8400", -11.4)
     found = db.execute("SELECT u.cdc FROM uc_fts JOIN uc u ON u.id = uc_fts.docid WHERE uc_fts MATCH 'joao'").fetchall()
     assert found == [("100",)]
 

@@ -22,6 +22,7 @@ import com.saile.shub.core.designsystem.ShubScreen
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
+import com.saile.shub.feature.route.RouteScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
 import com.saile.shub.feature.sync.EnrollScreen
@@ -33,6 +34,7 @@ sealed interface Screen {
     data class Enroll(val code: String) : Screen
     data class ToolScreen(val tool: Tool) : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
+    data object Route : Screen
 }
 
 /** Navegação simples por pilha (poucas telas, sem dependência extra). */
@@ -66,7 +68,15 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
                     ),
                     appVersion = version,
-                    onOpen = { nav.push(if (it == Tool.GIS) Screen.Gis() else Screen.ToolScreen(it)) },
+                    onOpen = {
+                        nav.push(
+                            when (it) {
+                                Tool.GIS -> Screen.Gis()
+                                Tool.ROUTE -> Screen.Route
+                                else -> Screen.ToolScreen(it)
+                            }
+                        )
+                    },
                     onSync = { nav.push(Screen.Sync) },
                 )
                 Screen.Sync -> SyncScreen(container.sync, version) { nav.pop() }
@@ -76,9 +86,16 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                 }
                 is Screen.Gis -> {
                     val r = region
-                    if (r == null) nav.pop() else GisScreen(
+                    if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
                         region = r, field = container.field, focus = screen.focus, onBack = { nav.pop() },
                         onPhoto = { _, _ -> nav.push(Screen.ToolScreen(Tool.CAMERA)) },
+                    )
+                }
+                Screen.Route -> {
+                    val clients = region?.clients
+                    if (clients == null) LaunchedEffect(Unit) { nav.pop() } else RouteScreen(
+                        clients = clients, field = container.field, onBack = { nav.pop() },
+                        onOpenMap = { lat, lon, title -> nav.push(Screen.Gis(GisFocus(lat, lon, title))) },
                     )
                 }
                 is Screen.ToolScreen -> ShubScreen(screen.tool.name, onBack = { nav.pop() }) {

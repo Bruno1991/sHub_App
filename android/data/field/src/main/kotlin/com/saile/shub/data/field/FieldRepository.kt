@@ -26,9 +26,9 @@ class FieldRepository(private val dao: FieldDao, private val http: SyncHttp) {
         return r
     }
 
-    suspend fun markVisit(livro: String, rota: String, ucId: Long, cdc: String, status: VisitStatus, note: String, lat: Double?, lon: Double?) {
+    suspend fun markVisit(livro: String, rota: String, cdc: String, status: VisitStatus, note: String, lat: Double?, lon: Double?) {
         val now = System.currentTimeMillis()
-        dao.upsertVisit(RouteVisit(livro, rota, ucId, status, note, now, lat, lon))
+        dao.upsertVisit(RouteVisit(livro, rota, cdc, status, note, now, lat, lon))
         dao.insert(
             FieldRecord(
                 uuid = UUID.randomUUID().toString(), type = "route_visit", createdAt = now, lat = lat, lon = lon, accuracyM = null,
@@ -38,9 +38,14 @@ class FieldRepository(private val dao: FieldDao, private val http: SyncHttp) {
         )
     }
 
-    suspend fun clearVisit(livro: String, rota: String, ucId: Long) = dao.clearVisit(livro, rota, ucId)
+    suspend fun clearVisit(livro: String, rota: String, cdc: String) = dao.clearVisit(livro, rota, cdc)
 
     fun visits(livro: String, rota: String): Flow<List<RouteVisit>> = dao.observeVisits(livro, rota)
+
+    val progress: Flow<List<RouteProgress>> = dao.observeProgress()
+
+    /** Recomeça a rota (novo ciclo de leitura). Os registros já enviados continuam no servidor. */
+    suspend fun resetRoute(livro: String, rota: String) = dao.resetRoute(livro, rota)
 
     /** Envia tudo o que está pendente (lotes de até 200). Retorna quantos foram aceitos. */
     suspend fun upload(): Int {

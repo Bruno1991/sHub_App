@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "a7ad77e7d6a83c1e6f13653aad930d8b",
+    "identityHash": "226c021c6cdaef63a57a0b975f214005",
     "entities": [
       {
         "tableName": "field_record",
@@ -111,7 +111,7 @@
       },
       {
         "tableName": "route_visit",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`livro` TEXT NOT NULL, `rota` TEXT NOT NULL, `ucId` INTEGER NOT NULL, `status` TEXT NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `lat` REAL, `lon` REAL, PRIMARY KEY(`livro`, `rota`, `ucId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`livro` TEXT NOT NULL, `rota` TEXT NOT NULL, `cdc` TEXT NOT NULL, `status` TEXT NOT NULL, `note` TEXT NOT NULL, `at` INTEGER NOT NULL, `lat` REAL, `lon` REAL, PRIMARY KEY(`livro`, `rota`, `cdc`))",
         "fields": [
           {
             "fieldPath": "livro",
@@ -126,9 +126,9 @@
             "notNull": true
           },
           {
-            "fieldPath": "ucId",
-            "columnName": "ucId",
-            "affinity": "INTEGER",
+            "fieldPath": "cdc",
+            "columnName": "cdc",
+            "affinity": "TEXT",
             "notNull": true
           },
           {
@@ -167,7 +167,7 @@
           "columnNames": [
             "livro",
             "rota",
-            "ucId"
+            "cdc"
           ]
         },
         "indices": [],
@@ -177,7 +177,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a7ad77e7d6a83c1e6f13653aad930d8b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '226c021c6cdaef63a57a0b975f214005')"
     ]
   }
 }
