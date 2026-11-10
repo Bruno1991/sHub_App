@@ -55,7 +55,7 @@ em `Pictures/sHub` e `Movies/sHub`. O endpoint `/upload` do Worker fica sem uso 
 |---|---|---|---|
 | M0 | Repositório, esqueleto Android multi-módulo, design system, CI | build + testes + lint verdes | ✅ local verde; CI criado (roda no primeiro push) |
 | M1 | Pipeline do pacote de região + assinatura | pacote RO gerado e validado por testes | ✅ RO: 1,88 mi elementos, 89.071 UCs |
-| M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy | 🟡 11/11 testes; **deploy pendente de autorização** |
+| M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy | ✅ 11/11 testes; deploy em 10/11/2026 (versão af47e1a9); convite, ativação e download validados no A23 |
 | M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO | 🟡 pronto no app; teste ponta a ponta depende do deploy (pacote validado no A23 por adb) |
 | M4 | sGis: mapa, elementos GPKG, identificar, busca, rota | A23 com pacote RO | ✅ validado no A23 (10/11/2026: escopo reduzido a localizar e mostrar informações) |
 | M5 | ~~sRota~~ | — | ❌ removido a pedido (09/11/2026): a busca de UC/cliente/medidor fica no sGis |

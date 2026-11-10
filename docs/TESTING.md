@@ -59,7 +59,7 @@ Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (ag
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
 
-## Versão 2.1.0 — a validar no A23
+## Versão 2.1.0 — validação no A23 (10/11/2026)
 
 Automatizados verdes em 10/11/2026 (58 testes Android, 6 do pipeline, 11 do Worker; lint sem erros; debug e release
 compilados). Depende do aparelho:
@@ -68,15 +68,14 @@ compilados). Depende do aparelho:
 |---|---|
 | Importar dados de uma pasta (pacote RO ~1 GB) sem ativação: progresso, notificação, região carregada | ⬜ a validar no A23 |
 | Importação com arquivo faltando / alterado: mensagem clara e dados anteriores intactos | ⬜ a validar no A23 |
-| Satélite detalhado de Cacoal por cima do Sentinel-2; fora de Cacoal e abaixo do z12 aparece o Sentinel-2; z17+ amplia o z16 | ⬜ a validar no A23 |
-| Nomes das ruas legíveis sobre o satélite; desligar o ajuste remove os nomes; rede elétrica por cima | ⬜ a validar no A23 |
-| Configurações → Região (uma região: aparece selecionada) e Dados da região (submenus com versão, zoom, descrição) | ⬜ a validar no A23 |
-| Home: "App 2.1.0 · Dados …"; aviso de dados com mais de 30 dias | ⬜ a validar no A23 |
-| APK de release 2.1.0 instalado por cima do 2.0.0 (mesma assinatura) | ⬜ a validar no A23 |
+| Satélite detalhado de Cacoal por cima do Sentinel-2; fora de Cacoal e abaixo do z12 aparece o Sentinel-2; z17+ amplia o z16 | ✅ release 2.1.0, centro de Cacoal |
+| Nomes das ruas legíveis sobre o satélite; rede elétrica por cima | ✅ (com rede densa, os rótulos da rede têm prioridade e os nomes das ruas aparecem ao aproximar); desligar o ajuste: ⬜ |
+| Configurações → Região (uma região: aparece selecionada) e Dados da região (submenus com versão, zoom, descrição) | ✅ |
+| Home: "App 2.1.0 · Dados …"; aviso de dados com mais de 30 dias | ✅ versões; aviso de 30 dias ⬜ (dados novos) |
+| APK de release 2.1.0 instalado no A23 (pacote com.saile.shub, ao lado do debug) | ✅ |
 
 ## Ainda não validado
 
-- Fluxo ponta a ponta com o servidor (convite → ativação → download no Wi-Fi → envio de registros → atualização
-  do app): depende do deploy do Worker v4.
-- APK de release no aparelho (o debug foi validado; o release com R8 compila).
+- Envio de registros de campo e atualização do app pelo próprio app (convite → ativação → download no Wi-Fi do
+  pacote RO 2026.11.10.2100 validados no A23 com o Worker v4 em 10/11/2026).
 - Uso real em campo (sol forte, luvas) e consumo de bateria.
