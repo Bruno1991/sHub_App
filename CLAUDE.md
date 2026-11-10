@@ -1,0 +1,79 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+sHub: ferramentas de campo para eletricistas (Rondônia), **100% offline**; dados e app atualizam **só no Wi-Fi sem
+cobrança**; sem login (aparelho ativado por link de convite). Duas ferramentas: **sGis** (localizar elementos da rede
+elétrica e clientes, mostrar as informações do banco, copiar e gerar rota no Google Maps) e **sFoto** (câmera com
+carimbo na foto e no vídeo, porte fiel do sFoto original). Escopo é objetivo de propósito: não reintroduzir sRota,
+registros de campo, anomalias, favoritos, medir/coletar, rastro GPS ou mapa híbrido (removidos a pedido).
+Textos do app, docs, commits e respostas em **português do Brasil**.
+
+## Comandos
+
+Android (JDK 17 em `C:\dev\jdk-17.0.2`; no Git Bash o `JAVA_HOME` precisa ser definido):
+
+```bash
+cd android
+JAVA_HOME=/c/dev/jdk-17.0.2 ./gradlew.bat test lint :app:assembleDebug :app:assembleRelease   # validação completa
+JAVA_HOME=/c/dev/jdk-17.0.2 ./gradlew.bat :feature:camera:testDebugUnitTest --tests "*StampTextTest"  # um teste
+JAVA_HOME=/c/dev/jdk-17.0.2 ./gradlew.bat :core:geo:test                                       # módulo JVM puro
+```
+
+Aparelho de teste: Galaxy A23 (`adb -s RX8TA06NC3W`), app debug `com.saile.shub.debug`. No Git Bash use
+`MSYS_NO_PATHCONV=1` e caminhos `C:/...` com o adb:
+
+```bash
+MSYS_NO_PATHCONV=1 adb -s RX8TA06NC3W install -r "C:/dev/s_Hub_App/android/app/build/outputs/apk/debug/app-debug.apk"
+MSYS_NO_PATHCONV=1 adb -s RX8TA06NC3W shell monkey -p com.saile.shub.debug -c android.intent.category.LAUNCHER 1
+```
+
+Toda tarefa termina com instalação e teste no aparelho (print antes de cada toque: o celular pode estar na mão do
+usuário). Pipeline: `cd pipeline && python -m pytest -q tests`. Worker: `cd server/worker && npm test`.
+`python tools/shub.py deploy|invite|devices|revoke|publish-app` administra o servidor — **deploy, push e publicação
+no Drive só com autorização explícita do usuário**.
+
+## Arquitetura
+
+Três partes, uma direção: `pipeline/` (PC) gera pacotes de região já indexados → `server/worker` (Cloudflare) serve
+manifesto assinado + downloads a partir de um Drive privado → `android/` só baixa, confere e consome. O celular nunca
+processa dados brutos.
+
+Contratos compartilhados Python ↔ Kotlin, testados dos dois lados (mudar um lado exige mudar o outro):
+- geometria binária (`u16 nParts`, por parte `u32 nPoints` + `i32 lon×1e6, i32 lat×1e6`, little-endian);
+- normalização de busca (NFKD, sem acentos, minúsculas, `[^0-9a-z]+` → espaço, termos FTS com `*`);
+- manifesto em JSON canônico assinado com ECDSA P-256 (chave pública em `config/`, embutida no app).
+
+Android multi-módulo com convention plugins em `android/build-logic` (`shub.android.library`, `shub.android.feature`,
+`shub.jvm.library`). Regras: `feature` não depende de outra `feature`; o `:app` liga tudo com DI manual
+(`AppContainer`, sem framework). Código compartilhado entre features vai para `core`/`data`:
+- `:core:designsystem` — tema, componentes, telas de configurações padrão (`Settings.kt`: `SettingsScreen`,
+  `SettingsSwitch`, `SettingsSection`, `SettingsChoice`, `SettingsCheckbox`) usadas pelo sFoto e pelo sGis;
+  `rememberLoaded` para carregamento assíncrono em Compose;
+- `:core:geo` e `:core:common` — JVM puro (UTM/SIRGAS 2000, formatação pt-BR), testáveis sem Android;
+- `:core:map` — estilo MapLibre gerado em Kotlin (`MapStyle`), GeoJSON da rede, ícones SVG do sGis original
+  (`NetworkSymbols`, via AndroidSVG);
+- `:data:packages` — manifesto, download com retomada, leitores dos bancos; usa `sqlite-bundled` porque o SQLite do
+  A23 não tem R*Tree;
+- `:data:device` — identidade no Keystore, HTTP só no Wi-Fi, GPS/bússola, `ExternalApps.openRoute` (Google Maps).
+
+### sFoto (`:feature:camera`)
+
+- Carimbo: `StampText` (textos, função pura testada) + `StampPainter` (desenho com proporções relativas ao menor lado
+  do quadro). O mesmo pintor desenha na prévia/vídeo (CameraX `OverlayEffect`) e na foto.
+- Foto: o efeito **não** cobre `IMAGE_CAPTURE` (puxaria a foto para o fluxo da prévia, 1440×1080). A foto é capturada
+  em memória com `CAPTURE_MODE_MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE` (sem as duas a câmera
+  LIMITED do A23 entrega 1440×1080), recebe o carimbo em `stampedPhoto` e é gravada por `MediaRepository.savePhoto`
+  (pendente no MediaStore até terminar o EXIF).
+- Vídeo: Preview + VideoCapture com o efeito, `Recorder` em **4:3** (em 16:9 o recorte cortava o carimbo).
+- Tela travada em retrato (`LockPortrait`); a posição física (`DeviceOrientation`, testada) gira só os ícones e
+  o carimbo, e define a rotação da foto/vídeo.
+- Prévia em `FILL_CENTER` com proporção derivada de `StampPainter.EDGE_INSET`: o recorte lateral nunca corta o carimbo.
+
+### sGis (`:feature:gis`)
+
+`GisController` (estado + consultas por área visível) e `GisScreen` (MapLibre). Clientes não são desenhados no mapa:
+só o cliente pesquisado aparece. Configurações (Mapas, Elementos GPKG) seguem o padrão do sFoto e abrem recolhidas.
+
+Docs em `docs/` (PLAN, ARCHITECTURE, OPERATIONS, SECURITY, TESTING, FEATURES): atualizar `FEATURES.md` e `TESTING.md`
+junto com mudanças de comportamento. Segredos ficam fora do repositório (`C:\dev\.env`, `C:\dev\.secrets\`).

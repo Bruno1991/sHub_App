@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.location.Geocoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -155,19 +156,37 @@ class MediaRepository(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun thumbnail(item: MediaItem, px: Int): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(item.uri, Size(px, px), null)
-        else if (item.isVideo) {
-            @Suppress("DEPRECATION")
-            MediaStore.Video.Thumbnails.getThumbnail(resolver, ContentUris.parseId(item.uri), MediaStore.Video.Thumbnails.MINI_KIND, null)
-        } else resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 }) }
-    }.getOrNull()
+    fun thumbnail(item: MediaItem, px: Int): Bitmap? = thumbnail(item.uri, item.isVideo, px)
 
-    fun delete(item: MediaItem): DeleteResult = try {
-        if (resolver.delete(item.uri, null, null) > 0) { forget(item.name); DeleteResult.Done } else DeleteResult.Failed
-    } catch (e: SecurityException) {
-        // mídia de uma instalação anterior do app: o Android pede a confirmação do usuário
-        deleteRequestFor(context, item.uri)?.let { DeleteResult.NeedsConsent(it) } ?: DeleteResult.Failed
+    /** Miniatura de qualquer mídia do sFoto, inclusive na lixeira (onde o sistema pode não gerar miniatura). */
+    fun thumbnail(uri: Uri, isVideo: Boolean, px: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= 29 && uri.scheme == "content") runCatching { resolver.loadThumbnail(uri, Size(px, px), null) }.getOrNull()?.let { return it }
+        return runCatching {
+            if (isVideo) {
+                if (Build.VERSION.SDK_INT < 29 && uri.scheme == "content") {
+                    // Android 8–9: miniatura já guardada pelo sistema, sem decodificar um quadro inteiro do vídeo
+                    @Suppress("DEPRECATION")
+                    MediaStore.Video.Thumbnails.getThumbnail(resolver, ContentUris.parseId(uri), MediaStore.Video.Thumbnails.MINI_KIND, null)
+                        ?.let { return@runCatching it }
+                }
+                MediaMetadataRetriever().run {
+                    try {
+                        setDataSource(context, uri)
+                        getFrameAtTime(0)?.let { f ->
+                            val scaled = Bitmap.createScaledBitmap(f, px, maxOf(1, px * f.height / maxOf(1, f.width)), true)
+                            if (scaled !== f) f.recycle()
+                            scaled
+                        }
+                    } finally { release() }
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= px) sample *= 2
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+            }
+        }.getOrNull()
     }
 
     fun forgetInfo(name: String) = forget(name)

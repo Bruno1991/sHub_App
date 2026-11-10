@@ -40,7 +40,7 @@ Contratos compartilhados entre Python e Kotlin (cobertos por testes dos dois lad
 
 O SQLite do Android varia por fabricante. No Galaxy A23 ele **não tem o módulo R*Tree**, e a primeira versão do sGis
 caiu ao abrir o mapa. Os bancos da região são abertos com `androidx.sqlite:sqlite-bundled` (SQLite 3.46 com R*Tree
-e FTS3/4/5, ~1,9 MB por ABI): mesmo comportamento em qualquer aparelho. O `field.db` (Room) segue no SQLite do sistema.
+e FTS3/4/5, ~1,9 MB por ABI): mesmo comportamento em qualquer aparelho.
 
 ### Duplicatas na base de clientes
 
@@ -73,7 +73,13 @@ que ainda exige a mesma assinatura de release.
 
 ## sFoto
 
-CameraX (`LifecycleCameraController`) em `MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`.
-Sem isso o A23 entregava 1440×1080; agora 3000×4000. O carimbo é desenhado na imagem (`StampRenderer`) com as mesmas linhas da prévia
-(`StampText`, função pura testada). Azimute pelo vetor de rotação, corrigido para o norte verdadeiro (declinação
-`GeomagneticField`). Foto em `Pictures/sHub` com EXIF (GPS, direção, datum, erro horizontal, descrição ASCII).
+Porte fiel do sFoto original. `StampText` (textos, função pura testada) e `StampPainter` (desenho proporcional ao menor
+lado do quadro) produzem o carimbo da prévia, da foto e do vídeo.
+
+- Prévia e vídeo: CameraX `OverlayEffect` desenha o carimbo em cada quadro; vídeo em 4:3, com áudio.
+- Foto: capturada em memória na resolução máxima (`MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`;
+  sem isso o A23 entregava 1440×1080; agora 3060×4080), carimbada com o mesmo `StampPainter` e gravada em
+  `Pictures/sHub` com EXIF (data, GPS, altitude, direção magnética, operador, endereço).
+- Tela travada em retrato; a posição do aparelho (`DeviceOrientation`) gira os ícones e o carimbo e define a rotação
+  da foto e do vídeo. Foco e exposição por toque.
+- Endereço pelo Geocoder do Android (precisa de internet; offline o carimbo fica sem endereço, como no original).

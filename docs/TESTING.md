@@ -4,7 +4,7 @@
 
 | Onde | Comando | Cobre |
 |---|---|---|
-| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto, EXIF ASCII; lint sem erros; release com R8 |
+| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto, EXIF ASCII, lixeira do sFoto (dias restantes, nome original); lint sem erros; release com R8 |
 | Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura |
 | Worker | `cd server/worker && npm test` | convite, ativação, assinatura das requisições, revogação, catálogo, download, upload |
 
@@ -37,6 +37,9 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sFoto (10/11): celular deitado — ícones giram, carimbo acompanha | ✅ foto 4080×3060 e vídeo com rotação -90° no arquivo, carimbo em pé no canto inferior direito |
 | sFoto (10/11): foco por toque | ✅ anel no ponto; câmera confirmou o foco |
 | sGis (10/11): Configurações abrem com as seções recolhidas | ✅ |
+| sFoto (10/11): galeria — selecionar vários (tocar e segurar) e compartilhar | ✅ menu do Android com "2 imagens" (nada enviado) |
+| sFoto (10/11): Lixeira — mover, restaurar, excluir de vez, esvaziar, mover pelo visualizador | ✅ Android 13 (A23): arquivos `.trashed-…` do sistema, restaurado com nome e data originais; testado só com fotos tiradas para o teste |
+| sFoto: Lixeira no Android 8–10 (pasta interna) | ⬜ sem aparelho para testar |
 
 Problemas encontrados no aparelho e corrigidos (10/11, porte do sFoto): foto em 1440×1080 — no A23 (câmera nível
 LIMITED) o CameraX só usa 4080×3060 com `CAPTURE_MODE_MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`,

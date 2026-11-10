@@ -1,6 +1,5 @@
 package com.saile.shub.feature.camera
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,17 +8,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,15 +37,22 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,31 +97,81 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** "Galeria sHub": fotos e vídeos gravados pelo sFoto, com visualizador, metadados, compartilhar e excluir. */
+/**
+ * "Galeria sHub": fotos e vídeos gravados pelo sFoto. Toque abre o visualizador; tocar e segurar seleciona vários
+ * para compartilhar ou mandar para a Lixeira (de onde podem ser restaurados por 30 dias).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val trash = remember { MediaTrash(context, repo) }
     var items by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var trashCount by remember { mutableIntStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
     var openIndex by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) { items = withContext(Dispatchers.IO) { repo.list() } }
+    var selected by remember { mutableStateOf(emptySet<Uri>()) }
+    var confirmTrash by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    LaunchedEffect(reload) {
+        val (list, count) = withContext(Dispatchers.IO) { trash.purgeExpired(); repo.list() to trash.list().size }
+        items = list
+        trashCount = count
+        selected = selected intersect list.map { it.uri }.toSet()
+    }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { reload++ }
+    fun toTrash(chosen: List<MediaItem>, after: () -> Unit) = scope.launch {
+        val r = withContext(Dispatchers.IO) { trash.moveToTrash(chosen) }
+        when (r) {
+            MediaResult.Done -> Toast.makeText(context, movedText(chosen.size), Toast.LENGTH_SHORT).show()
+            is MediaResult.NeedsConsent -> consent.launch(IntentSenderRequest.Builder(r.intent).build())
+            MediaResult.Failed -> Toast.makeText(context, "Não foi possível mover tudo para a lixeira.", Toast.LENGTH_SHORT).show()
+        }
+        after()
+        reload++
+    }
 
+    if (showTrash) {
+        BackHandler { showTrash = false; reload++ }
+        TrashScreen(repo, trash) { showTrash = false; reload++ }
+        return
+    }
     BackHandler(enabled = openIndex != null) { openIndex = null }
+    BackHandler(enabled = openIndex == null && selected.isNotEmpty()) { selected = emptySet() }
     val list = items
     val start = openIndex
     if (list != null && start != null) {
-        MediaViewer(repo, list, start, onBack = { openIndex = null }, onDeleted = { gone ->
-            // tira da lista sem recarregar: o visualizador segue na mesma posição (ou fecha se não sobrou nada)
-            val rest = list - gone
+        MediaViewer(repo, list, start, onBack = { openIndex = null }, onTrash = { item ->
+            // tira da lista na hora: o visualizador segue na mesma posição (ou fecha se não sobrou nada)
+            val rest = list - item
             items = rest
             if (rest.isEmpty()) openIndex = null
+            toTrash(listOf(item)) {}
         })
         return
     }
 
+    val selecting = selected.isNotEmpty()
     Scaffold(topBar = {
-        TopAppBar(
+        if (selecting) TopAppBar(
+            title = { Text(if (selected.size == 1) "1 selecionado" else "${selected.size} selecionados") },
+            navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancelar seleção") } },
+            actions = {
+                IconButton(onClick = { selected = if (selected.size == list.orEmpty().size) emptySet() else list.orEmpty().map { it.uri }.toSet() }) {
+                    Icon(Icons.Filled.SelectAll, "Selecionar tudo")
+                }
+                IconButton(onClick = { shareAll(context, list.orEmpty().filter { it.uri in selected }) }) { Icon(Icons.Filled.Share, "Compartilhar") }
+                IconButton(onClick = { confirmTrash = true }) { Icon(Icons.Filled.Delete, "Mover para a lixeira") }
+            },
+        ) else TopAppBar(
             title = { Text("Galeria sHub") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+            actions = {
+                IconButton(onClick = { showTrash = true }) {
+                    BadgedBox(badge = { if (trashCount > 0) Badge { Text("$trashCount") } }) { Icon(Icons.Outlined.Delete, "Lixeira") }
+                }
+            },
         )
     }) { inner ->
         when {
@@ -126,20 +183,73 @@ fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
                 GridCells.Fixed(3), Modifier.fillMaxSize().padding(inner).padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                itemsIndexed(list, key = { _, it -> it.uri.toString() }) { i, item -> Thumb(repo, item) { openIndex = i } }
+                itemsIndexed(list, key = { _, it -> it.uri.toString() }) { i, item ->
+                    val isSelected = item.uri in selected
+                    fun toggle() { selected = if (isSelected) selected - item.uri else selected + item.uri }
+                    MediaThumb(
+                        load = { repo.thumbnail(item, 256) }, key = item.uri, isVideo = item.isVideo,
+                        selected = isSelected, selecting = selecting,
+                        onClick = { if (selecting) toggle() else openIndex = i },
+                        onLongClick = ::toggle,
+                    )
+                }
             }
         }
     }
-}
 
-@Composable
-private fun Thumb(repo: MediaRepository, item: MediaItem, onClick: () -> Unit) {
-    val bmp by rememberLoaded<Bitmap?>(null, item.uri) { withContext(Dispatchers.IO) { repo.thumbnail(item, 256) } }
-    Box(Modifier.aspectRatio(1f).background(Color(0xFF2A2A2A)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        bmp?.let { Image(it.asImageBitmap(), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (item.isVideo) PlayBadge(36.dp)
+    if (confirmTrash) {
+        val chosen = list.orEmpty().filter { it.uri in selected }
+        AlertDialog(
+            onDismissRequest = { confirmTrash = false },
+            title = { Text("Mover para a lixeira?") },
+            text = {
+                Text(plural(chosen.size, "1 arquivo vai para a Lixeira e pode ser restaurado", "${chosen.size} arquivos vão para a Lixeira e podem ser restaurados") +
+                    " por ${MediaTrash.RETENTION_DAYS} dias.")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmTrash = false; toTrash(chosen) { selected = emptySet() } }) { Text("Mover") }
+            },
+            dismissButton = { TextButton(onClick = { confirmTrash = false }) { Text("Cancelar") } },
+        )
     }
 }
+
+/** Miniatura quadrada; em modo de seleção mostra a marca de selecionado e o [footer] (ex.: dias na lixeira). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MediaThumb(
+    load: () -> Bitmap?,
+    key: Any,
+    isVideo: Boolean,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    footer: String? = null,
+) {
+    val bmp by rememberLoaded<Bitmap?>(null, key) { withContext(Dispatchers.IO) { load() } }
+    Box(
+        Modifier.aspectRatio(1f).background(Color(0xFF2A2A2A)).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        bmp?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (isVideo) PlayBadge(36.dp)
+        if (selected) Box(Modifier.fillMaxSize().background(Color(0x66000000)).border(3.dp, MaterialTheme.colorScheme.primary))
+        if (selecting) Icon(
+            if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle, if (selected) "Selecionado" else "Não selecionado",
+            tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).background(Color(0x55000000), CircleShape),
+        )
+        if (footer != null) Text(
+            footer, Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/** Escolhe a frase no singular ou no plural (as mensagens de lote concordam com a quantidade). */
+internal fun plural(n: Int, one: String, many: String) = if (n == 1) one else many
+private fun movedText(n: Int) = plural(n, "1 arquivo movido para a lixeira.", "$n arquivos movidos para a lixeira.")
 
 @Composable
 private fun PlayBadge(size: Dp) = Icon(Icons.Filled.PlayCircle, "Vídeo", tint = Color.White, modifier = Modifier.size(size))
@@ -147,19 +257,12 @@ private fun PlayBadge(size: Dp) = Icon(Icons.Filled.PlayCircle, "Vídeo", tint =
 /** Visualizador: deslize para os lados para passar as fotos e vídeos. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startIndex: Int, onBack: () -> Unit, onDeleted: (MediaItem) -> Unit) {
+private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startIndex: Int, onBack: () -> Unit, onTrash: (MediaItem) -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val pager = rememberPagerState(initialPage = startIndex) { items.size }
     fun current() = items[pager.currentPage.coerceIn(0, items.lastIndex)]
     var infoFor by remember { mutableStateOf<MediaItem?>(null) }
-    var deleteFor by remember { mutableStateOf<MediaItem?>(null) }
-    var consentFor by remember { mutableStateOf<MediaItem?>(null) }
-    val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        val gone = consentFor
-        consentFor = null
-        if (r.resultCode == Activity.RESULT_OK && gone != null) { repo.forgetInfo(gone.name); onDeleted(gone) }
-    }
+    var trashFor by remember { mutableStateOf<MediaItem?>(null) }
 
     Scaffold(
         containerColor = Color.Black,
@@ -173,8 +276,8 @@ private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startInde
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
                 actions = {
                     IconButton(onClick = { infoFor = current() }) { Icon(Icons.Filled.Info, "Metadados") }
-                    IconButton(onClick = { share(context, current()) }) { Icon(Icons.Filled.Share, "Compartilhar") }
-                    IconButton(onClick = { deleteFor = current() }) { Icon(Icons.Filled.Delete, "Excluir") }
+                    IconButton(onClick = { shareAll(context, listOf(current())) }) { Icon(Icons.Filled.Share, "Compartilhar") }
+                    IconButton(onClick = { trashFor = current() }) { Icon(Icons.Filled.Delete, "Mover para a lixeira") }
                 },
             )
         },
@@ -196,24 +299,13 @@ private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startInde
     }
 
     infoFor?.let { MetadataDialog(repo, it) { infoFor = null } }
-    deleteFor?.let { item ->
+    trashFor?.let { item ->
         AlertDialog(
-            onDismissRequest = { deleteFor = null },
-            title = { Text("Excluir arquivo?") },
-            text = { Text("${item.name} será excluído do aparelho.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteFor = null
-                    scope.launch {
-                        when (val r = withContext(Dispatchers.IO) { repo.delete(item) }) {
-                            is DeleteResult.Done -> onDeleted(item)
-                            is DeleteResult.NeedsConsent -> { consentFor = item; deleteRequest.launch(IntentSenderRequest.Builder(r.intent).build()) }
-                            DeleteResult.Failed -> Toast.makeText(context, "Não foi possível excluir.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) { Text("Excluir") }
-            },
-            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("Cancelar") } },
+            onDismissRequest = { trashFor = null },
+            title = { Text("Mover para a lixeira?") },
+            text = { Text("${item.name} vai para a Lixeira e pode ser restaurado por ${MediaTrash.RETENTION_DAYS} dias.") },
+            confirmButton = { TextButton(onClick = { trashFor = null; onTrash(item) }) { Text("Mover") } },
+            dismissButton = { TextButton(onClick = { trashFor = null }) { Text("Cancelar") } },
         )
     }
 }
@@ -334,11 +426,23 @@ private fun clock(ms: Int): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
-private fun share(context: Context, item: MediaItem) {
-    val send = Intent(Intent.ACTION_SEND)
-        .setType(if (item.isVideo) "video/mp4" else "image/jpeg")
-        .putExtra(Intent.EXTRA_STREAM, item.uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+/** Compartilha um ou vários arquivos pelo menu do Android (WhatsApp, e-mail, Drive…). */
+private fun shareAll(context: Context, items: List<MediaItem>) {
+    if (items.isEmpty()) return
+    val type = when {
+        items.all { it.isVideo } -> "video/mp4"
+        items.none { it.isVideo } -> "image/jpeg"
+        else -> "*/*"
+    }
+    val send = if (items.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, items[0].uri)
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(items.map { it.uri }))
+    }
+    // ClipData com todos os arquivos: é o que libera a leitura de cada um para o app escolhido
+    val clip = ClipData.newRawUri(null, items[0].uri).apply { items.drop(1).forEach { addItem(ClipData.Item(it.uri)) } }
+    send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = clip
     runCatching { context.startActivity(Intent.createChooser(send, "Compartilhar")) }
 }
 
@@ -354,13 +458,3 @@ private fun loadFull(context: Context, uri: Uri): Bitmap? = runCatching {
     val rotation = ExifInterface(bytes.inputStream()).rotationDegrees
     if (rotation == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
 }.getOrNull()
-
-/** Resultado da exclusão: no Android 11+ mídia de uma instalação anterior pede confirmação do sistema. */
-sealed interface DeleteResult {
-    data object Done : DeleteResult
-    data class NeedsConsent(val intent: android.content.IntentSender) : DeleteResult
-    data object Failed : DeleteResult
-}
-
-internal fun deleteRequestFor(context: Context, uri: Uri): android.content.IntentSender? =
-    if (Build.VERSION.SDK_INT >= 30) MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender else null
