@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -78,11 +79,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.ShubColors
+import com.saile.shub.core.designsystem.rememberLoaded
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.device.HeadingSensor
 import com.saile.shub.data.device.LocationTracker
 import com.saile.shub.data.field.FieldRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -148,18 +151,17 @@ fun CameraScreen(
 
     // sensores
     val tracker = remember { LocationTracker(context) }
-    val location by produceState<Location?>(null, hasLocation) {
-        if (hasLocation) tracker.updates(1000).collect { value = it }
-    }
+    val location by remember(hasLocation) { if (hasLocation) tracker.updates(1000) else emptyFlow() }.collectAsState(null)
     val heading by produceState<Int?>(null) {
         val sensor = HeadingSensor(context)
         if (sensor.available) sensor.headings {
             location?.let { GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination } ?: 0f
         }.collect { value = it }
     }
-    val municipality by produceState<String?>(null, location?.latitude?.let { (it * 200).toInt() }, location?.longitude?.let { (it * 200).toInt() }) {
-        val l = location ?: return@produceState
-        value = withContext(Dispatchers.IO) { runCatching { locateMunicipality(l.latitude, l.longitude) }.getOrNull() }
+    // recalcula só quando a posição muda ~500 m
+    val municipality by rememberLoaded<String?>(null, location?.latitude?.let { (it * 200).toInt() }, location?.longitude?.let { (it * 200).toInt() }) {
+        val l = location ?: return@rememberLoaded null
+        withContext(Dispatchers.IO) { runCatching { locateMunicipality(l.latitude, l.longitude) }.getOrNull() }
     }
 
     fun currentStamp(time: Long = System.currentTimeMillis()) = StampData(

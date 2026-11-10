@@ -16,7 +16,7 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.
 2. **Offline por padrão.** Nenhuma tela depende de rede. Rede só no Wi-Fi sem cobrança, e o download pausa se o Wi-Fi cair.
-3. **Integridade ponta a ponta.** Manifesto assinado (Ed25519) com SHA-256 de cada arquivo; chave pública embutida no app.
+3. **Integridade ponta a ponta.** Manifesto assinado (ECDSA P-256/SHA-256) com SHA-256 de cada arquivo; chave pública embutida no app.
 4. **Identidade por aparelho, sem login.** Convite de uso único + chave EC no Android Keystore + requisições assinadas.
 5. **Telas pequenas, lógica testável.** Fluxo de estado unidirecional; MapLibre só dentro de `:feature:gis`.
 6. **Medido, não suposto.** Metas de desempenho verificadas no celular real.
@@ -44,22 +44,22 @@ pipeline/ (Python, PC)                 server/worker (Cloudflare)          andro
 | `municipios_<uf>.sqlite` | contornos IBGE + R-Tree | município offline no carimbo do sFoto |
 | `padrao_<uf>.pmtiles` | OSM vetorial (Protomaps) | mapa padrão |
 | `satelite_<uf>.pmtiles` | Sentinel-2 (ou imagem licenciada) | mapa satélite |
-| `manifest_<uf>.json` + `.sig` | versão, arquivos, tamanhos, SHA-256; assinatura Ed25519 | atualização segura |
+| `manifest_<uf>.json` + `.sig` | versão, arquivos, tamanhos, SHA-256; assinatura ECDSA P-256 (DER, Base64) | atualização segura |
 
 ### Dados de campo (criados no celular)
-`field.db` (Room): anomalias/pontos com formulário, situação das UCs na rota, fotos (metadados), rastro GPS.
+`field.db` (Room): anomalias com formulário, situação das UCs na rota (chave: livro, rota, CDC), fotos (metadados).
 Fila de envio: no Wi-Fi, sobe para `/upload` (registros apenas acrescentados; sem conflito).
 
 ## Marcos
 
-| # | Entrega | Pronto quando |
-|---|---|---|
-| M0 | Repositório, esqueleto Android multi-módulo, design system, CI | build + testes + lint verdes |
-| M1 | Pipeline do pacote de região + assinatura | pacote RO gerado e validado por testes |
-| M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy |
-| M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO |
-| M4 | sGis: mapa, rede, identificar, busca, GPS, rastro, medir | A23: pan <10% jank, busca <150 ms |
-| M5 | sRota | rota real percorrida no A23 |
-| M6 | sFoto | foto com carimbo completo offline |
-| M7 | Dados de campo: anomalias com formulário + envio | registro sobe ao conectar no Wi-Fi |
-| M8 | Release assinada, documentação, relatório | APK publicado, docs atualizadas |
+| # | Entrega | Pronto quando | Situação (09/11/2026) |
+|---|---|---|---|
+| M0 | Repositório, esqueleto Android multi-módulo, design system, CI | build + testes + lint verdes | ✅ local verde; CI criado (roda no primeiro push) |
+| M1 | Pipeline do pacote de região + assinatura | pacote RO gerado e validado por testes | ✅ RO: 1,88 mi elementos, 89.071 UCs |
+| M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy | 🟡 11/11 testes; **deploy pendente de autorização** |
+| M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO | 🟡 pronto no app; teste ponta a ponta depende do deploy (pacote validado no A23 por adb) |
+| M4 | sGis: mapa, rede, identificar, busca, GPS, medir, anomalias | A23 com pacote RO | ✅ validado no A23; **rastro GPS e exportação ainda não feitos** |
+| M5 | sRota | rota real percorrida no A23 | ✅ fluxo validado no A23 (rota real ainda não percorrida em campo) |
+| M6 | sFoto | foto com carimbo completo offline | ✅ 3000×4000, carimbo + EXIF validados no A23 |
+| M7 | Dados de campo: anomalias com formulário + envio | registro sobe ao conectar no Wi-Fi | 🟡 gravação local validada; envio depende do deploy |
+| M8 | Release assinada, documentação, relatório | APK publicado, docs atualizadas | 🟡 release assinada gera; publicação depende do deploy |

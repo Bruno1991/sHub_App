@@ -1,0 +1,81 @@
+# Arquitetura
+
+## Módulos Android
+
+```text
+:app                 Application (DI manual), MainActivity, navegação, BuildConfig a partir do .env
+:feature:home        hub: prontidão offline, atalhos das ferramentas
+:feature:sync        SyncManager, SyncService (foreground dataSync), ativação, atualização do app
+:feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime)
+:feature:route       sRota
+:feature:camera      sFoto (CameraX)
+:data:device         identidade (Android Keystore), HTTP só no Wi-Fi, GPS e bússola
+:data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
+:data:field          field.db (Room): anomalias, visitas de rota, metadados de fotos; envio em lote
+:core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
+:core:common         formatação pt-BR (JVM puro)
+:core:designsystem   tema escuro de alto contraste, componentes com área de toque de luva (56 dp)
+```
+
+Regras: `feature` não depende de outra `feature`; o `:app` liga tudo. DI manual em `AppContainer` (grafo pequeno,
+sem reflexão). Convention plugins em `android/build-logic`.
+
+## Pacote de região
+
+Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brutos.
+
+| Arquivo | Conteúdo | Índices |
+|---|---|---|
+| `rede_<uf>.sqlite` | camadas e elementos; geometria em formato binário próprio; atributos em array alinhado a `layer.columns` | R*Tree por camada (`rtree_<id>`), FTS4 sem conteúdo |
+| `clientes_<uf>.sqlite` | UCs (1 por UC/rota), resumo de rotas | FTS4; (livro, rota, seq); cdc; medidor; (lon, lat) |
+| `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
+| `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 | — |
+| `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP) | — |
+| `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
+
+Contratos compartilhados entre Python e Kotlin (cobertos por testes dos dois lados):
+- **Geometria**: `u16 nParts`; por parte `u32 nPoints` + pontos `(i32 lon×1e6, i32 lat×1e6)`, little-endian.
+- **Busca**: NFKD, sem acentos, minúsculas, `[^0-9a-z]+` → espaço; consulta FTS = termos com `*`.
+- **Manifesto**: JSON canônico (`sort_keys`, separadores `,` `:`); assinatura DER em Base64.
+
+### Por que SQLite embutido
+
+O SQLite do Android varia por fabricante. No Galaxy A23 ele **não tem o módulo R*Tree**, e a primeira versão do sGis
+caiu ao abrir o mapa. Os bancos da região são abertos com `androidx.sqlite:sqlite-bundled` (SQLite 3.46 com R*Tree
+e FTS3/4/5, ~1,9 MB por ABI): mesmo comportamento em qualquer aparelho. O `field.db` (Room) segue no SQLite do sistema.
+
+### Duplicatas na base de clientes
+
+A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs), com coordenadas diferentes
+(média ~500 m de diferença). O pipeline mantém 1 por (livro, rota, CDC): a coordenada de **melhor precisão** e a
+**menor conta** (posição mais cedo na sequência). As visitas no app usam o CDC como chave, que não muda entre versões do pacote.
+
+## Sincronização (só Wi-Fi)
+
+1. `GET /regions/<uf>` → manifesto (bytes exatos em Base64) + assinatura + links. O app verifica a assinatura com a chave embutida.
+2. Compara o SHA-256 de cada arquivo com o instalado → lista do que baixar.
+3. Baixa **todos** para `.partial/` (HTTP Range, retoma do mesmo byte; sem Wi-Fi pausa e espera) e confere o SHA-256.
+4. Só então renomeia todos para o lugar e grava o manifesto **por último**. Uma interrupção nunca deixa a região meio trocada.
+5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
+
+O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`), via `Network.openConnection`.
+Dados móveis e hotspot nunca são usados. Downloads longos rodam no `SyncService` (foreground `dataSync`).
+
+A atualização do app usa o mesmo caminho (manifesto assinado + SHA-256). Quem instala é o instalador do Android,
+que ainda exige a mesma assinatura de release.
+
+## sGis
+
+- Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
+  nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
+- Ao parar a câmera, consulta só a área visível (+15%) das camadas habilitadas cujo zoom mínimo foi atingido
+  (até 6.000 por camada) e gera GeoJSON em texto (sem `String.format`).
+- Toque: elemento pontual mais próximo do dedo; poste e UC perdem para equipamento no mesmo lugar.
+- Busca única: coordenada (UTM, decimal, GMS), UC/medidor/cliente e código de ativo, tudo por FTS.
+
+## sFoto
+
+CameraX (`LifecycleCameraController`) em `MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`.
+Sem isso o A23 entregava 1440×1080; agora 3000×4000. O carimbo é desenhado na imagem (`StampRenderer`) com as mesmas linhas da prévia
+(`StampText`, função pura testada). Azimute pelo vetor de rotação, corrigido para o norte verdadeiro (declinação
+`GeomagneticField`). Foto em `Pictures/sHub` com EXIF (GPS, direção, datum, erro horizontal, descrição ASCII).

@@ -1,0 +1,7 @@
+# Pipeline de pacotes de região (Python 3.12). Sem GDAL: lê o GeoPackage direto com sqlite3 + shapely.
+ecdsa==0.19.2
+numpy==2.5.4
+pyproj==3.8.0
+shapely==2.2.0
+# testes
+pytest==9.2.0

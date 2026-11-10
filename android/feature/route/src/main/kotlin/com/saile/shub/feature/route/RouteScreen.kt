@@ -66,6 +66,7 @@ import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.SectionCard
 import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.designsystem.ShubTopBar
+import com.saile.shub.core.designsystem.rememberLoaded
 import com.saile.shub.core.geo.Geodesy
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.device.LocationTracker
@@ -127,7 +128,7 @@ private fun BookList(clients: ClientsDb, onBack: () -> Unit, onOpen: (String) ->
 
 @Composable
 private fun RouteList(clients: ClientsDb, field: FieldRepository, livro: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
-    val routes by produceState<List<RouteSummary>>(emptyList(), livro) { value = withContext(Dispatchers.IO) { clients.routes(livro) } }
+    val routes by rememberLoaded(emptyList<RouteSummary>(), livro) { withContext(Dispatchers.IO) { clients.routes(livro) } }
     val progress by field.progress.collectAsState(emptyList())
     val done = progress.filter { it.livro == livro }.associate { it.rota to it.done }
     Scaffold(topBar = { ShubTopBar("Livro $livro", onBack, subtitle = "${routes.size} rotas") }, containerColor = MaterialTheme.colorScheme.background) { pad ->
@@ -159,7 +160,7 @@ private fun RouteRun(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("route", Context.MODE_PRIVATE) }
-    val ucs by produceState<List<Uc>>(emptyList(), livro, rota) { value = withContext(Dispatchers.IO) { clients.route(livro, rota) } }
+    val ucs by rememberLoaded(emptyList<Uc>(), livro, rota) { withContext(Dispatchers.IO) { clients.route(livro, rota) } }
     val visitList by field.visits(livro, rota).collectAsState(emptyList())
     val visits = remember(visitList) { visitList.associateBy { it.cdc } }
     val tracker = remember { LocationTracker(context) }
