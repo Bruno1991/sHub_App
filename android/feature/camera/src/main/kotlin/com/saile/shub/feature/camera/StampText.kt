@@ -71,6 +71,16 @@ object StampText {
     fun videoName(time: Long, zone: TimeZone = TimeZone.getDefault()) =
         "sHub_VID_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).apply { timeZone = zone }.format(Date(time)) + ".mp4"
 
+    /**
+     * Linha de endereço do carimbo, como no sFoto original: "Rua - Bairro - Cidade-UF". Partes vazias somem;
+     * só a cidade (do pacote offline) dá "Cidade-UF". Nada conhecido → null.
+     */
+    fun addressLine(street: String?, district: String?, city: String?, uf: String?): String? {
+        val place = listOfNotNull(city?.trim()?.ifBlank { null }, uf?.trim()?.ifBlank { null }?.let(::ufOf)).joinToString("-")
+        return listOfNotNull(street?.trim()?.ifBlank { null }, district?.trim()?.ifBlank { null }, place.ifBlank { null })
+            .joinToString(" - ").ifBlank { null }
+    }
+
     /** Estado (UF) por extenso → sigla, como no endereço "Cidade-UF". */
     fun ufOf(adminArea: String): String = UF[adminArea.lowercase(Locale("pt", "BR"))] ?: adminArea.uppercase(Locale("pt", "BR"))
 

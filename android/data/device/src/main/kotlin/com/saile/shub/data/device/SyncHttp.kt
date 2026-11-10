@@ -31,13 +31,7 @@ class SyncHttp(context: Context, private val config: ServerConfig, private val i
     private val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
     /** Rede Wi-Fi utilizável agora, ou null. */
-    fun wifiNetwork(): Network? = cm.allNetworks.firstOrNull { n ->
-        cm.getNetworkCapabilities(n)?.let {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        } == true
-    }
+    fun wifiNetwork(): Network? = UnmeteredWifi.network(cm)
 
     fun observeWifi(): Flow<Boolean> = callbackFlow {
         trySend(wifiNetwork() != null)

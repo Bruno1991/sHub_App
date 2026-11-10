@@ -54,4 +54,17 @@ class StampTextTest {
         assertEquals("RO", StampText.ufOf("Rondônia"))
         assertEquals("SP", StampText.ufOf("São Paulo"))
     }
+
+    @Test fun addressLineFromGeocoderAndOfflinePackage() {
+        // Wi-Fi: rua e bairro do Geocoder; cidade do pacote offline (UF já em sigla)
+        assertEquals("Rua A - Centro - Porto Velho-RO", StampText.addressLine("Rua A", "Centro", "Porto Velho", "RO"))
+        // Geocoder sem pacote: UF por extenso vira sigla
+        assertEquals("Rua A - Centro - Cacoal-RO", StampText.addressLine("Rua A", "Centro", "Cacoal", "Rondônia"))
+        // offline: só município do pacote
+        assertEquals("Cacoal-RO", StampText.addressLine(null, null, "Cacoal", "ro"))
+        // sem rua, com bairro
+        assertEquals("Centro - Cacoal-RO", StampText.addressLine(" ", "Centro", "Cacoal", "RO"))
+        // nada conhecido: sem endereço (nunca o anterior)
+        assertEquals(null, StampText.addressLine(null, "", null, null))
+    }
 }

@@ -69,6 +69,10 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
 - Tela travada em retrato (`LockPortrait`); a posição física (`DeviceOrientation`, testada) gira só os ícones e
   o carimbo, e define a rotação da foto/vídeo.
 - Prévia em `FILL_CENTER` com proporção derivada de `StampPainter.EDGE_INSET`: o recorte lateral nunca corta o carimbo.
+- Salvamento em `CaptureSaver` (escopo do processo, não da tela); sair da câmera espera o quadro da foto chegar
+  (desligar a câmera antes aborta a captura). Índices JSON via `JsonFiles` (`AtomicFile`).
+- Endereço híbrido: Cidade-UF offline pelo pacote (`MunicipalityLookup` vindo do `:app`); rua/bairro pelo Geocoder
+  só no Wi-Fi sem cobrança (`UnmeteredWifi`). Nunca usar rede móvel para isso.
 
 ### sGis (`:feature:gis`)
 

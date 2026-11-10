@@ -46,11 +46,15 @@ class MediaTrash(context: Context, private val repo: MediaRepository) {
     fun moveToTrash(items: List<MediaItem>): MediaResult =
         if (Build.VERSION.SDK_INT >= 30) setTrashed(items.map { it.uri }, true) else legacyMoveToTrash(items)
 
+    fun list(): List<TrashItem> = listOrNull().orEmpty()
+
+    /** Como [list], mas null se o MediaStore falhar (para não confundir "falhou" com "lixeira vazia"). */
     @Synchronized
-    fun list(): List<TrashItem> =
+    fun listOrNull(): List<TrashItem>? =
         if (Build.VERSION.SDK_INT >= 30) {
-            (queryTrashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false) + queryTrashed(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true))
-                .sortedByDescending { it.expiresMs }
+            val photos = queryTrashed(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false) ?: return null
+            val videos = queryTrashed(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true) ?: return null
+            (photos + videos).sortedByDescending { it.expiresMs }
         } else legacyEntries().map { it.toItem() }.sortedByDescending { it.expiresMs }
 
     @Synchronized
@@ -96,7 +100,7 @@ class MediaTrash(context: Context, private val repo: MediaRepository) {
     private fun includeTrashed() = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
 
     @RequiresApi(30)
-    private fun queryTrashed(collection: Uri, isVideo: Boolean): List<TrashItem> {
+    private fun queryTrashed(collection: Uri, isVideo: Boolean): List<TrashItem>? {
         val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_EXPIRES)
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?")
@@ -115,8 +119,8 @@ class MediaTrash(context: Context, private val repo: MediaRepository) {
                         ))
                     }
                 }
-            } ?: emptyList()
-        }.getOrDefault(emptyList())
+            }
+        }.getOrNull()
     }
 
     // ---------- Android 8–10: pasta interna ----------
@@ -126,26 +130,46 @@ class MediaTrash(context: Context, private val repo: MediaRepository) {
     }
 
     @Synchronized
-    private fun legacyEntries(): List<Entry> = runCatching {
-        val a = JSONArray(legacyIndex.readText())
-        List(a.length()) { i ->
-            val o = a.getJSONObject(i)
-            Entry(File(legacyDir, o.getString("file")), o.getString("name"), o.getBoolean("video"), o.getLong("taken"), o.getLong("expires"))
-        }.filter { it.file.exists() }
-    }.getOrDefault(emptyList())
+    private fun legacyEntries(): List<Entry> {
+        val text = runCatching { JsonFiles.read(legacyIndex) }.getOrNull() ?: return recoverEntries()
+        val parsed = runCatching {
+            val a = JSONArray(text)
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                Entry(File(legacyDir, o.getString("file")), o.getString("name"), o.getBoolean("video"), o.getLong("taken"), o.getLong("expires"))
+            }
+        }.getOrNull()
+        if (parsed == null) {
+            // índice ilegível: guarda o arquivo e remonta pela pasta, sem perder nenhum item da lixeira
+            JsonFiles.quarantine(legacyIndex)
+            return recoverEntries().also { if (it.isNotEmpty()) saveEntries(it) }
+        }
+        return parsed.filter { it.file.exists() }
+    }
+
+    /**
+     * Itens da pasta da lixeira sem índice ("<nanoTime>_<nome>"). A data original se perdeu: usa a data da cópia
+     * para a captura e conta os 30 dias a partir dela.
+     */
+    private fun recoverEntries(): List<Entry> = legacyDir.listFiles().orEmpty()
+        .filter { it.isFile && it.name != legacyIndex.name && !it.name.startsWith(legacyIndex.name) && it.name.contains('_') }
+        .map { f ->
+            val name = f.name.substringAfter('_')
+            Entry(f, name, name.endsWith(".mp4", ignoreCase = true), f.lastModified(), f.lastModified() + RETENTION_DAYS * DAY_MS)
+        }
 
     @Synchronized
     private fun saveEntries(entries: List<Entry>) {
-        legacyDir.mkdirs()
         val a = JSONArray()
         entries.forEach {
             a.put(JSONObject().put("file", it.file.name).put("name", it.name).put("video", it.isVideo).put("taken", it.dateTaken).put("expires", it.expiresMs))
         }
-        legacyIndex.writeText(a.toString())
+        JsonFiles.write(legacyIndex, a.toString())
     }
 
     private fun legacyMoveToTrash(items: List<MediaItem>): MediaResult {
         legacyDir.mkdirs()
+        val existing = legacyEntries() // antes de copiar: sem índice, a pasta é lida e os novos entrariam em dobro
         val expires = System.currentTimeMillis() + RETENTION_DAYS * DAY_MS
         val moved = items.mapNotNull { item ->
             val dest = File(legacyDir, "${System.nanoTime()}_${item.name}")
@@ -153,7 +177,7 @@ class MediaTrash(context: Context, private val repo: MediaRepository) {
             val removed = copied && runCatching { resolver.delete(item.uri, null, null) > 0 }.getOrDefault(false)
             if (removed) Entry(dest, item.name, item.isVideo, item.dateMs, expires) else { dest.delete(); null }
         }
-        saveEntries(legacyEntries() + moved)
+        saveEntries(existing + moved)
         return if (moved.size == items.size) MediaResult.Done else MediaResult.Failed
     }
 

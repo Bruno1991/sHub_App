@@ -115,7 +115,18 @@ fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
     var confirmTrash by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
     LaunchedEffect(reload) {
-        val (list, count) = withContext(Dispatchers.IO) { trash.purgeExpired(); repo.list() to trash.list().size }
+        val (list, count) = withContext(Dispatchers.IO) {
+            trash.purgeExpired()
+            val listedAt = System.currentTimeMillis()
+            val gallery = repo.listOrNull()
+            val trashed = trash.listOrNull()
+            // o sistema apaga sozinho o que vence na lixeira: esquece os dados dessas capturas, mas só se as duas
+            // consultas deram certo (uma falha não pode parecer "não existe mais nada")
+            if (gallery != null && trashed != null) {
+                runCatching { repo.pruneInfo((gallery.map { it.name } + trashed.map { it.name }).toSet(), listedAt) }
+            }
+            gallery.orEmpty() to trashed.orEmpty().size
+        }
         items = list
         trashCount = count
         selected = selected intersect list.map { it.uri }.toSet()

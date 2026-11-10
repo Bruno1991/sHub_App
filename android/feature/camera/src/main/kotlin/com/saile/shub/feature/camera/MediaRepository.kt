@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import com.saile.shub.core.geo.LatLon
+import com.saile.shub.data.device.UnmeteredWifi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -111,8 +112,16 @@ class MediaRepository(private val context: Context) {
         all.put(name, JSONObject()
             .put("lines", JSONArray(info.lines))
             .put("lat", info.position?.lat ?: JSONObject.NULL)
-            .put("lon", info.position?.lon ?: JSONObject.NULL))
-        infoFile.writeText(all.toString())
+            .put("lon", info.position?.lon ?: JSONObject.NULL)
+            .put(MediaIndex.SAVED_AT, System.currentTimeMillis()))
+        JsonFiles.write(infoFile, all.toString())
+    }
+
+    /** Esquece os dados de captura de mídias que não estão em [keep] (ver [MediaIndex.prune]). */
+    @Synchronized
+    fun pruneInfo(keep: Set<String>, listedAt: Long) {
+        val all = readAll()
+        if (MediaIndex.prune(all, keep, listedAt) > 0) JsonFiles.write(infoFile, all.toString())
     }
 
     @Synchronized
@@ -126,19 +135,28 @@ class MediaRepository(private val context: Context) {
     @Synchronized
     private fun forget(name: String) {
         val all = readAll()
-        all.remove(name)
-        infoFile.writeText(all.toString())
+        if (all.remove(name) != null) JsonFiles.write(infoFile, all.toString())
     }
 
-    private fun readAll(): JSONObject = runCatching { JSONObject(infoFile.readText()) }.getOrDefault(JSONObject())
+    /** Índice atual; um arquivo corrompido é posto de lado (não é sobrescrito como se estivesse vazio). */
+    private fun readAll(): JSONObject {
+        val text = runCatching { JsonFiles.read(infoFile) }.getOrNull() ?: return JSONObject()
+        return MediaIndex.parse(text) ?: JSONObject().also { JsonFiles.quarantine(infoFile) }
+    }
 
     // ---------- galeria ----------
 
-    fun list(): List<MediaItem> = (query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false) + query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true))
-        .sortedByDescending { it.dateMs }
+    fun list(): List<MediaItem> = listOrNull().orEmpty()
 
-    private fun query(collection: Uri, isVideo: Boolean): List<MediaItem> {
-        val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+    /** Como [list], mas null se o MediaStore falhar (para não confundir "falhou" com "não há nada"). */
+    fun listOrNull(): List<MediaItem>? {
+        val photos = query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false) ?: return null
+        val videos = query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true) ?: return null
+        return (photos + videos).sortedByDescending { it.dateMs }
+    }
+
+    private fun query(collection: Uri, isVideo: Boolean): List<MediaItem>? {
+        val cols = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, DATE_TAKEN)
         val (where, args) = if (Build.VERSION.SDK_INT >= 29) {
             "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to arrayOf((if (isVideo) "Movies/sHub" else "Pictures/sHub") + "/%")
         } else {
@@ -146,14 +164,15 @@ class MediaRepository(private val context: Context) {
             "${MediaStore.MediaColumns.DATA} LIKE ?" to arrayOf("%/" + (if (isVideo) "Movies" else "Pictures") + "/sHub/%")
         }
         return runCatching {
-            resolver.query(collection, cols, where, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { c ->
+            resolver.query(collection, cols, where, args, null)?.use { c ->
                 buildList {
                     while (c.moveToNext()) {
-                        add(MediaItem(ContentUris.withAppendedId(collection, c.getLong(0)), c.getString(1) ?: "", isVideo, c.getLong(2), c.getLong(3) * 1000))
+                        val date = MediaIndex.captureTime(dateTakenMs = c.getLong(4), dateModifiedSec = c.getLong(3))
+                        add(MediaItem(ContentUris.withAppendedId(collection, c.getLong(0)), c.getString(1) ?: "", isVideo, c.getLong(2), date))
                     }
                 }
-            } ?: emptyList()
-        }.getOrDefault(emptyList())
+            }
+        }.getOrNull()
     }
 
     fun thumbnail(item: MediaItem, px: Int): Bitmap? = thumbnail(item.uri, item.isVideo, px)
@@ -208,27 +227,51 @@ class MediaRepository(private val context: Context) {
     }.getOrNull()
 }
 
-/** Endereço pelo Geocoder do Android ("Rua - Bairro - Cidade-UF"). Precisa de internet; offline fica sem endereço. */
-class AddressResolver(context: Context) {
-    private val geocoder = Geocoder(context, Locale("pt", "BR"))
-    private var last: Pair<LatLon, String?>? = null
+/** Coluna "datetaken" (ms): mesmo nome nas tabelas de fotos e de vídeos, em todas as versões do Android. */
+private const val DATE_TAKEN = MediaStore.Images.ImageColumns.DATE_TAKEN
 
+/** Município e UF de uma coordenada, pelo pacote offline da região (null fora dela ou sem pacote). */
+typealias MunicipalityLookup = (LatLon) -> Pair<String, String>?
+
+/**
+ * Endereço do carimbo, híbrido ("Rua - Bairro - Cidade-UF"):
+ * - Cidade-UF sempre offline, pelo pacote de municípios da região;
+ * - rua e bairro pelo Geocoder do Android **somente no Wi-Fi sem cobrança** (nunca usa dados móveis).
+ * Sem pacote e sem Wi-Fi devolve null: o carimbo fica sem endereço em vez de repetir um endereço antigo.
+ */
+class AddressResolver(context: Context, private val municipality: MunicipalityLookup) {
+    private val context = context.applicationContext
+    private val geocoder = Geocoder(this.context, Locale("pt", "BR"))
+    private var last: Pair<LatLon, String?>? = null
+    private var lastHadStreet = false
+
+    @Synchronized
     @Suppress("DEPRECATION")
     fun resolve(p: LatLon): String? {
-        last?.let { (at, value) -> if (distanceM(at, p) < 30) return value }
-        val value = runCatching {
-            if (!Geocoder.isPresent()) return@runCatching null
-            val a = geocoder.getFromLocation(p.lat, p.lon, 1)?.firstOrNull() ?: return@runCatching null
-            val city = listOfNotNull(a.locality ?: a.subAdminArea, a.adminArea?.let(StampText::ufOf)).joinToString("-")
-            listOfNotNull(a.thoroughfare, a.subLocality, city.takeIf { it.isNotBlank() }).joinToString(" - ").ifBlank { null }
-        }.getOrNull()
+        val online = Geocoder.isPresent() && UnmeteredWifi.available(context)
+        // repete o último resultado perto do mesmo ponto, a não ser que agora dê para completar com rua e bairro
+        last?.let { (at, value) -> if (distanceM(at, p) < SAME_PLACE_M && (lastHadStreet || !online)) return value }
+        val offline = runCatching { municipality(p) }.getOrNull()
+        val geo = if (online) runCatching { geocoder.getFromLocation(p.lat, p.lon, 1)?.firstOrNull() }.getOrNull() else null
+        val value = StampText.addressLine(
+            street = geo?.thoroughfare,
+            district = geo?.subLocality,
+            city = offline?.first ?: geo?.locality ?: geo?.subAdminArea,
+            uf = offline?.second ?: geo?.adminArea,
+        )
         last = p to value
+        lastHadStreet = geo != null
         return value
     }
 
-    private fun distanceM(a: LatLon, b: LatLon): Double {
-        val dLat = Math.toRadians(b.lat - a.lat)
-        val dLon = Math.toRadians(b.lon - a.lon) * Math.cos(Math.toRadians(a.lat))
-        return 6_371_000 * Math.sqrt(dLat * dLat + dLon * dLon)
+    companion object {
+        /** Abaixo desta distância o endereço é considerado o mesmo (e um resultado atrasado ainda vale). */
+        const val SAME_PLACE_M = 30.0
+
+        fun distanceM(a: LatLon, b: LatLon): Double {
+            val dLat = Math.toRadians(b.lat - a.lat)
+            val dLon = Math.toRadians(b.lon - a.lon) * Math.cos(Math.toRadians(a.lat))
+            return 6_371_000 * Math.sqrt(dLat * dLat + dLon * dLon)
+        }
     }
 }

@@ -85,7 +85,11 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         region = r, focus = screen.focus, onBack = { nav.pop() },
                     )
                 }
-                Screen.Camera -> CameraScreen(onBack = { nav.pop() })
+                // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações)
+                Screen.Camera -> CameraScreen(
+                    onBack = { nav.pop() },
+                    municipality = { p -> region?.let { r -> r.municipalities?.name(p.lat, p.lon)?.let { it to r.uf } } },
+                )
             }
         }
     }

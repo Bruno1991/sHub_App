@@ -4,7 +4,7 @@
 
 | Onde | Comando | Cobre |
 |---|---|---|
-| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto, EXIF ASCII, lixeira do sFoto (dias restantes, nome original); lint sem erros; release com R8 |
+| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
 | Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura |
 | Worker | `cd server/worker && npm test` | convite, ativação, assinatura das requisições, revogação, catálogo, download, upload |
 
@@ -40,6 +40,10 @@ Pacote RO (1,88 mi elementos de rede, 89.071 UCs) instalado por adb no app debug
 | sFoto (10/11): galeria — selecionar vários (tocar e segurar) e compartilhar | ✅ menu do Android com "2 imagens" (nada enviado) |
 | sFoto (10/11): Lixeira — mover, restaurar, excluir de vez, esvaziar, mover pelo visualizador | ✅ Android 13 (A23): arquivos `.trashed-…` do sistema, restaurado com nome e data originais; testado só com fotos tiradas para o teste |
 | sFoto: Lixeira no Android 8–10 (pasta interna) | ⬜ sem aparelho para testar |
+| sFoto (10/11, revisão): disparar e voltar na hora | ✅ antes a câmera desligava e o CameraX abortava a captura; agora a saída espera o quadro e a foto (3060×4080) é salva com metadados |
+| sFoto (10/11, revisão): gravar vídeo e sair pelo voltar | ✅ vídeo 1080×1440 com "Dados do overlay" guardados |
+| sFoto (10/11, revisão): endereço sem Wi-Fi / com Wi-Fi | ✅ sem Wi-Fi "Cacoal-RO" (pacote RO); Wi-Fi religado → rua e bairro voltam sozinhos |
+| sFoto (10/11, revisão): miniatura e galeria após capturas | ✅ miniatura é a captura nova; galeria por data de captura; índice mantido |
 
 Problemas encontrados no aparelho e corrigidos (10/11, porte do sFoto): foto em 1440×1080 — no A23 (câmera nível
 LIMITED) o CameraX só usa 4080×3060 com `CAPTURE_MODE_MAXIMIZE_QUALITY` + `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`,

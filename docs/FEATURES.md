@@ -37,5 +37,6 @@ campo, mapa híbrido, balão de GPS ±m/UTM e as opções de configuração do m
 | Foco por toque | ✅ | anel branco no ponto tocado; verde quando a câmera confirma o foco |
 | Celular deitado | ✅ | a tela fica em retrato e só os ícones giram; o carimbo segue a posição da câmera e a foto/vídeo saem deitados (4080×3060), com o carimbo em pé |
 | Galeria sHub | ✅ | só a mídia do próprio app; deslizar entre fotos/vídeos ("n / total"), barra de avanço no vídeo, Metadados (Copiar metadados, Gerar rota no Google Maps), compartilhar, mover para a Lixeira; tocar e segurar seleciona vários (selecionar tudo, compartilhar, mover para a Lixeira) |
+| Salvamento | ✅ | voltar, abrir a galeria ou sair logo após o disparo não perde a foto: a saída espera o quadro chegar (~1 s) e a gravação termina fora da tela; o mesmo vale para os dados do vídeo ao sair gravando. Índices internos gravados de forma atômica |
 | Lixeira | ✅ | o que sai da galeria fica 30 dias e depois é apagado; restaurar ou excluir de vez (um, vários ou esvaziar); Android 11+ usa a lixeira do sistema, Android 8–10 uma pasta interna do app (caminho do Android 8–10 sem teste em aparelho) |
-| Endereço | 🟡 | Geocoder do Android: precisa de internet; offline o carimbo fica sem endereço (como no original) |
+| Endereço | ✅ | híbrido: "Cidade-UF" sempre offline pelo pacote de municípios da região; rua e bairro pelo Geocoder do Android **só no Wi-Fi sem cobrança** (nunca dados móveis). Sem pacote e sem Wi-Fi fica sem endereço — nunca repete o endereço de outro lugar |

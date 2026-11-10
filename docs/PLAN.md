@@ -59,6 +59,6 @@ em `Pictures/sHub` e `Movies/sHub`. O endpoint `/upload` do Worker fica sem uso 
 | M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO | 🟡 pronto no app; teste ponta a ponta depende do deploy (pacote validado no A23 por adb) |
 | M4 | sGis: mapa, elementos GPKG, identificar, busca, rota | A23 com pacote RO | ✅ validado no A23 (10/11/2026: escopo reduzido a localizar e mostrar informações) |
 | M5 | ~~sRota~~ | — | ❌ removido a pedido (09/11/2026): a busca de UC/cliente/medidor fica no sGis |
-| M6 | sFoto (porte fiel do original) | foto e vídeo com carimbo | 🟡 carimbo, EXIF, configurações e galeria no A23; resolução máxima e vídeo aguardam conferência |
+| M6 | sFoto (porte fiel do original) | foto e vídeo com carimbo | ✅ no A23 (10/11/2026): foto 3060×4080, vídeo 4:3 1080×1440, endereço híbrido offline/Wi-Fi, galeria e lixeira; achados da revisão corrigidos |
 | M7 | ~~Dados de campo~~ | — | ❌ removido a pedido (10/11/2026): app objetivo, sem foto/anomalia/favoritos no sGis |
 | M8 | Release assinada, documentação, relatório | APK publicado, docs atualizadas | 🟡 release assinada gera; publicação depende do deploy |

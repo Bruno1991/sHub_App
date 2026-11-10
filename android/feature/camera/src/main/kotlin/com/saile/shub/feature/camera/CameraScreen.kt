@@ -5,7 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Matrix
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.PorterDuff
 import android.media.MediaActionSound
 import android.os.Handler
@@ -80,10 +81,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,9 +107,9 @@ import com.saile.shub.data.device.HeadingSensor
 import com.saile.shub.data.device.LocationTracker
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -119,7 +120,7 @@ private enum class SFotoPage { CAMERA, SETTINGS, GALLERY }
  * gravado na foto e no vídeo — porte fiel do sFoto original.
  */
 @Composable
-fun CameraScreen(onBack: () -> Unit) {
+fun CameraScreen(onBack: () -> Unit, municipality: MunicipalityLookup = { null }) {
     val context = LocalContext.current
     val store = remember { PhotoPrefsStore(context) }
     val repo = remember { MediaRepository(context) }
@@ -130,7 +131,7 @@ fun CameraScreen(onBack: () -> Unit) {
     LockPortrait()
     BackHandler(enabled = page != SFotoPage.CAMERA) { page = SFotoPage.CAMERA }
     when (page) {
-        SFotoPage.CAMERA -> CameraPage(prefs, repo, ::update, onBack, onSettings = { page = SFotoPage.SETTINGS }, onGallery = { page = SFotoPage.GALLERY })
+        SFotoPage.CAMERA -> CameraPage(prefs, repo, municipality, ::update, onBack, onSettings = { page = SFotoPage.SETTINGS }, onGallery = { page = SFotoPage.GALLERY })
         SFotoPage.SETTINGS -> PhotoSettingsScreen(prefs, ::update) { page = SFotoPage.CAMERA }
         SFotoPage.GALLERY -> GalleryScreen(repo) { page = SFotoPage.CAMERA }
     }
@@ -141,6 +142,7 @@ fun CameraScreen(onBack: () -> Unit) {
 private fun CameraPage(
     prefs: PhotoPrefs,
     repo: MediaRepository,
+    municipality: MunicipalityLookup,
     onPrefs: (PhotoPrefs) -> Unit,
     onBack: () -> Unit,
     onSettings: () -> Unit,
@@ -148,11 +150,9 @@ private fun CameraPage(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val painter = remember { StampPainter(context) }
     val photoPainter = remember { StampPainter(context) }
-    val photoLock = remember { Mutex() }
-    val address = remember { AddressResolver(context) }
+    val address = remember { AddressResolver(context, municipality) }
     val tracker = remember { LocationTracker(context) }
     val sound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK); load(MediaActionSound.START_VIDEO_RECORDING); load(MediaActionSound.STOP_VIDEO_RECORDING) } }
 
@@ -180,15 +180,35 @@ private fun CameraPage(
     var message by remember { mutableStateOf<String?>(null) }
     var lastThumb by remember { mutableStateOf<Bitmap?>(null) }
     var locationRequest by remember { mutableLongStateOf(0L) }
+    // Disparos cujo quadro ainda não chegou. Sair da tela desliga a câmera e o CameraX aborta a captura em curso:
+    // então voltar/galeria/configurações esperam o quadro chegar (o salvamento em si segue fora da tela).
+    var shotsInFlight by remember { mutableIntStateOf(0) }
+    var leaveTo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leave(to: () -> Unit) {
+        if (shotsInFlight > 0) { leaveTo = to; message = "Salvando a foto..." } else to()
+    }
+    LaunchedEffect(shotsInFlight, leaveTo) {
+        val to = leaveTo
+        if (shotsInFlight == 0 && to != null) { leaveTo = null; to() }
+    }
     // a tela fica em retrato; a posição física do aparelho gira só os ícones, o carimbo e a foto/vídeo gravados
     val deviceRotation by rememberDeviceRotation()
     val iconAngle by animateFloatAsState(DeviceOrientation.iconAngle(deviceRotation), label = "icones")
 
     LaunchedEffect(hasLocation, locationRequest) {
+        var addressJob: Job? = null
         if (hasLocation) tracker.updates(1000).collect { loc ->
             val p = LatLon(loc.latitude, loc.longitude)
             stamp.update { it.copy(position = p, altitude = if (loc.hasAltitude()) loc.altitude else null, accuracy = if (loc.hasAccuracy()) loc.accuracy else null) }
-            if (prefs.showAddress) launch(Dispatchers.IO) { address.resolve(p)?.let { a -> stamp.update { it.copy(address = a) } } }
+            // uma consulta por vez; o resultado sempre substitui o anterior (inclusive por "sem endereço"), mas é
+            // descartado se o aparelho já saiu do lugar consultado — a próxima posição consulta de novo
+            if (prefs.showAddress && addressJob?.isActive != true) addressJob = launch(Dispatchers.IO) {
+                val a = address.resolve(p)
+                stamp.update { cur ->
+                    val here = cur.position == null || AddressResolver.distanceM(cur.position, p) < AddressResolver.SAME_PLACE_M
+                    cur.copy(address = if (here) a else null)
+                }
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -277,21 +297,26 @@ private fun CameraPage(
         val p = prefs
         val name = StampText.photoName(System.currentTimeMillis())
         if (p.playShutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        shotsInFlight++
         capture.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
-                scope.launch(Dispatchers.Default) {
-                    val uri = photoLock.withLock {
+                shotsInFlight--
+                // fora da tela: sair do sFoto logo após o disparo não perde a foto (ver CaptureSaver)
+                CaptureSaver.scope.launch {
+                    val saved = CaptureSaver.photoLock.withLock {
                         runCatching {
-                            val bmp = image.use { stampedPhoto(it, photoPainter, p, d) }
+                            val bmp = try { stampedPhoto(image, photoPainter, p, d) } finally { image.close() }
                             try { repo.savePhoto(bmp, name, d) } finally { bmp.recycle() }
-                        }.getOrNull()
+                        }
                     }
+                    val uri = saved.getOrNull()
                     if (uri == null) {
-                        withContext(Dispatchers.Main) { message = "Falha ao salvar a foto." }
+                        val text = if (saved.exceptionOrNull() is OutOfMemoryError) "Memória insuficiente para salvar a foto." else "Falha ao salvar a foto."
+                        withContext(Dispatchers.Main) { message = text }
                         return@launch
                     }
                     val ok = runCatching { repo.saveInfo(name, CaptureInfo(StampText.overlayLines(d), d.position)) }.isSuccess
-                    val thumb = withContext(Dispatchers.IO) { repo.list().firstOrNull()?.let { repo.thumbnail(it, 192) } }
+                    val thumb = withContext(Dispatchers.IO) { repo.thumbnail(uri, false, 192) }
                     withContext(Dispatchers.Main) {
                         lastThumb = thumb ?: lastThumb
                         message = if (ok) "Foto salva em Pictures/sHub." else "Foto salva, mas não foi possível registrar os metadados."
@@ -300,6 +325,7 @@ private fun CameraPage(
             }
 
             override fun onError(e: ImageCaptureException) {
+                shotsInFlight--
                 message = "Falha ao tirar a foto: ${e.message ?: "erro da câmera"}"
             }
         })
@@ -326,9 +352,10 @@ private fun CameraPage(
                     if (prefs.playShutterSound) sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
                     if (event.hasError() && event.error != VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
                         message = "Falha na gravação (código ${event.error})."
-                    } else scope.launch(Dispatchers.IO) {
+                    } else CaptureSaver.scope.launch(Dispatchers.IO) {
+                        // o voltar encerra a gravação e sai na hora: os dados são guardados mesmo assim
                         runCatching { repo.saveInfo(name, CaptureInfo(StampText.overlayLines(d), d.position)) }
-                        val thumb = repo.list().firstOrNull()?.let { repo.thumbnail(it, 192) }
+                        val thumb = repo.thumbnail(event.outputResults.outputUri, true, 192)
                         withContext(Dispatchers.Main) { lastThumb = thumb ?: lastThumb; message = "Vídeo salvo em Movies/sHub." }
                     }
                 }
@@ -356,7 +383,7 @@ private fun CameraPage(
                 Spacer(Modifier.weight(1f))
                 if (recording != null) RecordingTimer(recordStart)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onSettings, enabled = recording == null) { Icon(Icons.Filled.Settings, "Configurações", tint = Color.White, modifier = Modifier.size(30.dp).rotate(iconAngle)) }
+                IconButton(onClick = { leave(onSettings) }, enabled = recording == null) { Icon(Icons.Filled.Settings, "Configurações", tint = Color.White, modifier = Modifier.size(30.dp).rotate(iconAngle)) }
             }
 
             // prévia (o carimbo já vem desenhado pelo efeito): ocupa a altura até a proporção do sFoto original;
@@ -419,7 +446,7 @@ private fun CameraPage(
             // barra inferior: galeria, foto/vídeo, obturador, trocar câmera, atualizar localização
             Row(Modifier.fillMaxWidth().height(132.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Box(Modifier.size(56.dp).rotate(iconAngle).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null, onClick = onGallery),
+                Box(Modifier.size(56.dp).rotate(iconAngle).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null) { leave(onGallery) },
                     contentAlignment = Alignment.Center) {
                     val t = lastThumb
                     if (t != null) Image(t.asImageBitmap(), "Galeria", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -448,7 +475,7 @@ private fun CameraPage(
         }
     }
     // voltar ao sHub encerra a gravação em andamento antes de sair
-    BackHandler { recording?.stop(); onBack() }
+    BackHandler { recording?.stop(); leave(onBack) }
 }
 
 /**
@@ -500,15 +527,41 @@ private fun drawStamp(frame: Frame, painter: StampPainter, stamp: StampHolder) {
     canvas.restore()
 }
 
-/** Foto em resolução máxima, em pé, com o carimbo desenhado pelo mesmo [StampPainter] da prévia. */
+/**
+ * Foto em resolução máxima, em pé, com o carimbo desenhado pelo mesmo [StampPainter] da prévia. Em 4080×3060 cada
+ * bitmap tem ~50 MB: o JPEG é decodificado já editável e, se precisar girar, é desenhado girado num único bitmap
+ * de saída — no máximo duas cópias na memória ao mesmo tempo.
+ */
 private fun stampedPhoto(image: ImageProxy, painter: StampPainter, prefs: PhotoPrefs, d: StampData): Bitmap {
-    val src = image.toBitmap()
     val rotation = image.imageInfo.rotationDegrees
-    val upright = if (rotation == 0) src else Bitmap.createBitmap(src, 0, 0, src.width, src.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
-        .also { if (it !== src) src.recycle() }
-    val out = if (upright.isMutable) upright else upright.copy(Bitmap.Config.ARGB_8888, true).also { upright.recycle() }
+    val src = decodeMutable(image)
+    val out = if (rotation == 0 && src.isMutable) src else {
+        val turned = rotation == 90 || rotation == 270
+        val w = if (turned) src.height else src.width
+        val h = if (turned) src.width else src.height
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { o ->
+            android.graphics.Canvas(o).apply {
+                translate(w / 2f, h / 2f)
+                rotate(rotation.toFloat())
+                translate(-src.width / 2f, -src.height / 2f)
+                drawBitmap(src, 0f, 0f, null)
+            }
+            src.recycle()
+        }
+    }
     painter.draw(android.graphics.Canvas(out), out.width.toFloat(), out.height.toFloat(), prefs, d)
     return out
+}
+
+/** JPEG da captura decodificado direto como bitmap editável (sem ViewPort, o recorte é o quadro inteiro). */
+private fun decodeMutable(image: ImageProxy): Bitmap {
+    if (image.format == ImageFormat.JPEG && image.planes.isNotEmpty()) {
+        val buf = image.planes[0].buffer.duplicate().apply { rewind() }
+        val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
+        val opts = BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.let { return it }
+    }
+    return image.toBitmap()
 }
 
 private val REQUIRED_PERMISSIONS = buildList {
