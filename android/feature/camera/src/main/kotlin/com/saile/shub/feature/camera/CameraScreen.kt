@@ -182,7 +182,7 @@ private fun CameraPage(
 
     // câmera + efeito de sobreposição (o carimbo vai para prévia, foto e vídeo), como no sFoto original:
     // foto = Preview + ImageCapture (resolução máxima 4:3); vídeo = Preview + VideoCapture com áudio.
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
+    val previewView = remember { PreviewView(context) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -191,6 +191,8 @@ private fun CameraPage(
 
     DisposableEffect(hasCamera, videoMode, prefs.lensFacingBack, lifecycleOwner) {
         if (!hasCamera) return@DisposableEffect onDispose { }
+        // foto: quadro 4:3 recortado só nas laterais (PREVIEW_ASPECT); vídeo: quadro 16:9 inteiro, sem recorte
+        previewView.scaleType = if (videoMode) PreviewView.ScaleType.FIT_CENTER else PreviewView.ScaleType.FILL_CENTER
         val future = ProcessCameraProvider.getInstance(context)
         var effect: OverlayEffect? = null
         var disposed = false
@@ -303,7 +305,7 @@ private fun CameraPage(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // barra superior: flash e configurações
-            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     val next = when (prefs.flashMode) {
                         ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
@@ -323,10 +325,11 @@ private fun CameraPage(
                 IconButton(onClick = onSettings, enabled = recording == null) { Icon(Icons.Filled.Settings, "Configurações", tint = Color.White, modifier = Modifier.size(30.dp)) }
             }
 
-            // prévia 3:4 (o carimbo já vem desenhado pelo efeito)
+            // prévia (o carimbo já vem desenhado pelo efeito): ocupa a altura até a proporção do sFoto original;
+            // o corte lateral da prévia é menor que a margem do carimbo, então ele continua inteiro na tela
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 if (hasCamera) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(PREVIEW_ASPECT)) {
                         AndroidView(
                             factory = { previewView },
                             modifier = Modifier.fillMaxSize(),
@@ -353,9 +356,9 @@ private fun CameraPage(
             }
 
             // barra inferior: galeria, foto/vídeo, obturador, trocar câmera, atualizar localização
-            Row(Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().height(132.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Box(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null, onClick = onGallery),
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF3A3A3A)).clickable(enabled = recording == null, onClick = onGallery),
                     contentAlignment = Alignment.Center) {
                     val t = lastThumb
                     if (t != null) Image(t.asImageBitmap(), "Galeria", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -366,7 +369,7 @@ private fun CameraPage(
                         tint = Color.White, modifier = Modifier.size(36.dp))
                 }
                 Box(
-                    Modifier.size(96.dp).border(5.dp, Color.White, CircleShape).padding(10.dp)
+                    Modifier.size(74.dp).border(4.dp, Color.White, CircleShape).padding(8.dp)
                         .background(if (videoMode) Color(0xFFFF0000) else Color.White, if (recording != null) RoundedCornerShape(12.dp) else CircleShape)
                         .clickable(enabled = hasCamera) { if (videoMode) toggleRecording() else takePhoto() },
                 )
@@ -382,6 +385,12 @@ private fun CameraPage(
     // voltar ao sHub encerra a gravação em andamento antes de sair
     BackHandler { recording?.stop(); onBack() }
 }
+
+/**
+ * Largura/altura da prévia de foto: mais alta que o quadro 3:4 (como no sFoto original), cortando dos lados no máximo
+ * a margem do carimbo menos uma folga de 1% — assim o carimbo e o logo aparecem sempre inteiros.
+ */
+private const val PREVIEW_ASPECT = 0.75f * (1f - 2f * (StampPainter.EDGE_INSET - 0.01f))
 
 @Composable
 private fun RecordingTimer(start: Long) {

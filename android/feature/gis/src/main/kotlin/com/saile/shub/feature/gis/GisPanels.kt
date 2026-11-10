@@ -1,10 +1,6 @@
 package com.saile.shub.feature.gis
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,11 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,30 +29,18 @@ import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -68,10 +50,6 @@ import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.KeyValueRow
 import com.saile.shub.core.designsystem.ShubColors
-import com.saile.shub.core.map.BaseMode
-import com.saile.shub.core.map.NetworkSymbols
-import com.saile.shub.data.packages.ActiveRegion
-import com.saile.shub.data.packages.NetworkLayer
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
@@ -166,61 +144,6 @@ internal fun SelectionPanel(selection: Selection, canNavigate: Boolean, onClose:
 internal fun MessageBar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.padding(horizontal = 16.dp).clickable(onClick = onDismiss), shape = RoundedCornerShape(14.dp), color = ShubColors.SurfaceHigh, shadowElevation = 8.dp) {
         Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-/** Camadas: aba "Mapas" (padrão/satélite) e aba "Elementos GPKG" (o que desenhar da rede). */
-@Composable
-internal fun LayersPanel(ui: GisUi, region: ActiveRegion, icons: Map<String, Bitmap>, controller: GisController, onClose: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).clickable(onClick = onClose)) {
-        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } }, shape = PanelShape, color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Camadas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
-                }
-                TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
-                    Tab(tab == 0, { tab = 0 }, text = { Text("Mapas") }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Tab(tab == 1, { tab = 1 }, text = { Text("Elementos GPKG") }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(Modifier.padding(16.dp).heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (tab == 0) {
-                        val modes = BaseMode.entries.filter { if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null }
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            modes.forEachIndexed { i, m ->
-                                SegmentedButton(selected = ui.baseMode == m, onClick = { controller.setBaseMode(m) },
-                                    shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(m.label) }
-                            }
-                        }
-                    } else {
-                        if (ui.layers.isEmpty()) Text("Sem elementos da rede nesta região.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        ui.layers.forEach { l -> ElementRow(l, icons, l.id in ui.enabled) { controller.toggleLayer(l.id) } }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ElementRow(layer: NetworkLayer, icons: Map<String, Bitmap>, checked: Boolean, onToggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        val isLine = !layer.geomType.contains("POINT") && layer.kind != "substation"
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-            val icon = icons[NetworkSymbols.kindOf(layer.kind).iconId]
-            if (isLine || icon == null) {
-                Box(Modifier.width(24.dp).height(NetworkSymbols.lineWidth(layer.kind).dp + 1.dp)
-                    .background(Color(android.graphics.Color.parseColor(NetworkSymbols.lineColor(layer.kind)))))
-            } else Image(icon.asImageBitmap(), null, Modifier.size(24.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(layer.name, style = MaterialTheme.typography.bodyLarge)
-            Text("${Formats.integer(layer.count)} · a partir do zoom ${layer.minZoom.toInt()}", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Checkbox(checked = checked, onCheckedChange = { onToggle() })
     }
 }
 

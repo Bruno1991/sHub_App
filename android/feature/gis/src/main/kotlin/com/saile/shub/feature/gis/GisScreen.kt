@@ -3,9 +3,7 @@ package com.saile.shub.feature.gis
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.RectF
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,7 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +46,7 @@ import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.core.map.MapStyle
 import com.saile.shub.core.map.NetworkSymbols
+import com.saile.shub.data.device.ExternalApps
 import com.saile.shub.data.device.LocationTracker
 import com.saile.shub.data.packages.ActiveRegion
 import com.saile.shub.data.packages.Viewport
@@ -80,7 +79,7 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
     var hasLocation by remember { mutableStateOf(tracker.hasPermission()) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
-    var showLayers by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var metersPerDp by remember { mutableDoubleStateOf(0.0) }
     var myLocation by remember { mutableStateOf<LatLon?>(null) }
@@ -183,9 +182,9 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
         }
     }
 
-    BackHandler(enabled = showLayers || ui.selection != null || ui.query.isNotEmpty()) {
+    BackHandler(enabled = showSettings || ui.selection != null || ui.query.isNotEmpty()) {
         when {
-            showLayers -> showLayers = false
+            showSettings -> showSettings = false
             ui.selection != null -> controller.select(null)
             else -> controller.clearSearch()
         }
@@ -206,7 +205,7 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SmallFloatingActionButton(onClick = { showLayers = true }) { Icon(Icons.Filled.Layers, "Camadas") }
+                SmallFloatingActionButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Configurações") }
                 SmallFloatingActionButton(
                     onClick = {
                         if (!hasLocation) {
@@ -233,7 +232,7 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
                     canNavigate = controller.hasPosition(sel),
                     onClose = { controller.select(null) },
                     onCopy = { clipboard.setText(AnnotatedString(controller.infoText(sel))); message = "Informações copiadas" },
-                    onNavigate = { openRoute(context, sel.point, sel.title) },
+                    onNavigate = { ExternalApps.openRoute(context, sel.point.lat, sel.point.lon, sel.title) },
                 )
             }
         }
@@ -243,16 +242,8 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
             MessageBar(it, { message = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 80.dp))
         }
 
-        if (showLayers) LayersPanel(ui, region, icons, controller, onClose = { showLayers = false })
+        if (showSettings) GisSettingsScreen(ui, region, icons, controller, onBack = { showSettings = false })
     }
-}
-
-/** "Ir até": rota no Google Maps (ou no app de mapas que o aparelho tiver). */
-private fun openRoute(context: Context, p: LatLon, label: String) {
-    val maps = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving"))
-        .setPackage("com.google.android.apps.maps")
-    val any = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${Uri.encode(label)})"))
-    runCatching { context.startActivity(maps) }.recoverCatching { context.startActivity(any) }
 }
 
 /** Metros por dp no Web Mercator (tiles de 512 dp do MapLibre). */

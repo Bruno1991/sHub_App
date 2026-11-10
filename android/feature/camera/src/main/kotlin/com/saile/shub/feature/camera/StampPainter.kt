@@ -39,13 +39,13 @@ class StampPainter(private val context: Context) {
 
     fun draw(canvas: Canvas, w: Float, h: Float, prefs: PhotoPrefs, d: StampData) {
         val m = min(w, h)
-        val textSize = m * 0.027f
-        val pad = m * 0.028f
+        val textSize = m * TEXT
+        val pad = m * PAD
         val icon = (1.2f * textSize).toInt()
         val gap = m * 0.006f
         val wrap = 0.58f * m
         val logoBase = 0.06f * m
-        val offX = 0.02f * m
+        val offX = OFF_X * m
         val offY = 0f
         textPaint.textSize = textSize
         textPaint.color = prefs.overlayColor.argb
@@ -79,7 +79,7 @@ class StampPainter(private val context: Context) {
             val right = x + blockW
 
             if (prefs.showBackgroundBox) {
-                val e = 0.25f * pad
+                val e = BOX_GROW * pad
                 canvas.drawRoundRect(RectF(x - e, y - e, right + e, y + blockH + e), 0.4f * pad, 0.4f * pad, boxPaint)
             }
 
@@ -183,6 +183,17 @@ class StampPainter(private val context: Context) {
     }
 
     companion object {
+        private const val TEXT = 0.027f
+        private const val PAD = 0.028f
+        private const val OFF_X = 0.02f
+        private const val BOX_GROW = 0.25f
+
+        /**
+         * Menor distância entre o carimbo (ou o logo) e a borda lateral do quadro, em fração do menor lado:
+         * a borda do fundo de alto contraste. Quem recorta a prévia não pode cortar mais que isso de cada lado.
+         */
+        const val EDGE_INSET = PAD + OFF_X - BOX_GROW * PAD
+
         /** Logos disponíveis (assets/logos), em ordem alfabética, como na lista "Selecionar Logo". */
         fun logos(context: Context): List<String> = context.assets.list("logos")?.filter { it.endsWith(".svg") }?.sorted() ?: emptyList()
     }
