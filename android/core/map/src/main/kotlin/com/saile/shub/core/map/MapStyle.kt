@@ -25,17 +25,39 @@ object MapStyle {
     private const val FONT_MEDIUM = "Noto Sans Medium"
     private const val FONT_ITALIC = "Noto Sans Italic"
 
-    fun build(mode: BaseMode, basemap: File?, satellite: File?): String {
+    const val SRC_SATELLITE = "sat"
+    const val SRC_SATELLITE_DETAIL = "satdet"
+    const val SRC_BASE = "base"
+
+    /**
+     * Satélite: Sentinel-2 da região inteira ([satellite]) por baixo e, se existir, o mosaico de alta resolução
+     * ([satelliteDetail], ex.: CBERS-4A 2 m de um município) por cima. O MapLibre lê bounds/minzoom/maxzoom do
+     * cabeçalho do PMTiles (`pmtiles_file_source`), então só pede tiles do detalhe dentro da área e dos zooms dele;
+     * fora disso continua aparecendo o Sentinel-2. Com [streetNames] e o mapa padrão instalado, os rótulos de ruas,
+     * rodovias e lugares do mapa padrão (mesmo esquema e fontes) vão por cima das imagens, em branco com halo escuro.
+     * A rede elétrica e a seleção ficam sempre por cima de tudo.
+     */
+    fun build(mode: BaseMode, basemap: File?, satellite: File?, satelliteDetail: File? = null, streetNames: Boolean = true): String {
         val sources = JSONObject()
         val layers = JSONArray()
-        val useSat = mode == BaseMode.SATELLITE && satellite != null
+        val useSat = mode == BaseMode.SATELLITE && (satellite != null || satelliteDetail != null)
 
         layers.put(layer("fundo", "background", paint = obj("background-color", if (useSat) "#1b1f16" else "#efece6")))
         if (useSat) {
-            sources.put("sat", obj("type", "raster", "url", "pmtiles://file://" + satellite!!.absolutePath, "tileSize", 256))
-            layers.put(layer("satelite", "raster", source = "sat", paint = obj("raster-fade-duration", 0)))
+            satellite?.let {
+                sources.put(SRC_SATELLITE, raster(it))
+                layers.put(layer("satelite", "raster", source = SRC_SATELLITE, paint = obj("raster-fade-duration", 0)))
+            }
+            satelliteDetail?.let {
+                sources.put(SRC_SATELLITE_DETAIL, raster(it))
+                layers.put(layer("satelite-detalhe", "raster", source = SRC_SATELLITE_DETAIL, paint = obj("raster-fade-duration", 0)))
+            }
+            if (streetNames && basemap != null) {
+                sources.put(SRC_BASE, vector(basemap))
+                labelLayers(layers, onImagery = true)
+            }
         } else if (basemap != null) {
-            sources.put("base", obj("type", "vector", "url", "pmtiles://file://" + basemap.absolutePath))
+            sources.put(SRC_BASE, vector(basemap))
             standardLayers(layers)
         }
         for (id in listOf(SRC_NETWORK, SRC_SELECTION)) {
@@ -69,11 +91,11 @@ object MapStyle {
         l.put(layer("edificacao", "fill", "base", "buildings", minzoom = 14.0, paint = obj("fill-color", "#ddd5cc", "fill-outline-color", "#cbbfb3")))
         l.put(layer("limite", "line", "base", "boundaries", filter = JSONArray("[\"<=\",[\"get\",\"kind_detail\"],4]"),
             paint = obj("line-color", "#9d8bb5", "line-width", 1.2, "line-dasharray", JSONArray("[3,2]"))))
-        roadLayers(l, hybrid = false)
-        labelLayers(l, hybrid = false)
+        roadLayers(l)
+        labelLayers(l, onImagery = false)
     }
 
-    private fun roadLayers(l: JSONArray, hybrid: Boolean) {
+    private fun roadLayers(l: JSONArray) {
         data class R(val id: String, val kinds: Array<String>, val color: String, val casing: String, val z0: Double, val w0: Double, val w1: Double, val minzoom: Double)
         val roads = listOf(
             R("via-local", arrayOf("minor_road", "other"), "#ffffff", "#cfc8bd", 12.0, 0.6, 9.0, 12.0),
@@ -81,8 +103,8 @@ object MapStyle {
             R("rodovia", arrayOf("highway"), "#f7c76b", "#c99a3c", 5.0, 1.0, 14.0, 4.0),
         )
         l.put(layer("caminho", "line", "base", "roads", filter = inKind("path"), minzoom = 14.0,
-            paint = obj("line-color", if (hybrid) "rgba(255,255,255,0.65)" else "#b9ad9c", "line-width", 1.0, "line-dasharray", JSONArray("[2,2]"))))
-        if (!hybrid) for (r in roads) {
+            paint = obj("line-color", "#b9ad9c", "line-width", 1.0, "line-dasharray", JSONArray("[2,2]"))))
+        for (r in roads) {
             l.put(layer("${r.id}-borda", "line", "base", "roads", filter = inKind(*r.kinds), minzoom = r.minzoom,
                 layout = obj("line-cap", "round", "line-join", "round"),
                 paint = obj("line-color", r.casing, "line-width", zoomInterp(r.z0, r.w0 + 0.8, 18.0, r.w1 + 2.0))))
@@ -90,32 +112,34 @@ object MapStyle {
         for (r in roads) {
             l.put(layer(r.id, "line", "base", "roads", filter = inKind(*r.kinds), minzoom = r.minzoom,
                 layout = obj("line-cap", "round", "line-join", "round"),
-                paint = if (hybrid) obj("line-color", "#ffffff", "line-opacity", 0.55, "line-width", zoomInterp(r.z0, r.w0 * 0.6, 18.0, r.w1 * 0.4))
-                else obj("line-color", r.color, "line-width", zoomInterp(r.z0, r.w0, 18.0, r.w1))))
+                paint = obj("line-color", r.color, "line-width", zoomInterp(r.z0, r.w0, 18.0, r.w1))))
         }
     }
 
-    private fun labelLayers(l: JSONArray, hybrid: Boolean) {
-        val text = if (hybrid) "#ffffff" else "#3d3a35"
-        val halo = if (hybrid) "#000000" else "#ffffff"
+    /** Rótulos do mapa padrão; [onImagery] = sobre o satélite (texto branco, halo escuro e mais largo). */
+    private fun labelLayers(l: JSONArray, onImagery: Boolean) {
+        val text = if (onImagery) "#ffffff" else "#3d3a35"
+        val halo = if (onImagery) "#000000" else "#ffffff"
+        val haloWidth = if (onImagery) 2.0 else 1.6
         l.put(layer("nome-agua", "symbol", "base", "water", filter = geom("LineString"), minzoom = 12.0,
             layout = obj("symbol-placement", "line", "text-field", JSONArray("[\"get\",\"name\"]"), "text-font", JSONArray().put(FONT_ITALIC), "text-size", 12),
-            paint = obj("text-color", if (hybrid) "#cfe8ff" else "#3c6e99", "text-halo-color", halo, "text-halo-width", 1.4)))
+            paint = obj("text-color", if (onImagery) "#cfe8ff" else "#3c6e99", "text-halo-color", halo, "text-halo-width", 1.4)))
         l.put(layer("nome-via", "symbol", "base", "roads", filter = inKind("highway", "major_road", "minor_road"), minzoom = 13.0,
             layout = obj("symbol-placement", "line", "text-field", JSONArray("[\"coalesce\",[\"get\",\"name\"],[\"get\",\"ref\"]]"),
                 "text-font", JSONArray().put(FONT), "text-size", zoomInterp(13, 10.0, 18, 14.0)),
-            paint = obj("text-color", text, "text-halo-color", halo, "text-halo-width", 1.6)))
+            paint = obj("text-color", text, "text-halo-color", halo, "text-halo-width", haloWidth)))
         l.put(layer("ref-rodovia", "symbol", "base", "roads", filter = inKind("highway", "major_road"), minzoom = 7.0, maxzoom = 13.0,
             layout = obj("symbol-placement", "line", "symbol-spacing", 400, "text-field", JSONArray("[\"get\",\"ref\"]"),
                 "text-font", JSONArray().put(FONT_MEDIUM), "text-size", 11),
-            paint = obj("text-color", "#7a4b00", "text-halo-color", "#ffe9b8", "text-halo-width", 2)))
+            paint = if (onImagery) obj("text-color", "#ffe9b8", "text-halo-color", halo, "text-halo-width", haloWidth)
+            else obj("text-color", "#7a4b00", "text-halo-color", "#ffe9b8", "text-halo-width", 2)))
         l.put(layer("bairro", "symbol", "base", "places", filter = inKind("neighbourhood", "macrohood"), minzoom = 13.0,
             layout = obj("text-field", JSONArray("[\"get\",\"name\"]"), "text-font", JSONArray().put(FONT), "text-size", 12, "text-transform", "uppercase", "text-letter-spacing", 0.08),
-            paint = obj("text-color", if (hybrid) "#eeeeee" else "#6b645a", "text-halo-color", halo, "text-halo-width", 1.4)))
+            paint = obj("text-color", if (onImagery) "#eeeeee" else "#6b645a", "text-halo-color", halo, "text-halo-width", if (onImagery) haloWidth else 1.4)))
         l.put(layer("cidade", "symbol", "base", "places", filter = inKind("locality"),
             layout = obj("text-field", JSONArray("[\"get\",\"name\"]"), "text-font", JSONArray().put(FONT_MEDIUM),
                 "text-size", JSONArray("[\"interpolate\",[\"linear\"],[\"zoom\"],5,10,9,13,14,17]")),
-            paint = obj("text-color", if (hybrid) "#ffffff" else "#1f1d1a", "text-halo-color", halo, "text-halo-width", 1.8)))
+            paint = obj("text-color", if (onImagery) "#ffffff" else "#1f1d1a", "text-halo-color", halo, "text-halo-width", 1.8)))
     }
 
     // ---------- rede elétrica (visual do sGis original) ----------
@@ -153,6 +177,9 @@ object MapStyle {
     }
 
     // ---------- utilitários ----------
+
+    private fun raster(file: File) = obj("type", "raster", "url", "pmtiles://file://" + file.absolutePath, "tileSize", 256)
+    private fun vector(file: File) = obj("type", "vector", "url", "pmtiles://file://" + file.absolutePath)
 
     private fun obj(vararg kv: Any): JSONObject = JSONObject().apply {
         var i = 0

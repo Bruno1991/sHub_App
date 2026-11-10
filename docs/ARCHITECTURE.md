@@ -28,7 +28,8 @@ Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brut
 | `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
 | `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
 | `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 | — |
-| `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP) | — |
+| `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP), região inteira | — |
+| `detalhe_<uf>.pmtiles` | opcional: mosaico de alta resolução de parte da região (CBERS-4A 2 m de Cacoal, WebP, z12–16) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
 
 Contratos compartilhados entre Python e Kotlin (cobertos por testes dos dois lados):
@@ -56,6 +57,10 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 4. Só então renomeia todos para o lugar e grava o manifesto **por último**. Uma interrupção nunca deixa a região meio trocada.
 5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
 
+**Importação por pasta** (sem servidor e sem ativação): `PackageImport` lê a pasta escolhida no seletor do sistema
+(SAF), confere a assinatura do `manifest_<uf>.json`, a presença e o tamanho de cada arquivo, copia para `.partial/`
+calculando o SHA-256 no caminho e instala com o mesmo `RegionStore.install` do download (manifesto por último).
+
 O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`), via `Network.openConnection`.
 Dados móveis e hotspot nunca são usados. Downloads longos rodam no `SyncService` (foreground `dataSync`).
 
@@ -66,6 +71,11 @@ que ainda exige a mesma assinatura de release.
 
 - Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
   nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
+- Satélite em camadas: Sentinel-2 (`sat`) → detalhe (`satdet`, se instalado) → rótulos do mapa padrão (texto branco,
+  halo escuro; ajuste "Nomes das ruas no satélite") → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
+  12.3 monta o TileJSON com bounds/minzoom/maxzoom do cabeçalho e responde "sem conteúdo" fora deles, por isso o
+  estilo não declara esses campos. `PmtilesHeader` lê o mesmo cabeçalho só para mostrar zoom e descrição nas
+  Configurações.
 - Ao parar a câmera, consulta só a área visível (+15%) das camadas habilitadas cujo zoom mínimo foi atingido
   (até 6.000 por camada) e gera GeoJSON em texto (sem `String.format`).
 - Toque: elemento pontual mais próximo do dedo; poste e UC perdem para equipamento no mesmo lugar.

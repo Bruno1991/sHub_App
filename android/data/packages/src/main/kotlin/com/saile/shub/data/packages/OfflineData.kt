@@ -10,21 +10,27 @@ data class ActiveRegion(
     val manifest: RegionManifest,
     val basemap: File?,
     val satellite: File?,
+    /** Mosaico de alta resolução de parte da região (por cima do [satellite]). */
+    val satelliteDetail: File?,
     val network: NetworkDb?,
     val clients: ClientsDb?,
     val municipalities: MunicipalityDb?,
 ) {
     val uf: String get() = manifest.region
-    val missing: List<PackageKind> get() = PackageKind.entries.filter { k ->
-        when (k) {
-            PackageKind.BASEMAP -> basemap == null
-            PackageKind.SATELLITE -> satellite == null
-            PackageKind.NETWORK -> network == null
-            PackageKind.CLIENTS -> clients == null
-            PackageKind.MUNICIPALITIES -> municipalities == null
-        } && manifest.file(k) != null
+    val missing: List<PackageKind> get() = PackageKind.entries.filter { k -> manifest.file(k) != null && !has(k) }
+
+    fun has(kind: PackageKind): Boolean = when (kind) {
+        PackageKind.BASEMAP -> basemap != null
+        PackageKind.SATELLITE -> satellite != null
+        PackageKind.SATELLITE_DETAIL -> satelliteDetail != null
+        PackageKind.NETWORK -> network != null
+        PackageKind.CLIENTS -> clients != null
+        PackageKind.MUNICIPALITIES -> municipalities != null
     }
 }
+
+/** Região instalada no aparelho (para escolher qual usar). */
+data class InstalledRegion(val uf: String, val name: String, val version: String)
 
 /**
  * Repositório único dos dados offline. Abre os bancos da região ativa e os reabre depois de uma
@@ -43,10 +49,23 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
             manifest = m,
             basemap = store.installedFile(uf, PackageKind.BASEMAP),
             satellite = store.installedFile(uf, PackageKind.SATELLITE),
+            satelliteDetail = store.installedFile(uf, PackageKind.SATELLITE_DETAIL),
             network = store.installedFile(uf, PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
             clients = store.installedFile(uf, PackageKind.CLIENTS)?.let { runCatching { ClientsDb(it) }.getOrNull() },
             municipalities = store.installedFile(uf, PackageKind.MUNICIPALITIES)?.let { runCatching { MunicipalityDb(it, uf) }.getOrNull() },
         )
         previous?.let { p -> listOfNotNull(p.network, p.clients, p.municipalities).forEach { runCatching { it.close() } } }
+    }
+
+    /** Regiões instaladas com assinatura válida, em ordem de UF. */
+    fun installedRegions(): List<InstalledRegion> = store.installedRegions().mapNotNull { uf ->
+        store.installed(uf, verifier)?.let { InstalledRegion(it.region, it.name, it.version) }
+    }
+
+    /** Troca a região em uso (escolha persistida) e reabre os bancos. Chamar fora da thread principal. */
+    fun select(uf: String) {
+        if (store.activeRegion.equals(uf, ignoreCase = true) && _active.value?.uf.equals(uf, ignoreCase = true)) return
+        store.activeRegion = uf
+        reload()
     }
 }

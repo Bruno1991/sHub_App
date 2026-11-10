@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import com.saile.shub.core.map.NetworkSymbols
 import com.saile.shub.data.device.ExternalApps
 import com.saile.shub.data.device.LocationTracker
 import com.saile.shub.data.packages.ActiveRegion
+import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.data.packages.Viewport
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
@@ -68,12 +70,25 @@ import org.maplibre.geojson.Point
 /** Abrir o sGis já focado num ponto. */
 data class GisFocus(val lat: Double, val lon: Double, val title: String?)
 
+/**
+ * [regions] = regiões instaladas (para o seletor nas Configurações); [onSelectRegion] troca a região em uso
+ * (o app reabre os bancos e esta tela recebe a nova [region]).
+ */
 @Composable
-fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
+fun GisScreen(
+    region: ActiveRegion,
+    focus: GisFocus?,
+    regions: List<InstalledRegion>,
+    onSelectRegion: (String) -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val controller = remember(region) { GisController(context, region, scope) }
+    // os ouvintes do mapa são instalados uma vez: sempre falam com o controlador da região atual
+    val ctl by rememberUpdatedState(controller)
+    DisposableEffect(controller) { onDispose { controller.renderer = null } }
     val ui by controller.ui.collectAsStateWithLifecycle()
     val tracker = remember { LocationTracker(context) }
     var hasLocation by remember { mutableStateOf(tracker.hasPermission()) }
@@ -103,9 +118,7 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
             m.uiSettings.setCompassMargins(0, (110 * density).toInt(), (12 * density).toInt(), 0)
             m.setMinZoomPreference(4.5)
             m.setMaxZoomPreference(20.5)
-            val b = region.manifest.bounds
-            m.setLatLngBoundsForCameraTarget(LatLngBounds.from(b[3] + 0.5, b[2] + 0.5, b[1] - 0.5, b[0] - 0.5))
-            val (start, zoom) = controller.initialCamera()
+            val (start, zoom) = ctl.initialCamera()
             m.cameraPosition = CameraPosition.Builder().target(LatLng(start.lat, start.lon)).zoom(zoom).build()
             fun updateScale() {
                 val t = m.cameraPosition.target ?: return
@@ -115,13 +128,11 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
             m.addOnCameraMoveListener { updateScale() }
             m.addOnCameraIdleListener {
                 updateScale()
-                val vb = m.projection.visibleRegion.latLngBounds
-                val t = m.cameraPosition.target ?: return@addOnCameraIdleListener
-                controller.onCameraIdle(Viewport(vb.longitudeWest, vb.latitudeSouth, vb.longitudeEast, vb.latitudeNorth), m.cameraPosition.zoom, LatLon(t.latitude, t.longitude))
+                notifyVisibleArea(m, ctl)
             }
             m.addOnCameraMoveStartedListener { reason ->
-                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE && controller.ui.value.following) {
-                    controller.setFollowing(false)
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE && ctl.ui.value.following) {
+                    ctl.setFollowing(false)
                     runCatching { m.locationComponent.cameraMode = CameraMode.NONE }
                 }
             }
@@ -136,25 +147,40 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
                     val d = kotlin.math.hypot((sp.x - pt.x).toDouble(), (sp.y - pt.y).toDouble())
                     if (f.hasProperty("k") && f.getStringProperty("k").let { it == "pole" || it == "tx_pole" }) d + 10 * density else d
                 } ?: hits.firstOrNull { it.hasProperty("id") }
-                if (hit == null) controller.select(null) else controller.selectNetwork(hit.getNumberProperty("id").toLong())
+                if (hit == null) ctl.select(null) else ctl.selectNetwork(hit.getNumberProperty("id").toLong())
                 true
             }
-            m.addOnMapLongClickListener { ll -> controller.selectPoint(LatLon(ll.latitude, ll.longitude)); true }
+            m.addOnMapLongClickListener { ll -> ctl.selectPoint(LatLon(ll.latitude, ll.longitude)); true }
             map = m
-            focus?.let { controller.select(Selection(it.title ?: "Ponto", "", LatLon(it.lat, it.lon)), moveCamera = true) }
+            focus?.let { ctl.select(Selection(it.title ?: "Ponto", "", LatLon(it.lat, it.lon)), moveCamera = true) }
         }
     }
 
-    // estilo: recarrega ao trocar o mapa base; os ícones dos elementos entram junto com o estilo
-    LaunchedEffect(map, ui.baseMode) {
+    // limites da região; ao trocar de região, a câmera vai para o centro da nova
+    var shownRegion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(map, region.uf) {
+        val m = map ?: return@LaunchedEffect
+        val b = region.manifest.bounds
+        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(b[3] + 0.5, b[2] + 0.5, b[1] - 0.5, b[0] - 0.5))
+        if (shownRegion != null && shownRegion != region.uf) {
+            val (c, z) = controller.regionCamera()
+            m.cameraPosition = CameraPosition.Builder().target(LatLng(c.lat, c.lon)).zoom(z).build()
+        }
+        shownRegion = region.uf
+    }
+
+    // estilo: recarrega ao trocar a região, o mapa base ou os nomes no satélite; os ícones entram junto com o estilo
+    LaunchedEffect(map, region, ui.baseMode, ui.streetNames) {
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
-        val builder = Style.Builder().fromJson(MapStyle.build(ui.baseMode, region.basemap, region.satellite))
+        val json = MapStyle.build(ui.baseMode, region.basemap, region.satellite, region.satelliteDetail, ui.streetNames)
+        val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->
             style = s
             controller.renderer = { src, json -> s.getSourceAs<GeoJsonSource>(src)?.setGeoJson(json) }
+            notifyVisibleArea(m, controller)   // novo controlador (troca/atualização da região): consulta a área já visível
         }
     }
 
@@ -170,7 +196,7 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(map) {
+    LaunchedEffect(map, controller) {
         val m = map ?: return@LaunchedEffect
         controller.camera.collect { req ->
             req ?: return@collect
@@ -242,8 +268,15 @@ fun GisScreen(region: ActiveRegion, focus: GisFocus?, onBack: () -> Unit) {
             MessageBar(it, { message = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 80.dp))
         }
 
-        if (showSettings) GisSettingsScreen(ui, region, icons, controller, onBack = { showSettings = false })
+        if (showSettings) GisSettingsScreen(ui, region, icons, controller, regions, onSelectRegion, onBack = { showSettings = false })
     }
+}
+
+/** Informa ao controlador a área visível do mapa (ele consulta só o que aparece). */
+private fun notifyVisibleArea(m: MapLibreMap, controller: GisController) {
+    val vb = m.projection.visibleRegion.latLngBounds
+    val t = m.cameraPosition.target ?: return
+    controller.onCameraIdle(Viewport(vb.longitudeWest, vb.latitudeSouth, vb.longitudeEast, vb.latitudeNorth), m.cameraPosition.zoom, LatLon(t.latitude, t.longitude))
 }
 
 /** Metros por dp no Web Mercator (tiles de 512 dp do MapLibre). */

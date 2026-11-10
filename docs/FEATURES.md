@@ -10,6 +10,10 @@ Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não fe
 | Função | Estado | Observação |
 |---|---|---|
 | Mapa base offline: Padrão e Satélite | ✅ | engrenagem → **Configurações** → Mapas (mesmo padrão das configurações do sFoto) |
+| Satélite detalhado (2.1) | 🟡 | `detalhe_<uf>.pmtiles` (CBERS-4A 2 m de Cacoal) por cima do Sentinel-2; fora de Cacoal e abaixo do zoom 12 continua o Sentinel-2. A validar no A23 |
+| Nomes das ruas no satélite (2.1) | 🟡 | rótulos de ruas, rodovias, bairros e cidades do mapa padrão em branco com halo escuro sobre a imagem; Configurações → **Nomes das ruas no satélite** (padrão ligado). A validar no A23 |
+| Escolha de região (2.1) | 🟡 | Configurações → **Região**: regiões instaladas; ao trocar, recarrega os bancos e leva o mapa ao centro da região. A validar no A23 |
+| Versões dos bancos (2.1) | 🟡 | Configurações → **Dados da região**: um submenu por banco (Rede elétrica, Clientes, Municípios, Mapa padrão, Satélite, Satélite detalhado) com versão, data de geração, tamanho, início do SHA-256, fonte e, nos mapas, zoom mín./máx., tipo de tile e descrição do PMTiles. A validar no A23 |
 | Elementos da rede (GPKG) com ícones e cores do sGis original | ✅ | Configurações → **Elementos GPKG**: marcar/desmarcar cada camada, com ícone, quantidade e zoom mínimo |
 | Clientes no mapa | ✅ | **só o cliente pesquisado** aparece; nenhuma UC é desenhada por padrão |
 | Busca: UC, medidor, cliente, código de ativo, coordenada (UTM/decimal/GMS) | ✅ | offline, sem acento e por prefixo |
@@ -19,7 +23,15 @@ Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não fe
 | Minha localização | ✅ | |
 
 Removidos de propósito: foto, anomalia e favoritos no elemento; medir, coletar, rastro GPS, exportação, registros de
-campo, mapa híbrido, balão de GPS ±m/UTM e as opções de configuração do mapa.
+campo, mapa híbrido como modo separado, balão de GPS ±m/UTM e as opções de configuração do mapa. Os nomes das ruas
+sobre o satélite voltaram a pedido do usuário (10/11/2026) como um ajuste do modo Satélite.
+
+## Início e dados
+
+| Função | Estado | Observação |
+|---|---|---|
+| Versões na Home (2.1) | 🟡 | "App 2.1.0 · Dados <versão>" no topo. Aviso destacado quando a última verificação no Wi-Fi achou versão nova do app ou dos dados (toque → Atualizações); aviso discreto quando os dados têm mais de 30 dias. A validar no A23 |
+| Importar dados de uma pasta (2.1) | 🟡 | Home e Atualizações: seletor de pasta do Android; a pasta é a `.data/packages/<uf>/` do pipeline. Assinatura, tamanho e SHA-256 conferidos, progresso, troca atômica; funciona sem servidor e sem ativação. A validar no A23 |
 
 ## sFoto (porte fiel do sFoto original)
 

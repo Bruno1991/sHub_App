@@ -11,7 +11,9 @@ enum class PackageKind(val code: String, val title: String) {
     CLIENTS("clients", "Clientes (UCs)"),
     MUNICIPALITIES("municipalities", "Municípios"),
     BASEMAP("basemap", "Mapa padrão"),
-    SATELLITE("satellite", "Mapa satélite");
+    SATELLITE("satellite", "Satélite"),
+    /** Mosaico de alta resolução de parte da região (ex.: CBERS-4A 2 m de um município), por cima do satélite. */
+    SATELLITE_DETAIL("satellite_detail", "Satélite detalhado");
 
     companion object {
         fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code }
@@ -25,6 +27,8 @@ data class RegionManifest(
     val region: String,
     val name: String,
     val version: String,
+    /** Data/hora de geração no PC (ISO 8601), se o manifesto trouxer. */
+    val createdAt: String?,
     val bounds: DoubleArray,
     val center: DoubleArray,
     val attribution: List<String>,
@@ -33,6 +37,9 @@ data class RegionManifest(
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
     fun file(kind: PackageKind) = files.firstOrNull { it.kind == kind }
+
+    /** Momento da geração em milissegundos: `createdAt` ou, na falta, a data da versão (aaaa.mm.dd). */
+    val createdAtMillis: Long? get() = createdAtMillis(createdAt, version)
 
     companion object {
         private val NAME = Regex("^[a-z]+_[a-z]{2}\\.(sqlite|pmtiles)$")
@@ -56,12 +63,24 @@ data class RegionManifest(
                 region = o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
                 name = o.getString("name"),
                 version = o.getString("version"),
+                createdAt = o.optString("createdAt").takeIf { it.isNotBlank() },
                 bounds = doubles("bounds"),
                 center = doubles("center"),
                 attribution = (0 until (attr?.length() ?: 0)).map { attr!!.getString(it) },
                 files = files,
                 raw = raw,
             )
+        }
+
+        fun createdAtMillis(createdAt: String?, version: String): Long? {
+            if (createdAt != null) {
+                runCatching { java.time.OffsetDateTime.parse(createdAt).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+            }
+            val m = Regex("""^(\d{4})\.(\d{2})\.(\d{2})""").find(version) ?: return null
+            val (y, mo, d) = m.destructured
+            return runCatching {
+                java.time.LocalDate.of(y.toInt(), mo.toInt(), d.toInt()).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            }.getOrNull()
         }
     }
 }

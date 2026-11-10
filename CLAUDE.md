@@ -6,7 +6,9 @@ sHub: ferramentas de campo para eletricistas (Rondônia), **100% offline**; dado
 cobrança**; sem login (aparelho ativado por link de convite). Duas ferramentas: **sGis** (localizar elementos da rede
 elétrica e clientes, mostrar as informações do banco, copiar e gerar rota no Google Maps) e **sFoto** (câmera com
 carimbo na foto e no vídeo, porte fiel do sFoto original). Escopo é objetivo de propósito: não reintroduzir sRota,
-registros de campo, anomalias, favoritos, medir/coletar, rastro GPS ou mapa híbrido (removidos a pedido).
+registros de campo, anomalias, favoritos, medir/coletar, rastro GPS ou um "mapa híbrido" como modo separado (removidos
+a pedido). Exceção pedida pelo usuário em 10/11/2026: no modo Satélite, os **nomes das ruas** (só rótulos do mapa padrão)
+aparecem por cima da imagem, com ajuste "Nomes das ruas no satélite" (padrão ligado).
 Textos do app, docs, commits e respostas em **português do Brasil**.
 
 ## Comandos
@@ -77,7 +79,18 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
 ### sGis (`:feature:gis`)
 
 `GisController` (estado + consultas por área visível) e `GisScreen` (MapLibre). Clientes não são desenhados no mapa:
-só o cliente pesquisado aparece. Configurações (Mapas, Elementos GPKG) seguem o padrão do sFoto e abrem recolhidas.
+só o cliente pesquisado aparece. Configurações (Região, Mapas, Nomes das ruas no satélite, Elementos GPKG, Dados da
+região com um submenu de versão por banco) seguem o padrão do sFoto e abrem recolhidas.
+- Satélite: `satelite_<uf>.pmtiles` (Sentinel-2, região inteira) por baixo e `detalhe_<uf>.pmtiles` (ex.: CBERS-4A 2 m
+  de Cacoal, `PackageKind.SATELLITE_DETAIL`) por cima; o MapLibre 12.3 tira bounds/minzoom/maxzoom do cabeçalho do
+  PMTiles, então fora do detalhe aparece o Sentinel-2. Rótulos do `padrao_<uf>` por cima, rede elétrica sempre no topo.
+- Trocar a região (`OfflineData.select`) recria o `GisController`; os ouvintes do mapa usam `rememberUpdatedState`.
+
+### Dados sem servidor
+
+"Importar dados de uma pasta" (Home e Atualizações, SAF `OpenDocumentTree`): a pasta é exatamente
+`.data/packages/<uf>/`. `PackageImport` confere assinatura, tamanhos e SHA-256 e usa a mesma troca atômica do download
+(`RegionStore.install`, manifesto por último). Funciona sem ativação. `RegionStore(root, Pref)` roda em teste JVM.
 
 Docs em `docs/` (PLAN, ARCHITECTURE, OPERATIONS, SECURITY, TESTING, FEATURES): atualizar `FEATURES.md` e `TESTING.md`
 junto com mudanças de comportamento. Segredos ficam fora do repositório (`C:\dev\.env`, `C:\dev\.secrets\`).

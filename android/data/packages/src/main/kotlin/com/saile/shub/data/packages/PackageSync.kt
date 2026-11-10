@@ -57,11 +57,8 @@ class PackageSync(
         val m = RegionManifest.parse(raw)
         val linksObj = o.getJSONObject("links")
         val links = linksObj.keys().asSequence().associateWith { linksObj.getString(it) }
-        val current = store.installed(uf)
-        val pending = m.files.filter { f ->
-            val have = current?.files?.firstOrNull { it.name == f.name }
-            have == null || have.sha256 != f.sha256 || !store.file(uf, f.name).exists() || store.file(uf, f.name).length() != f.size
-        }
+        require(m.region.equals(uf, ignoreCase = true)) { "Manifesto de outra região (${m.region})" }
+        val pending = store.pending(m)
         return RegionUpdate(m, sig, links, pending)
     }
 
@@ -85,17 +82,7 @@ class PackageSync(
             }
             f to part
         }
-        for ((f, part) in staged) {
-            val target = store.file(uf, f.name)
-            if (!part.renameTo(target)) {
-                target.delete()
-                check(part.renameTo(target)) { "Não foi possível instalar ${f.name}" }
-            }
-        }
-        store.commitManifest(uf, update.manifest.raw, update.signature)
-        store.cleanup(uf)
-        store.partialDir(uf).deleteRecursively()
-        if (store.activeRegion == null) store.activeRegion = uf
+        store.install(update.manifest, update.signature, staged)
         staged.size
     }
 

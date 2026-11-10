@@ -3,6 +3,7 @@ package com.saile.shub.feature.sync
 import android.content.Context
 import androidx.core.content.ContextCompat
 import android.content.Intent
+import android.net.Uri
 import com.saile.shub.core.common.Formats
 import com.saile.shub.data.device.DeniedException
 import com.saile.shub.data.device.DeviceIdentity
@@ -13,11 +14,15 @@ import com.saile.shub.data.packages.AppUpdate
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestRejectedException
 import com.saile.shub.data.packages.OfflineData
+import com.saile.shub.data.packages.PackageFile
+import com.saile.shub.data.packages.PackageImport
 import com.saile.shub.data.packages.PackageSync
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.data.packages.SyncProgress
+import com.saile.shub.data.packages.TreeImportSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +74,7 @@ class SyncManager(
     private val store: RegionStore,
     private val offline: OfflineData,
     private val updater: AppUpdater,
+    private val importer: PackageImport,
     private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(SyncState(enrolled = identity.isEnrolled, deviceNote = identity.note))
@@ -123,26 +129,7 @@ class SyncManager(
                 offline.reload()
                 return@launchJob "${update.manifest.name} já está atualizado."
             }
-            val total = update.pendingBytes.coerceAtLeast(1)
-            var before = 0L
-            var currentFile: String? = null
-            packages.apply(update) { p ->
-                when (p) {
-                    is SyncProgress.Downloading -> {
-                        if (currentFile != p.file.name) {
-                            before = update.pending.take(p.index - 1).sumOf { it.size }
-                            currentFile = p.file.name
-                        }
-                        progress(
-                            (before + p.done).toFloat() / total,
-                            "Arquivo ${p.index} de ${p.total}: ${p.file.kind.title} — ${Formats.bytes(p.done)} de ${Formats.bytes(p.size)}",
-                        )
-                    }
-                    is SyncProgress.Verifying -> progress(null, "Conferindo ${p.file.kind.title}…")
-                    SyncProgress.WaitingWifi -> _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
-                    else -> Unit
-                }
-            }
+            packages.apply(update, fileProgress(update.pending))
             if (store.activeRegion == null) store.activeRegion = uf
             offline.reload()
             updateRow(uf)
@@ -151,9 +138,58 @@ class SyncManager(
     }
 
     fun setActiveRegion(uf: String) {
-        store.activeRegion = uf
-        offline.reload()
         _state.update { s -> s.copy(regions = s.regions.map { it.copy(active = it.uf.equals(uf, true)) }) }
+        scope.launch(Dispatchers.IO) { offline.select(uf) }
+    }
+
+    /**
+     * Importa os dados de uma pasta escolhida no seletor do sistema (sem servidor e sem ativação): assinatura,
+     * tamanhos e SHA-256 conferidos como no download, troca atômica e manifesto por último ([PackageImport]).
+     */
+    fun importFolder(tree: Uri) {
+        if (_state.value.busy) return
+        launchJob("Importando dados da pasta", foreground = true, cancelMessage = "Importação interrompida. Nada foi alterado.") {
+            val resolver = context.contentResolver
+            runCatching { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            try {
+                val source = TreeImportSource(context, tree)
+                progress(null, "Conferindo a pasta e a assinatura…")
+                val plan = importer.plan(source)
+                val m = plan.manifest
+                importer.import(source, plan, fileProgress(plan.pending))
+                store.activeRegion = m.region
+                offline.reload()
+                updateRow(m.region)
+                if (plan.pending.isEmpty()) "${m.name} (versão ${m.version}) já estava instalada."
+                else "${m.name} importada (versão ${m.version}): ${plan.pending.size} arquivo(s), ${Formats.bytes(plan.pendingBytes)}."
+            } finally {
+                runCatching { resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+        }
+    }
+
+    /** Progresso por arquivo e total (download ou cópia da pasta). */
+    private fun fileProgress(pending: List<PackageFile>): (SyncProgress) -> Unit {
+        val total = pending.sumOf { it.size }.coerceAtLeast(1)
+        var before = 0L
+        var currentFile: String? = null
+        return { p ->
+            when (p) {
+                is SyncProgress.Downloading -> {
+                    if (currentFile != p.file.name) {
+                        before = pending.take(p.index - 1).sumOf { it.size }
+                        currentFile = p.file.name
+                    }
+                    progress(
+                        (before + p.done).toFloat() / total,
+                        "Arquivo ${p.index} de ${p.total}: ${p.file.kind.title} — ${Formats.bytes(p.done)} de ${Formats.bytes(p.size)}",
+                    )
+                }
+                is SyncProgress.Verifying -> progress((before + p.file.size).toFloat() / total, "Conferindo ${p.file.kind.title}…")
+                SyncProgress.WaitingWifi -> _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
+                else -> Unit
+            }
+        }
     }
 
     fun downloadApp() {
@@ -189,7 +225,13 @@ class SyncManager(
         }
     }
 
-    private fun launchJob(task: String, foreground: Boolean, quiet: Boolean = false, block: suspend () -> String) {
+    private fun launchJob(
+        task: String,
+        foreground: Boolean,
+        quiet: Boolean = false,
+        cancelMessage: String = "Interrompido. O que já foi baixado é aproveitado na próxima vez.",
+        block: suspend () -> String,
+    ) {
         job = scope.launch {
             lock.withLock {
                 _state.update { it.copy(busy = true, task = task, progress = null, detail = null, waitingWifi = false, message = null, isError = false) }
@@ -197,7 +239,7 @@ class SyncManager(
                 val (msg, err) = try {
                     block() to false
                 } catch (e: CancellationException) {
-                    "Interrompido. O que já foi baixado é aproveitado na próxima vez." to false
+                    cancelMessage to false
                 } catch (e: NoWifiException) {
                     "Sem Wi-Fi. Atualizações só acontecem no Wi-Fi." to true
                 } catch (e: DeniedException) {

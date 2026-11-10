@@ -4,8 +4,8 @@
 
 | Onde | Comando | Cobre |
 |---|---|---|
-| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
-| Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura |
+| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, importação por pasta (assinatura, arquivo faltando, tamanho/hash errado sem estragar a versão instalada, cópia só do que mudou), estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
+| Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura, satélite detalhado no pacote com atribuição CBERS-4A |
 | Worker | `cd server/worker && npm test` | convite, ativação, assinatura das requisições, revogação, catálogo, download, upload |
 
 O CI (`.github/workflows/ci.yml`) roda os três a cada push/PR.
@@ -58,6 +58,21 @@ seletor de fotos remove a localização do EXIF (agora pergunta); cópia carimba
 Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (agora SQLite embutido); UCs
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
+
+## Versão 2.1.0 — a validar no A23
+
+Automatizados verdes em 10/11/2026 (58 testes Android, 6 do pipeline, 11 do Worker; lint sem erros; debug e release
+compilados). Depende do aparelho:
+
+| Verificação | Estado |
+|---|---|
+| Importar dados de uma pasta (pacote RO ~1 GB) sem ativação: progresso, notificação, região carregada | ⬜ a validar no A23 |
+| Importação com arquivo faltando / alterado: mensagem clara e dados anteriores intactos | ⬜ a validar no A23 |
+| Satélite detalhado de Cacoal por cima do Sentinel-2; fora de Cacoal e abaixo do z12 aparece o Sentinel-2; z17+ amplia o z16 | ⬜ a validar no A23 |
+| Nomes das ruas legíveis sobre o satélite; desligar o ajuste remove os nomes; rede elétrica por cima | ⬜ a validar no A23 |
+| Configurações → Região (uma região: aparece selecionada) e Dados da região (submenus com versão, zoom, descrição) | ⬜ a validar no A23 |
+| Home: "App 2.1.0 · Dados …"; aviso de dados com mais de 30 dias | ⬜ a validar no A23 |
+| APK de release 2.1.0 instalado por cima do 2.0.0 (mesma assinatura) | ⬜ a validar no A23 |
 
 ## Ainda não validado
 

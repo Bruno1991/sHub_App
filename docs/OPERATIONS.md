@@ -16,7 +16,10 @@ Guarde cópias fora do PC.
 
 ## 1. Atualizar os dados de uma região
 
-Coloque as fontes em `.data/sources/<uf>/`: `rd_<uf>.gpkg`, `uc_<uf>.json`, `padrao_<uf>.pmtiles`, `satelite_<uf>.pmtiles`.
+Coloque as fontes em `.data/sources/<uf>/`: `rd_<uf>.gpkg`, `uc_<uf>.json`, `padrao_<uf>.pmtiles`, `satelite_<uf>.pmtiles`
+e, opcional, `detalhe_<uf>.pmtiles` (satélite detalhado: raster WebP, PMTiles v3, ex.: CBERS-4A 2 m de Cacoal, z12–16).
+Com o detalhe presente, o manifesto ganha o tipo `satellite_detail` e a atribuição "Imagem CBERS-4A © INPE (CC BY 4.0)";
+no app ele é desenhado por cima do Sentinel-2 só dentro dos limites e zooms do arquivo.
 
 ```bash
 cd pipeline
@@ -28,6 +31,24 @@ cd pipeline
 
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
 na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s).
+
+### 1.1 Importar dados por pasta (sem servidor, sem ativação)
+
+Para testar sem o Worker: copie a pasta `.data/packages/<uf>/` **inteira** para o celular (cabo USB, cartão ou
+Drive → "Fazer download"), sem renomear nada. Layout esperado (uma região por pasta, arquivos no primeiro nível):
+
+```text
+<pasta qualquer>/
+  manifest_ro.json        manifesto assinado
+  manifest_ro.json.sig    assinatura (Base64)
+  rede_ro.sqlite  clientes_ro.sqlite  municipios_ro.sqlite
+  padrao_ro.pmtiles  satelite_ro.pmtiles  detalhe_ro.pmtiles   (os que o manifesto listar)
+```
+
+No app: Home ou Atualizações → **Importar dados de uma pasta** → escolher a pasta → Usar esta pasta. O app confere a
+assinatura, o tamanho e o SHA-256 de cada arquivo enquanto copia (~1 GB, com progresso e notificação) e só então troca
+os dados. Arquivo faltando, tamanho diferente ou hash diferente: mensagem com o nome do arquivo e nada é alterado.
+Uma nova importação copia só os arquivos que mudaram.
 
 ## 2. Worker
 

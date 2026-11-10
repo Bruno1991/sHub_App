@@ -20,7 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,10 +53,21 @@ data class HomeStatus(
     val enrolled: Boolean,
     val busyTask: String?,
     val updatesAvailable: Boolean,
+    /** Versão nova do app conhecida pela última verificação no Wi-Fi. */
+    val newAppVersion: String? = null,
+    /** Versão nova dos dados da região ativa conhecida pela última verificação. */
+    val newDataVersion: String? = null,
 )
 
 @Composable
-fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, onOpen: (Tool) -> Unit, onSync: () -> Unit) {
+fun HomeScreen(
+    region: ActiveRegion?,
+    status: HomeStatus,
+    appVersion: String,
+    onOpen: (Tool) -> Unit,
+    onSync: () -> Unit,
+    onImport: () -> Unit,
+) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -62,8 +76,12 @@ fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, on
             Column(Modifier.weight(1f)) {
                 Text("sHub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text(
-                    region?.let { "${it.manifest.name} · dados ${it.manifest.version}" } ?: "Sem dados de região",
+                    region?.manifest?.name ?: "Sem dados de região",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "App $appVersion" + (region?.let { " · Dados ${it.manifest.version}" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             when {
@@ -73,14 +91,19 @@ fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, on
             }
         }
 
+        val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
+        notice?.let { NoticeCard(it, onSync) }
+
         if (region == null) {
             SectionCard(title = "Primeiro uso") {
                 Text(
                     if (status.enrolled) "Baixe os dados da sua região (rede, clientes e mapas) com Wi-Fi. Depois, tudo funciona sem internet."
-                    else "Abra o link de convite neste celular para ativá-lo. O sFoto já funciona sem ativação.",
+                    else "Abra o link de convite neste celular para ativá-lo, ou importe os dados de uma pasta copiada para o celular. " +
+                        "O sFoto já funciona sem ativação.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (status.enrolled) FieldButton("Baixar dados", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.Sync)
+                FieldButton("Importar dados de uma pasta", onImport, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.FolderOpen)
             }
         } else if (region.missing.isNotEmpty()) {
             SectionCard(title = "Dados incompletos") {
@@ -100,11 +123,44 @@ fun HomeScreen(region: ActiveRegion?, status: HomeStatus, appVersion: String, on
         ) { onOpen(Tool.CAMERA) }
 
         SyncRow(status, onSync)
+        if (region != null) FieldButton("Importar dados de uma pasta", onImport, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.FolderOpen)
         Spacer(Modifier.height(4.dp))
-        Text(
-            "Versão $appVersion" + (region?.manifest?.attribution?.takeIf { it.isNotEmpty() }?.joinToString(prefix = " · Dados: ") ?: ""),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        region?.manifest?.attribution?.takeIf { it.isNotEmpty() }?.let { attr ->
+            Text(
+                attr.joinToString(prefix = "Dados: "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Aviso de versão: destacado (versão nova conhecida) ou discreto (dados antigos). Tocar abre Atualizações. */
+@Composable
+private fun NoticeCard(n: VersionNotice, onSync: () -> Unit) {
+    if (n.highlighted) {
+        Surface(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onSync),
+            color = ShubColors.Warn.copy(alpha = 0.18f), shape = RoundedCornerShape(16.dp),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.NewReleases, null, tint = ShubColors.Warn)
+                    Spacer(Modifier.width(10.dp))
+                    Text(n.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShubColors.Warn)
+                }
+                Text(n.text, style = MaterialTheme.typography.bodyMedium)
+                FieldButton("Abrir Atualizações", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.Sync, color = ShubColors.Warn)
+            }
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onSync).padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("${n.title}: ${n.text}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

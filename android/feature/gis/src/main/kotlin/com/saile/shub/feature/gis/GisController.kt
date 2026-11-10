@@ -38,6 +38,8 @@ data class SearchHit(val title: String, val subtitle: String, val kind: String, 
 
 data class GisUi(
     val baseMode: BaseMode = BaseMode.STANDARD,
+    /** Nomes de ruas, rodovias e lugares do mapa padrão por cima do satélite. */
+    val streetNames: Boolean = true,
     val layers: List<NetworkLayer> = emptyList(),
     val enabled: Set<Int> = emptySet(),
     val query: String = "",
@@ -63,14 +65,17 @@ class GisController(
 ) {
     private val prefs = context.getSharedPreferences("gis", Context.MODE_PRIVATE)
     private val layersById = region.network?.layers?.associateBy { it.id } ?: emptyMap()
+    /** Camadas marcadas por região (os ids mudam de uma região para outra); RO mantém a chave antiga. */
+    private val layersKey = if (region.uf == "RO") "layers" else "layers_${region.uf}"
 
     private val _ui = MutableStateFlow(
         GisUi(
             baseMode = runCatching { BaseMode.valueOf(prefs.getString("base", null) ?: "") }
                 .getOrNull()
-                ?: if (region.basemap == null && region.satellite != null) BaseMode.SATELLITE else BaseMode.STANDARD,
+                ?: if (region.basemap == null && (region.satellite != null || region.satelliteDetail != null)) BaseMode.SATELLITE else BaseMode.STANDARD,
+            streetNames = prefs.getBoolean("satNames", true),
             layers = region.network?.layers ?: emptyList(),
-            enabled = prefs.getString("layers", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet() ?: layersById.keys,
+            enabled = prefs.getString(layersKey, null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet() ?: layersById.keys,
         )
     )
     val ui: StateFlow<GisUi> = _ui.asStateFlow()
@@ -96,9 +101,14 @@ class GisController(
         val lat = prefs.getFloat("lat", Float.NaN)
         val lon = prefs.getFloat("lon", Float.NaN)
         val z = prefs.getFloat("zoom", Float.NaN)
-        val c = region.manifest.center
         return if (!lat.isNaN() && !lon.isNaN() && !z.isNaN() && insideRegion(lat.toDouble(), lon.toDouble())) LatLon(lat.toDouble(), lon.toDouble()) to z.toDouble()
-        else LatLon(c[1], c[0]) to (c.getOrNull(2) ?: 7.0)
+        else regionCamera()
+    }
+
+    /** Centro e zoom de abertura da região (ao trocar de região). */
+    fun regionCamera(): Pair<LatLon, Double> {
+        val c = region.manifest.center
+        return LatLon(c[1], c[0]) to (c.getOrNull(2) ?: 7.0)
     }
 
     private fun insideRegion(lat: Double, lon: Double): Boolean {
@@ -149,9 +159,14 @@ class GisController(
         _ui.update { it.copy(baseMode = m) }
     }
 
+    fun setStreetNames(v: Boolean) {
+        prefs.edit().putBoolean("satNames", v).apply()
+        _ui.update { it.copy(streetNames = v) }
+    }
+
     fun toggleLayer(id: Int) {
         val now = _ui.value.enabled.let { if (id in it) it - id else it + id }
-        prefs.edit().putString("layers", now.joinToString(",")).apply()
+        prefs.edit().putString(layersKey, now.joinToString(",")).apply()
         _ui.update { it.copy(enabled = now) }
         lastViewport?.let { refreshData(it, _ui.value.zoom) }
     }

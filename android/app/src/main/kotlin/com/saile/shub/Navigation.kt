@@ -1,6 +1,8 @@
 package com.saile.shub
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +18,10 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.saile.shub.core.designsystem.rememberLoaded
+import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
@@ -53,6 +59,13 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
     val region by container.offline.active.collectAsStateWithLifecycle()
     val sync by container.sync.state.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
+    // importar de uma pasta a partir da Home: escolhe a pasta e mostra o progresso na tela de Atualizações
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            container.sync.importFolder(uri)
+            nav.push(Screen.Sync)
+        }
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         AnimatedContent(nav.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { screen ->
@@ -62,6 +75,10 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                     status = HomeStatus(
                         wifi = sync.wifi, enrolled = sync.enrolled, busyTask = sync.task,
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
+                        newAppVersion = sync.appUpdate?.manifest?.versionName,
+                        newDataVersion = sync.regions.firstOrNull {
+                            it.uf.equals(region?.uf, ignoreCase = true) && it.installedVersion != null && it.pendingBytes > 0
+                        }?.remoteVersion,
                     ),
                     appVersion = version,
                     onOpen = {
@@ -73,6 +90,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         )
                     },
                     onSync = { nav.push(Screen.Sync) },
+                    onImport = { pickFolder.launch(null) },
                 )
                 Screen.Sync -> SyncScreen(container.sync, version) { nav.pop() }
                 is Screen.Enroll -> EnrollScreen(container.sync, screen.code) {
@@ -81,8 +99,13 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                 }
                 is Screen.Gis -> {
                     val r = region
+                    val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {
+                        withContext(Dispatchers.IO) { container.offline.installedRegions() }
+                    }
                     if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
-                        region = r, focus = screen.focus, onBack = { nav.pop() },
+                        region = r, focus = screen.focus, regions = regions,
+                        onSelectRegion = { uf -> container.sync.setActiveRegion(uf) },
+                        onBack = { nav.pop() },
                     )
                 }
                 // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações)

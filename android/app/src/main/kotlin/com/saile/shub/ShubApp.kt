@@ -8,6 +8,7 @@ import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestVerifier
 import com.saile.shub.data.packages.OfflineData
+import com.saile.shub.data.packages.PackageImport
 import com.saile.shub.data.packages.PackageSync
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.feature.sync.SyncHost
@@ -43,6 +44,7 @@ class AppContainer(app: Application) {
         store = store,
         offline = offline,
         updater = AppUpdater(http, verifier, config, File(app.filesDir, "updates")),
+        importer = PackageImport(store, verifier),
         scope = scope,
     )
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +39,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, onBack: () -> Unit) {
     val s by manager.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(manager::importFolder) }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -80,6 +82,19 @@ fun SyncScreen(manager: SyncManager, appVersion: String, onBack: () -> Unit) {
                 if (p != null) Text("${(p * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
                 FieldButton("Interromper", manager::cancel, tonal = true, color = ShubColors.Danger)
             }
+        }
+
+        SectionCard(title = "Importar dados de uma pasta") {
+            Text(
+                "Sem servidor e sem ativação: escolha a pasta copiada para o celular com o pacote da região " +
+                    "(manifest_<uf>.json, manifest_<uf>.json.sig e os arquivos listados nele). " +
+                    "A assinatura e cada arquivo são conferidos antes de trocar os dados.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FieldButton(
+                "Importar dados de uma pasta", { pickFolder.launch(null) }, Modifier.fillMaxWidth(),
+                tonal = true, icon = Icons.Filled.FolderOpen, enabled = !s.busy,
+            )
         }
 
         if (s.enrolled) {
