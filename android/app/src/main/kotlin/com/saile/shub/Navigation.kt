@@ -1,8 +1,6 @@
 package com.saile.shub
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,7 +10,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -28,13 +25,11 @@ import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
-import com.saile.shub.feature.sync.EnrollScreen
 import com.saile.shub.feature.sync.SyncScreen
 
 sealed interface Screen {
     data object Home : Screen
     data object Sync : Screen
-    data class Enroll(val code: String) : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
     data object Camera : Screen
 }
@@ -48,24 +43,13 @@ class Navigator {
 }
 
 @Composable
-fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
+fun ShubNavHost(container: AppContainer) {
     val nav = remember { Navigator() }
-    val invite by pendingInvite
-    LaunchedEffect(invite) {
-        invite?.let { nav.push(Screen.Enroll(it)); pendingInvite.value = null }
-    }
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
 
     val region by container.offline.active.collectAsStateWithLifecycle()
     val sync by container.sync.state.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
-    // importar de uma pasta a partir da Home: escolhe a pasta e mostra o progresso na tela de Atualizações
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            container.sync.importFolder(uri)
-            nav.push(Screen.Sync)
-        }
-    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         AnimatedContent(nav.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { screen ->
@@ -73,7 +57,7 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                 Screen.Home -> HomeScreen(
                     region = region,
                     status = HomeStatus(
-                        wifi = sync.wifi, enrolled = sync.enrolled, busyTask = sync.task,
+                        wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
                         newDataVersion = sync.regions.firstOrNull {
@@ -90,13 +74,19 @@ fun ShubNavHost(container: AppContainer, pendingInvite: MutableState<String?>) {
                         )
                     },
                     onSync = { nav.push(Screen.Sync) },
-                    onImport = { pickFolder.launch(null) },
+                    onCheck = { container.sync.refresh() },
+                    // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
+                    onDownloadUpdate = {
+                        val uf = region?.uf
+                        val data = sync.regions.firstOrNull { it.uf.equals(uf, ignoreCase = true) && it.installedVersion != null && it.pendingBytes > 0 }
+                        when {
+                            data != null -> container.sync.installRegion(data.uf)
+                            sync.appUpdate != null -> container.sync.downloadApp()
+                        }
+                        nav.push(Screen.Sync)
+                    },
                 )
                 Screen.Sync -> SyncScreen(container.sync, version) { nav.pop() }
-                is Screen.Enroll -> EnrollScreen(container.sync, screen.code) {
-                    nav.pop()
-                    nav.push(Screen.Sync)
-                }
                 is Screen.Gis -> {
                     val r = region
                     val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {

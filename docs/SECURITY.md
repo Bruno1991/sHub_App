@@ -4,16 +4,16 @@
 
 | Ativo | Ameaça | Controle |
 |---|---|---|
-| Base de clientes e rede (dados da distribuidora) | download por quem não é da equipe | Drive privado, acessível só pela Service Account do Worker; Worker só entrega a aparelhos ativados |
+| Base de clientes e rede (dados da distribuidora) | download por quem não é da equipe | **fase de testes (2.2.0 / Worker v5): sem controle de acesso.** O Drive continua privado (só a Service Account lê), mas o Worker entrega a qualquer app que pedir. O controle é o dono da pasta `energisa-data` decidir com quem compartilha o link do APK. |
 | Integridade dos dados no celular | arquivo trocado no caminho ou no Drive | manifesto assinado (ECDSA P-256) verificado com a chave pública embutida no app; SHA-256 de cada arquivo |
 | Atualização do app | APK malicioso | manifesto do app assinado + SHA-256; o Android exige a mesma assinatura de release |
-| Identidade do aparelho | uso do convite por outro aparelho | convite de uso único; chave EC gerada no Android Keystore (não exportável); toda requisição assinada (método, caminho, horário, ID, SHA-256 do corpo) |
-| Aparelho perdido | acesso contínuo | `tools/shub.py revoke <deviceId>` bloqueia na hora |
 | Dados de campo | perda ou cópia | ficam no armazenamento privado do app; backup e transferência entre aparelhos desativados |
 
 ## Decisões
 
-- **Sem login.** O aparelho é a credencial: convite de uso único + chave no Keystore.
+- **Sem login e sem ativação** (decisão do usuário em 11/11/2026, fase de testes). A ativação por convite com chave
+  no Keystore e requisições assinadas existiu até o 2.1.0 / Worker v4 (ver histórico do git) e pode voltar quando a
+  distribuição definitiva for decidida.
 - **Só HTTPS, só CAs do sistema** (`network_security_config`); CAs instaladas pelo usuário não são aceitas.
 - **Só Wi-Fi sem cobrança**; dados móveis nunca são usados, nem por engano.
 - **Segredos fora do repositório**: `.env` e `.secrets/` ficam fora do Git (ver `.gitignore`); o CI não recebe
@@ -25,4 +25,6 @@
 
 - Os pacotes ficam sem criptografia no armazenamento privado do app. Isso protege contra outros apps, mas não
   contra um aparelho com root. Criptografar (SQLCipher) custaria desempenho no mapa; reavaliar se a política da empresa exigir.
-- Não há expiração automática de aparelhos ativados: revogar manualmente quem sair da equipe.
+- **Dados abertos a quem tiver o app:** qualquer um que conheça a URL do Worker baixa a rede e a base de clientes,
+  e não há como bloquear um aparelho perdido. Resolver antes de distribuir fora da equipe de testes.
+- Sem limite de requisições no Worker: downloads repetidos consomem a cota do Drive da Service Account.

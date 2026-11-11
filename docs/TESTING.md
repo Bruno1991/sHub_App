@@ -4,9 +4,9 @@
 
 | Onde | Comando | Cobre |
 |---|---|---|
-| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, importação por pasta (assinatura, arquivo faltando, tamanho/hash errado sem estragar a versão instalada, cópia só do que mudou), estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
+| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, texto do resultado de "Verificar atualizações", estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
 | Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura, satélite detalhado no pacote com atribuição CBERS-4A |
-| Worker | `cd server/worker && npm test` | convite, ativação, assinatura das requisições, revogação, catálogo, download, upload |
+| Worker | `cd server/worker && npm test` | rotas abertas sem ativação, manifesto repassado sem alteração, download só de arquivos dos manifestos (com Range), cache compartilhado do catálogo, rotas antigas do v4 recusadas |
 
 O CI (`.github/workflows/ci.yml`) roda os três a cada push/PR.
 
@@ -59,6 +59,19 @@ Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (ag
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
 
+## Versão 2.2.0 — validação no A23 (11/11/2026)
+
+Automatizados verdes (52 testes Android, 6 do pipeline, 7 do Worker; lint sem erros; debug e release compilados).
+Worker v5 publicado (versão 4e02dc02).
+
+| Verificação | Estado |
+|---|---|
+| Release 2.2.0 instalado por cima do 2.1.0: dados mantidos, sGis abre com o satélite de Cacoal | ✅ |
+| Home sem ativação: verificação automática no Wi-Fi e botão "Verificar atualizações" → "Em dia · verificado em …" | ✅ |
+| Arquivos mais recentes que os instalados (debug com dados 2026.11.10.0152 e versionCode abaixo do publicado): aviso "Há arquivos mais recentes que os seus: app 2.1.0 e dados 2026.11.10.2100" com **Baixar atualização** | ✅ |
+| Baixar atualização sem ativação: dados da região atualizados; APK baixado e conferido (não instalado) | ✅ |
+| Tempo da verificação: releitura forçada do Drive ~3,4 s; consultas seguintes ~0,2 s | ✅ |
+
 ## Versão 2.1.0 — validação no A23 (10/11/2026)
 
 Automatizados verdes em 10/11/2026 (58 testes Android, 6 do pipeline, 11 do Worker; lint sem erros; debug e release
@@ -66,8 +79,6 @@ compilados). Depende do aparelho:
 
 | Verificação | Estado |
 |---|---|
-| Importar dados de uma pasta (pacote RO ~1 GB) sem ativação: progresso, notificação, região carregada | ⬜ a validar no A23 |
-| Importação com arquivo faltando / alterado: mensagem clara e dados anteriores intactos | ⬜ a validar no A23 |
 | Satélite detalhado de Cacoal por cima do Sentinel-2; fora de Cacoal e abaixo do z12 aparece o Sentinel-2; z17+ amplia o z16 | ✅ release 2.1.0, centro de Cacoal |
 | Nomes das ruas legíveis sobre o satélite; rede elétrica por cima | ✅ (com rede densa, os rótulos da rede têm prioridade e os nomes das ruas aparecem ao aproximar); desligar o ajuste: ⬜ |
 | Configurações → Região (uma região: aparece selecionada) e Dados da região (submenus com versão, zoom, descrição) | ✅ |
@@ -76,6 +87,6 @@ compilados). Depende do aparelho:
 
 ## Ainda não validado
 
-- Envio de registros de campo e atualização do app pelo próprio app (convite → ativação → download no Wi-Fi do
-  pacote RO 2026.11.10.2100 validados no A23 com o Worker v4 em 10/11/2026).
+- Instalar pelo próprio app uma versão nova publicada no Drive (o download e a conferência do APK foram validados;
+  a instalação depende de publicar uma versão maior que a instalada).
 - Uso real em campo (sol forte, luvas) e consumo de bateria.

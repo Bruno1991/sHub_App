@@ -1,14 +1,11 @@
 package com.saile.shub
 
 import android.app.Application
-import com.saile.shub.data.device.DeviceIdentity
-import com.saile.shub.data.device.Enrollment
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestVerifier
 import com.saile.shub.data.packages.OfflineData
-import com.saile.shub.data.packages.PackageImport
 import com.saile.shub.data.packages.PackageSync
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.feature.sync.SyncHost
@@ -29,22 +26,18 @@ class AppContainer(app: Application) {
         appVersionName = BuildConfig.VERSION_NAME,
         appVersionCode = BuildConfig.VERSION_CODE.toLong(),
     )
-    val identity = DeviceIdentity(app)
-    val http = SyncHttp(app, config, identity)
+    val http = SyncHttp(app, config)
     private val verifier = ManifestVerifier(config.manifestPublicKey)
     private val store = RegionStore(app)
     val offline = OfflineData(store, verifier)
 
     val sync = SyncManager(
         context = app,
-        identity = identity,
         http = http,
-        enrollment = Enrollment(identity, http, config),
         packages = PackageSync(http, store, verifier),
         store = store,
         offline = offline,
         updater = AppUpdater(http, verifier, config, File(app.filesDir, "updates")),
-        importer = PackageImport(store, verifier),
         scope = scope,
     )
 

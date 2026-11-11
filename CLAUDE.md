@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 sHub: ferramentas de campo para eletricistas (Rondônia), **100% offline**; dados e app atualizam **só no Wi-Fi sem
-cobrança**; sem login (aparelho ativado por link de convite). Duas ferramentas: **sGis** (localizar elementos da rede
+cobrança**; sem login e, desde o 2.2.0 (fase de testes, 11/11/2026), sem ativação: quem tem o APK baixa os dados. Duas ferramentas: **sGis** (localizar elementos da rede
 elétrica e clientes, mostrar as informações do banco, copiar e gerar rota no Google Maps) e **sFoto** (câmera com
 carimbo na foto e no vídeo, porte fiel do sFoto original). Escopo é objetivo de propósito: não reintroduzir sRota,
 registros de campo, anomalias, favoritos, medir/coletar, rastro GPS ou um "mapa híbrido" como modo separado (removidos
@@ -32,7 +32,7 @@ MSYS_NO_PATHCONV=1 adb -s RX8TA06NC3W shell monkey -p com.saile.shub.debug -c an
 
 Toda tarefa termina com instalação e teste no aparelho (print antes de cada toque: o celular pode estar na mão do
 usuário). Pipeline: `cd pipeline && python -m pytest -q tests`. Worker: `cd server/worker && npm test`.
-`python tools/shub.py deploy|invite|devices|revoke|publish-app` administra o servidor — **deploy, push e publicação
+`python tools/shub.py status|deploy|publish-app` administra o servidor — **deploy, push e publicação
 no Drive só com autorização explícita do usuário**.
 
 ## Arquitetura
@@ -86,11 +86,13 @@ região com um submenu de versão por banco) seguem o padrão do sFoto e abrem r
   PMTiles, então fora do detalhe aparece o Sentinel-2. Rótulos do `padrao_<uf>` por cima, rede elétrica sempre no topo.
 - Trocar a região (`OfflineData.select`) recria o `GisController`; os ouvintes do mapa usam `rememberUpdatedState`.
 
-### Dados sem servidor
+### Atualizações (2.2.0)
 
-"Importar dados de uma pasta" (Home e Atualizações, SAF `OpenDocumentTree`): a pasta é exatamente
-`.data/packages/<uf>/`. `PackageImport` confere assinatura, tamanhos e SHA-256 e usa a mesma troca atômica do download
-(`RegionStore.install`, manifesto por último). Funciona sem ativação. `RegionStore(root, Pref)` roda em teste JVM.
+Sem ativação nem importação por pasta (removidas a pedido em 11/11/2026; não reintroduzir sem pedido). O Worker v5
+só tem rotas de leitura abertas; a integridade continua no manifesto assinado. "Verificar atualizações" (Home e
+Atualizações) força a releitura do catálogo; a Home avisa quando há arquivos mais recentes que os instalados
+(`VersionNotices`, `UpdateSummary`) e "Baixar atualização" já inicia o download. `RegionStore(root, Pref)` roda em
+teste JVM.
 
 Docs em `docs/` (PLAN, ARCHITECTURE, OPERATIONS, SECURITY, TESTING, FEATURES): atualizar `FEATURES.md` e `TESTING.md`
 junto com mudanças de comportamento. Segredos ficam fora do repositório (`C:\dev\.env`, `C:\dev\.secrets\`).

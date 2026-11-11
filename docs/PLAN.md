@@ -16,7 +16,7 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.
 2. **Offline por padrão.** Nenhuma tela depende de rede. Rede só no Wi-Fi sem cobrança, e o download pausa se o Wi-Fi cair.
 3. **Integridade ponta a ponta.** Manifesto assinado (ECDSA P-256/SHA-256) com SHA-256 de cada arquivo; chave pública embutida no app.
-4. **Identidade por aparelho, sem login.** Convite de uso único + chave EC no Android Keystore + requisições assinadas.
+4. **Sem login.** Até o 2.1.0, convite de uso único + chave EC no Keystore; desde o 2.2.0 (fase de testes) sem ativação: quem tem o APK baixa os dados.
 5. **Telas pequenas, lógica testável.** Fluxo de estado unidirecional; MapLibre só dentro de `:feature:gis`.
 6. **Medido, não suposto.** Metas de desempenho verificadas no celular real.
 
@@ -26,10 +26,10 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 pipeline/ (Python, PC)                 server/worker (Cloudflare)          android/ (Kotlin)
  fontes: GPKG rede, JSON clientes,      /manifest  (manifesto assinado)     :app
          PMTiles padrão/satélite,  ──▶  /download/:id (Range)        ──▶   :feature:home  :feature:gis
-         IBGE municípios                /enroll /i/:convite                 :feature:camera
- saída por região (ex. RO):             /upload  (dados de campo)           :feature:sync
-   rede_ro.sqlite (R-Tree+FTS)          /admin/* (convites, aparelhos)      :data:packages
-   clientes_ro.sqlite (FTS)             KV: aparelhos/convites              :data:device
+         IBGE municípios                /regions /app (abertos, v5)         :feature:camera
+ saída por região (ex. RO):             cache do catálogo 60 s              :feature:sync
+   rede_ro.sqlite (R-Tree+FTS)                                              :data:packages
+   clientes_ro.sqlite (FTS)                                                 :data:device
    municipios_ro.sqlite                 Drive privado (Service Account)     :core:geo :core:common
    padrao_ro.pmtiles, satelite_ro.pmtiles                                   :core:designsystem
    manifest_ro.json (+ assinatura)
@@ -57,6 +57,7 @@ em `Pictures/sHub` e `Movies/sHub`. O endpoint `/upload` do Worker fica sem uso 
 | M1 | Pipeline do pacote de região + assinatura | pacote RO gerado e validado por testes | ✅ RO: 1,88 mi elementos, 89.071 UCs |
 | M2 | Worker v4 (convite, aparelhos, manifesto assinado, download, upload) | testes do Worker verdes, deploy | ✅ 11/11 testes; deploy em 10/11/2026 (versão af47e1a9); convite, ativação e download validados no A23 |
 | M3 | App: ativação, sincronização só no Wi-Fi, instalação atômica, hub | A23 baixa o pacote RO | 🟡 pronto no app; teste ponta a ponta depende do deploy (pacote validado no A23 por adb) |
+| M3.1 | 2.2.0: sem ativação nem importação por pasta; "Verificar atualizações" com aviso e download; Worker v5 aberto | A23 | ✅ 11/11/2026 (Worker v5 4e02dc02) |
 | M4 | sGis: mapa, elementos GPKG, identificar, busca, rota | A23 com pacote RO | ✅ validado no A23 (10/11/2026: escopo reduzido a localizar e mostrar informações) |
 | M5 | ~~sRota~~ | — | ❌ removido a pedido (09/11/2026): a busca de UC/cliente/medidor fica no sGis |
 | M6 | sFoto (porte fiel do original) | foto e vídeo com carimbo | ✅ no A23 (10/11/2026): foto 3060×4080, vídeo 4:3 1080×1440, endereço híbrido offline/Wi-Fi, galeria e lixeira; achados da revisão corrigidos |

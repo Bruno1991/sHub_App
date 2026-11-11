@@ -13,7 +13,7 @@ Ferramentas de campo para eletricistas, **100% offline**. Dados e app são atual
 pipeline/ (PC)                    server/worker (Cloudflare)          android/ (celular)
 GPKG rede + JSON clientes   ──▶   Drive privado (Service Account) ──▶ baixa só no Wi-Fi, confere SHA-256
 PMTiles padrão/satélite           manifesto assinado (ECDSA P-256)    e assinatura, troca os arquivos
-malha IBGE                        convites, aparelhos, /upload        de uma vez; tudo roda offline
+malha IBGE                        rotas abertas (fase de testes)      de uma vez; tudo roda offline
 ```
 
 O servidor prepara pacotes por região já indexados; o celular só baixa, confere e usa.
@@ -25,8 +25,8 @@ Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções: [docs/FEATU
 |---|---|
 | `android/` | App Kotlin/Compose multi-módulo (`:app`, `:feature:*`, `:data:*`, `:core:*`) |
 | `pipeline/` | Gera e publica o pacote de uma região (Python 3.12) |
-| `server/worker/` | Cloudflare Worker v4: ativação, catálogo, downloads |
-| `tools/shub.py` | Administração: convites, aparelhos, registros, deploy, publicação do app |
+| `server/worker/` | Cloudflare Worker v5: catálogo e downloads, sem ativação (fase de testes) |
+| `tools/shub.py` | Administração: status do que está publicado, deploy, publicação do app |
 | `config/` | Chave **pública** de verificação dos manifestos (embutida no app) |
 | `docs/` | Plano, arquitetura, operação, segurança, testes |
 
@@ -39,9 +39,9 @@ cd android && ./gradlew test lint :app:assembleDebug
 # pacote da região RO (gera, assina e publica no Drive)
 cd pipeline && python build_region.py --uf RO --ibge 11 --name "Rondônia" --publish
 
-# Worker: testes + deploy;  convite para um aparelho
+# Worker: testes + deploy;  o que está publicado
 python tools/shub.py deploy
-python tools/shub.py invite --note "Equipe Cacoal"
+python tools/shub.py status
 ```
 
 Passo a passo completo em [docs/OPERATIONS.md](docs/OPERATIONS.md).

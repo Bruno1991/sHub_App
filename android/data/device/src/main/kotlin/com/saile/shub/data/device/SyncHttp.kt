@@ -19,14 +19,15 @@ import java.net.URL
 /** Wi-Fi indisponível: a sincronização nunca usa dados móveis. */
 class NoWifiException : IOException("Sem Wi-Fi")
 
-/** Servidor recusou o aparelho (bloqueado ou cadastro inexistente). */
+/** Servidor recusou o pedido (401/403). */
 class DeniedException(val status: Int, message: String) : IOException(message)
 
 /**
  * HTTP da sincronização: SOMENTE por Wi-Fi sem cobrança (a conexão é aberta direto na rede Wi-Fi,
- * então nunca cai para o 4G mesmo se o Wi-Fi sumir no meio) e sempre assinado pelo aparelho.
+ * então nunca cai para o 4G mesmo se o Wi-Fi sumir no meio). Sem ativação nem assinatura do aparelho
+ * (fase de testes): a integridade vem do manifesto assinado, conferido pelo app.
  */
-class SyncHttp(context: Context, private val config: ServerConfig, private val identity: DeviceIdentity) {
+class SyncHttp(context: Context, private val config: ServerConfig) {
 
     private val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
@@ -44,8 +45,8 @@ class SyncHttp(context: Context, private val config: ServerConfig, private val i
         awaitClose { runCatching { cm.unregisterNetworkCallback(cb) } }
     }.distinctUntilChanged()
 
-    /** Abre conexão assinada na rede Wi-Fi. [pathAndQuery] começa com "/". */
-    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0), signed: Boolean = true): HttpURLConnection {
+    /** Abre conexão na rede Wi-Fi. [pathAndQuery] começa com "/". */
+    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0)): HttpURLConnection {
         val net = wifiNetwork() ?: throw NoWifiException()
         val conn = net.openConnection(URL(config.baseUrl + pathAndQuery)) as HttpURLConnection
         conn.requestMethod = method
@@ -53,13 +54,6 @@ class SyncHttp(context: Context, private val config: ServerConfig, private val i
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000
         conn.setRequestProperty("User-Agent", "sHub-Android/${config.appVersionName}")
-        if (signed) {
-            val id = identity.deviceId ?: throw DeniedException(401, "Aparelho não ativado")
-            val ts = System.currentTimeMillis()
-            conn.setRequestProperty("X-Device-Id", id)
-            conn.setRequestProperty("X-Timestamp", ts.toString())
-            conn.setRequestProperty("X-Signature", identity.sign(DeviceIdentity.canonical(method, pathAndQuery, ts, id, body)))
-        }
         if (body.isNotEmpty()) {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
@@ -69,8 +63,8 @@ class SyncHttp(context: Context, private val config: ServerConfig, private val i
     }
 
     /** GET/POST de JSON com tratamento de erro padronizado. */
-    suspend fun json(method: String, pathAndQuery: String, body: JSONObject? = null, signed: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
-        val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0), signed)
+    suspend fun json(method: String, pathAndQuery: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0))
         try {
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()

@@ -6,7 +6,6 @@ Node 20, `gcloud` autenticado (Drive) e `C:\dev\.env` com as variáveis abaixo.
 | Variável (`C:\dev\.env`) | Uso |
 |---|---|
 | `SHUB_CLOUD_SYNC_URL` | URL do Worker (vai para o BuildConfig do app) |
-| `SHUB_ADMIN_TOKEN` | rotas `/admin/*` (convites, aparelhos, registros) |
 | `SHUB_KEYSTORE_FILE`, `SHUB_KEYSTORE_PASSWORD`, `SHUB_KEY_ALIAS`, `SHUB_KEY_PASSWORD` | assinatura de release |
 | `CloudeFlareAPIToken`, `CloudeFlareAccountID` | deploy do Worker |
 
@@ -30,25 +29,7 @@ cd pipeline
 ```
 
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
-na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s).
-
-### 1.1 Importar dados por pasta (sem servidor, sem ativação)
-
-Para testar sem o Worker: copie a pasta `.data/packages/<uf>/` **inteira** para o celular (cabo USB, cartão ou
-Drive → "Fazer download"), sem renomear nada. Layout esperado (uma região por pasta, arquivos no primeiro nível):
-
-```text
-<pasta qualquer>/
-  manifest_ro.json        manifesto assinado
-  manifest_ro.json.sig    assinatura (Base64)
-  rede_ro.sqlite  clientes_ro.sqlite  municipios_ro.sqlite
-  padrao_ro.pmtiles  satelite_ro.pmtiles  detalhe_ro.pmtiles   (os que o manifesto listar)
-```
-
-No app: Home ou Atualizações → **Importar dados de uma pasta** → escolher a pasta → Usar esta pasta. O app confere a
-assinatura, o tamanho e o SHA-256 de cada arquivo enquanto copia (~1 GB, com progresso e notificação) e só então troca
-os dados. Arquivo faltando, tamanho diferente ou hash diferente: mensagem com o nome do arquivo e nada é alterado.
-Uma nova importação copia só os arquivos que mudaram.
+na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s; "Verificar atualizações" no app força a releitura).
 
 ## 2. Worker
 
@@ -56,19 +37,13 @@ Uma nova importação copia só os arquivos que mudaram.
 python tools/shub.py deploy          # roda os testes; se passarem, faz o deploy
 ```
 
-Segredos do Worker (uma vez): `wrangler secret put GDRIVE_SA_EMAIL`, `GDRIVE_SA_KEY`, `SHUB_ADMIN_TOKEN`.
-
-## 3. Aparelhos
+Segredos do Worker (uma vez): `wrangler secret put GDRIVE_SA_EMAIL`, `GDRIVE_SA_KEY`.
 
 ```bash
-python tools/shub.py invite --note "Fulano - Cacoal"   # gera link de uso único
-python tools/shub.py devices                           # lista aparelhos
-python tools/shub.py revoke <deviceId>                 # bloqueia (restore para desbloquear)
+python tools/shub.py status          # o que o Worker está servindo: regiões, versões e app
 ```
 
-Ativação: abrir o link no celular com o sHub instalado e o Wi-Fi ligado → **Ativar**.
-
-## 4. Nova versão do app
+## 3. Nova versão do app
 
 1. Suba `versionCode`/`versionName` em `android/app/build.gradle.kts` (2.x usa `major*10000 + minor*100 + patch`).
 2. `cd android && ./gradlew test lint :app:assembleRelease`
@@ -76,6 +51,7 @@ Ativação: abrir o link no celular com o sHub instalado e o Wi-Fi ligado → **
 
 Os aparelhos baixam no Wi-Fi e pedem para instalar (Atualizações → Instalar).
 
-## 5. Instalação inicial num aparelho
+## 4. Instalação inicial num aparelho
 
-APK de release por cabo (`adb install app-release.apk`) ou arquivo. Depois: link de convite → baixar dados no Wi-Fi.
+Pelo link do `sHub_latest.apk` na raiz da pasta do Drive (o dono decide com quem compartilha), por cabo
+(`adb install app-release.apk`) ou arquivo. Depois: Home → **Baixar dados** no Wi-Fi. Não há convite nem ativação.

@@ -3,11 +3,8 @@ package com.saile.shub.feature.sync
 import android.content.Context
 import androidx.core.content.ContextCompat
 import android.content.Intent
-import android.net.Uri
 import com.saile.shub.core.common.Formats
 import com.saile.shub.data.device.DeniedException
-import com.saile.shub.data.device.DeviceIdentity
-import com.saile.shub.data.device.Enrollment
 import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdate
@@ -15,11 +12,9 @@ import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.ManifestRejectedException
 import com.saile.shub.data.packages.OfflineData
 import com.saile.shub.data.packages.PackageFile
-import com.saile.shub.data.packages.PackageImport
 import com.saile.shub.data.packages.PackageSync
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.data.packages.SyncProgress
-import com.saile.shub.data.packages.TreeImportSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +41,6 @@ data class RegionRow(
 
 data class SyncState(
     val wifi: Boolean = false,
-    val enrolled: Boolean = false,
-    val deviceNote: String? = null,
     val busy: Boolean = false,
     val task: String? = null,
     val progress: Float? = null,
@@ -62,22 +55,19 @@ data class SyncState(
 )
 
 /**
- * Orquestra tudo o que usa a rede — sempre só no Wi-Fi: ativação, catálogo de regiões, download de pacotes
+ * Orquestra tudo o que usa a rede — sempre só no Wi-Fi e sem ativação: catálogo de regiões, download de pacotes
  * e atualização do app. Trabalhos longos rodam com o [SyncService] em primeiro plano.
  */
 class SyncManager(
     private val context: Context,
-    private val identity: DeviceIdentity,
     private val http: SyncHttp,
-    private val enrollment: Enrollment,
     private val packages: PackageSync,
     private val store: RegionStore,
     private val offline: OfflineData,
     private val updater: AppUpdater,
-    private val importer: PackageImport,
     private val scope: CoroutineScope,
 ) {
-    private val _state = MutableStateFlow(SyncState(enrolled = identity.isEnrolled, deviceNote = identity.note))
+    private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
 
     private val lock = Mutex()
@@ -88,16 +78,9 @@ class SyncManager(
             http.observeWifi().collect { wifi ->
                 _state.update { it.copy(wifi = wifi) }
                 val last = _state.value.lastCheck ?: 0L
-                if (wifi && identity.isEnrolled && System.currentTimeMillis() - last > AUTO_CHECK_INTERVAL_MS) refresh(quiet = true)
+                if (wifi && System.currentTimeMillis() - last > AUTO_CHECK_INTERVAL_MS) refresh(quiet = true)
             }
         }
-    }
-
-    suspend fun enroll(code: String): Enrollment.Result {
-        val r = enrollment.enroll(code)
-        _state.update { it.copy(enrolled = identity.isEnrolled, deviceNote = identity.note) }
-        if (r is Enrollment.Result.Success) refresh()
-        return r
     }
 
     /** Consulta o catálogo de regiões e a atualização do app. Rápido; não baixa pacotes. */
@@ -112,10 +95,7 @@ class SyncManager(
             }
             val app = runCatching { updater.check(force = !quiet) }.getOrNull()
             _state.update { it.copy(regions = rows, appUpdate = app, lastCheck = System.currentTimeMillis()) }
-            buildString {
-                append(if (rows.all { it.pendingBytes == 0L || it.installedVersion == null }) "Tudo em dia." else "Há atualização de dados.")
-                if (app != null) append(" Nova versão do app: ${app.manifest.versionName}.")
-            }
+            UpdateSummary.message(rows, app?.manifest?.versionName)
         }
     }
 
@@ -142,33 +122,7 @@ class SyncManager(
         scope.launch(Dispatchers.IO) { offline.select(uf) }
     }
 
-    /**
-     * Importa os dados de uma pasta escolhida no seletor do sistema (sem servidor e sem ativação): assinatura,
-     * tamanhos e SHA-256 conferidos como no download, troca atômica e manifesto por último ([PackageImport]).
-     */
-    fun importFolder(tree: Uri) {
-        if (_state.value.busy) return
-        launchJob("Importando dados da pasta", foreground = true, cancelMessage = "Importação interrompida. Nada foi alterado.") {
-            val resolver = context.contentResolver
-            runCatching { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            try {
-                val source = TreeImportSource(context, tree)
-                progress(null, "Conferindo a pasta e a assinatura…")
-                val plan = importer.plan(source)
-                val m = plan.manifest
-                importer.import(source, plan, fileProgress(plan.pending))
-                store.activeRegion = m.region
-                offline.reload()
-                updateRow(m.region)
-                if (plan.pending.isEmpty()) "${m.name} (versão ${m.version}) já estava instalada."
-                else "${m.name} importada (versão ${m.version}): ${plan.pending.size} arquivo(s), ${Formats.bytes(plan.pendingBytes)}."
-            } finally {
-                runCatching { resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            }
-        }
-    }
-
-    /** Progresso por arquivo e total (download ou cópia da pasta). */
+    /** Progresso por arquivo e total. */
     private fun fileProgress(pending: List<PackageFile>): (SyncProgress) -> Unit {
         val total = pending.sumOf { it.size }.coerceAtLeast(1)
         var before = 0L
@@ -243,7 +197,7 @@ class SyncManager(
                 } catch (e: NoWifiException) {
                     "Sem Wi-Fi. Atualizações só acontecem no Wi-Fi." to true
                 } catch (e: DeniedException) {
-                    (if (e.status == 401 || e.status == 403) "Aparelho não ativado ou bloqueado. Peça um novo convite." else e.message ?: "Recusado") to true
+                    "Servidor recusou o pedido (${e.status}). Tente de novo mais tarde." to true
                 } catch (e: ManifestRejectedException) {
                     "Dados recusados: assinatura inválida." to true
                 } catch (e: Exception) {

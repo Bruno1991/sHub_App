@@ -7,7 +7,7 @@ import java.io.File
  * Pacotes instalados no armazenamento interno do app:
  *   files/regions/<uf>/manifest.json (+ .sig)   manifesto verificado da versão instalada
  *   files/regions/<uf>/<arquivos do manifesto>
- * Downloads e importações parciais ficam em files/regions/<uf>/.partial/ (mesmo volume → troca atômica por rename).
+ * Downloads parciais ficam em files/regions/<uf>/.partial/ (mesmo volume → troca atômica por rename).
  *
  * [root] e [activePref] separados do Context para os testes rodarem na JVM.
  */

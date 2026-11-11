@@ -20,10 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.SectionCard
 import com.saile.shub.core.designsystem.ShubColors
@@ -50,8 +52,9 @@ enum class Tool { GIS, CAMERA }
 /** Resumo para a tela inicial (vem do SyncManager, sem acoplar os módulos). */
 data class HomeStatus(
     val wifi: Boolean,
-    val enrolled: Boolean,
     val busyTask: String?,
+    /** Hora da última verificação de atualizações (ms), ou null se ainda não verificou. */
+    val lastCheck: Long? = null,
     val updatesAvailable: Boolean,
     /** Versão nova do app conhecida pela última verificação no Wi-Fi. */
     val newAppVersion: String? = null,
@@ -66,7 +69,8 @@ fun HomeScreen(
     appVersion: String,
     onOpen: (Tool) -> Unit,
     onSync: () -> Unit,
-    onImport: () -> Unit,
+    onCheck: () -> Unit,
+    onDownloadUpdate: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -92,18 +96,16 @@ fun HomeScreen(
         }
 
         val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
-        notice?.let { NoticeCard(it, onSync) }
+        notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
 
         if (region == null) {
             SectionCard(title = "Primeiro uso") {
                 Text(
-                    if (status.enrolled) "Baixe os dados da sua região (rede, clientes e mapas) com Wi-Fi. Depois, tudo funciona sem internet."
-                    else "Abra o link de convite neste celular para ativá-lo, ou importe os dados de uma pasta copiada para o celular. " +
-                        "O sFoto já funciona sem ativação.",
+                    "Baixe os dados da sua região (rede, clientes e mapas) com Wi-Fi. Depois, tudo funciona sem internet. " +
+                        "O sFoto já funciona sem os dados.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (status.enrolled) FieldButton("Baixar dados", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.Sync)
-                FieldButton("Importar dados de uma pasta", onImport, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.FolderOpen)
+                FieldButton("Baixar dados", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload)
             }
         } else if (region.missing.isNotEmpty()) {
             SectionCard(title = "Dados incompletos") {
@@ -123,7 +125,11 @@ fun HomeScreen(
         ) { onOpen(Tool.CAMERA) }
 
         SyncRow(status, onSync)
-        if (region != null) FieldButton("Importar dados de uma pasta", onImport, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.FolderOpen)
+        FieldButton(
+            if (status.wifi) "Verificar atualizações" else "Verificar atualizações (precisa de Wi-Fi)",
+            onCheck, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.Refresh,
+            enabled = status.wifi && status.busyTask == null,
+        )
         Spacer(Modifier.height(4.dp))
         region?.manifest?.attribution?.takeIf { it.isNotEmpty() }?.let { attr ->
             Text(
@@ -134,9 +140,12 @@ fun HomeScreen(
     }
 }
 
-/** Aviso de versão: destacado (versão nova conhecida) ou discreto (dados antigos). Tocar abre Atualizações. */
+/**
+ * Aviso de versão: destacado (arquivos mais recentes que os instalados → botão que já baixa) ou discreto
+ * (dados antigos). Tocar no aviso abre Atualizações.
+ */
 @Composable
-private fun NoticeCard(n: VersionNotice, onSync: () -> Unit) {
+private fun NoticeCard(n: VersionNotice, onSync: () -> Unit, onDownload: () -> Unit) {
     if (n.highlighted) {
         Surface(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onSync),
@@ -149,7 +158,7 @@ private fun NoticeCard(n: VersionNotice, onSync: () -> Unit) {
                     Text(n.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ShubColors.Warn)
                 }
                 Text(n.text, style = MaterialTheme.typography.bodyMedium)
-                FieldButton("Abrir Atualizações", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.Sync, color = ShubColors.Warn)
+                FieldButton("Baixar atualização", onDownload, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload, color = ShubColors.Warn)
             }
         }
     } else {
@@ -209,10 +218,10 @@ private fun SyncRow(s: HomeStatus, onSync: () -> Unit) {
                 Text(
                     when {
                         s.busyTask != null -> s.busyTask
-                        !s.enrolled -> "Aparelho não ativado"
                         s.updatesAvailable -> "Há atualização disponível"
                         !s.wifi -> "Sem Wi-Fi · trabalhando offline"
-                        else -> "Em dia"
+                        s.lastCheck != null -> "Em dia · verificado em ${Formats.dateTime(s.lastCheck)}"
+                        else -> "Ainda não verificado"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (s.updatesAvailable || s.busyTask != null) ShubColors.Warn else MaterialTheme.colorScheme.onSurfaceVariant,

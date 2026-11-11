@@ -1,24 +1,12 @@
-// Testes do Worker v4 (Node >= 18): npm test
+// Testes do Worker v5 (Node >= 18): npm test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, sign as nodeSign } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import worker from "../src/worker.js";
 import * as catalog from "../src/catalog.js";
-import { derToP1363 } from "../src/auth.js";
 
-const ADMIN = "a".repeat(48);
 const { privateKey: saKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-
-class KV {
-  constructor() { this.m = new Map(); }
-  async get(k) { return this.m.has(k) ? this.m.get(k) : null; }
-  async put(k, v) { this.m.set(k, v); }
-  async list({ prefix }) { return { keys: [...this.m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; }
-}
-const env = () => ({
-  SHUB_ADMIN_TOKEN: ADMIN, GDRIVE_FOLDER_ID: "rootFolder_123456", GDRIVE_SA_EMAIL: "sa@x",
-  GDRIVE_SA_KEY: saKey.export({ type: "pkcs8", format: "pem" }), SHUB_KV: new KV()
-});
+const env = () => ({ GDRIVE_FOLDER_ID: "rootFolder_123456", GDRIVE_SA_EMAIL: "sa@x", GDRIVE_SA_KEY: saKey.export({ type: "pkcs8", format: "pem" }) });
 
 // Drive simulado
 const MANIFEST = JSON.stringify({ region: "RO", name: "Rondônia", version: "1", files: [{ name: "rede_ro.sqlite", size: 4, sha256: "x" }] });
@@ -37,137 +25,92 @@ const FILES = {
   ]
 };
 const CONTENT = { manRO_12345678: MANIFEST, sigRO_12345678: "SIG-RO", appMan_12345678: '{"versionCode":20}', appSig_12345678: "SIG-APP", redeRO_1234567: "data", apkFile_1234567: "apk" };
-globalThis.fetch = async (url) => {
+const seenRanges = [];
+globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.startsWith("https://oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }));
   const list = u.match(/files\?.*q=%27([^%]+)%27/);
   if (list) return new Response(JSON.stringify({ files: FILES[decodeURIComponent(list[1])] || [] }));
   const media = u.match(/files\/([^?]+)\?alt=media/);
-  if (media && CONTENT[media[1]] !== undefined) return new Response(CONTENT[media[1]], { status: 200 });
+  if (media && CONTENT[media[1]] !== undefined) {
+    const range = init.headers?.get?.("Range");
+    if (range) {
+      seenRanges.push(range);
+      return new Response(CONTENT[media[1]].slice(2), { status: 206, headers: { "Content-Range": "bytes 2-3/4" } });
+    }
+    return new Response(CONTENT[media[1]], { status: 200 });
+  }
   return new Response("x", { status: 404 });
 };
 
-const call = (e, path, init = {}) => worker.fetch(new Request(`https://w.example${path}`, init), e, { waitUntil() {} });
-const sha = (b) => createHash("sha256").update(b).digest("hex");
-
-function keys() {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  return { spki: publicKey.export({ type: "spki", format: "der" }).toString("base64"), sign: (m) => nodeSign("sha256", Buffer.from(m), privateKey).toString("base64") };
-}
-async function invite(e) {
-  const r = await call(e, "/admin/invites", { method: "POST", headers: { Authorization: `Bearer ${ADMIN}` }, body: "{}" });
-  return (await r.json()).code;
-}
-async function enroll(e, code, k, ts = Date.now()) {
-  return call(e, "/enroll", { method: "POST", body: JSON.stringify({ invite: code, publicKey: k.spki, timestamp: String(ts), proof: k.sign(`enroll\n${code}\n${ts}`), model: "SM-A235M" }) });
-}
-async function device(e) {
-  const k = keys();
-  const { deviceId } = await (await enroll(e, await invite(e), k)).json();
-  return { k, id: deviceId };
-}
-function signed(d, method, path, body = "", ts = Date.now()) {
-  return { "X-Device-Id": d.id, "X-Timestamp": String(ts), "X-Signature": d.k.sign(`${method}\n${path}\n${ts}\n${d.id}\n${sha(body)}`) };
-}
+const call = (path, init = {}, e = env()) => worker.fetch(new Request(`https://w.example${path}`, init), e);
 
 test.beforeEach(() => catalog._reset());
 
 test("health não expõe nada", async () => {
-  assert.deepEqual(await (await call(env(), "/health")).json(), { service: "sHub", status: "ok" });
+  assert.deepEqual(await (await call("/health")).json(), { service: "sHub", status: "ok" });
 });
 
-test("rotas de dados exigem aparelho", async () => {
-  const e = env();
-  for (const p of ["/regions", "/regions/ro", "/app", "/download/redeRO_1234567"]) assert.equal((await call(e, p)).status, 401, p);
-});
-
-test("convite: página abre o app e vale uma vez", async () => {
-  const e = env();
-  const code = await invite(e);
-  assert.match(await (await call(e, `/i/${code}`)).text(), /intent:\/\/enroll\?code=.*package=com\.saile\.shub/);
-  assert.equal((await enroll(e, code, keys())).status, 201);
-  assert.equal((await enroll(e, code, keys())).status, 403);
-});
-
-test("cadastro recusa prova de outra chave e relógio fora", async () => {
-  const e = env();
-  const code = await invite(e);
-  const k = keys(), other = keys(), ts = Date.now();
-  const r = await call(e, "/enroll", { method: "POST", body: JSON.stringify({ invite: code, publicKey: k.spki, timestamp: String(ts), proof: other.sign(`enroll\n${code}\n${ts}`) }) });
-  assert.equal(r.status, 400);
-  assert.equal((await enroll(e, code, k, Date.now() - 600_000)).status, 400);
-});
-
-test("regiões e manifesto assinado repassados sem alteração; legado não aparece", async () => {
-  const e = env();
-  const d = await device(e);
-  const list = await (await call(e, "/regions", { headers: signed(d, "GET", "/regions") })).json();
+test("dados abertos sem ativação: regiões e manifesto assinado repassados sem alteração; legado não aparece", async () => {
+  const list = await (await call("/regions")).json();
   assert.deepEqual(list.regions, [{ uf: "RO", name: "Rondônia", version: "1", size: 4 }]);
-  const r = await (await call(e, "/regions/ro", { headers: signed(d, "GET", "/regions/ro") })).json();
+  const r = await (await call("/regions/ro")).json();
   assert.equal(Buffer.from(r.manifest, "base64").toString(), MANIFEST, "bytes exatos do manifesto");
   assert.equal(r.signature, "SIG-RO");
   assert.deepEqual(r.links, { "rede_ro.sqlite": "/download/redeRO_1234567" });
+  assert.equal((await call("/regions/mt")).status, 404);
 });
 
-test("download só de arquivos dos manifestos (sem IDOR)", async () => {
-  const e = env();
-  const d = await device(e);
-  await call(e, "/regions", { headers: signed(d, "GET", "/regions") });
-  assert.equal((await call(e, "/download/redeRO_1234567", { headers: signed(d, "GET", "/download/redeRO_1234567") })).status, 200);
-  assert.equal((await call(e, "/download/legacyMb_12345", { headers: signed(d, "GET", "/download/legacyMb_12345") })).status, 404);
-  assert.equal((await call(e, "/download/apkFile_1234567", { headers: signed(d, "GET", "/download/apkFile_1234567") })).status, 200);
+test("download só de arquivos dos manifestos (sem IDOR), com Range", async () => {
+  assert.equal((await call("/download/redeRO_1234567")).status, 200);
+  assert.equal((await call("/download/legacyMb_12345")).status, 404);
+  assert.equal((await call("/download/apkFile_1234567")).status, 200);
+  const part = await call("/download/redeRO_1234567", { headers: { Range: "bytes=2-" } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get("Content-Range"), "bytes 2-3/4");
+  assert.equal(await part.text(), "ta");
+  assert.deepEqual(seenRanges, ["bytes=2-"]);
 });
 
 test("app: manifesto assinado do APK", async () => {
-  const e = env();
-  const d = await device(e);
-  const a = await (await call(e, "/app", { headers: signed(d, "GET", "/app") })).json();
+  const a = await (await call("/app")).json();
   assert.equal(Buffer.from(a.manifest, "base64").toString(), '{"versionCode":20}');
   assert.equal(a.signature, "SIG-APP");
   assert.equal(a.link, "/download/apkFile_1234567");
 });
 
-test("assinatura: caminho, chave, tempo e corpo adulterados são recusados", async () => {
-  const e = env();
-  const d = await device(e);
-  assert.equal((await call(e, "/regions?force=1", { headers: signed(d, "GET", "/regions") })).status, 401);
-  assert.equal((await call(e, "/regions", { headers: signed({ ...d, k: keys() }, "GET", "/regions") })).status, 401);
-  assert.equal((await call(e, "/regions", { headers: signed(d, "GET", "/regions", "", Date.now() - 600_000) })).status, 401);
-  const body = JSON.stringify({ records: [{ uuid: "0123456789abcdef", type: "anomaly" }] });
-  const h = signed(d, "POST", "/upload", body);
-  assert.equal((await call(e, "/upload", { method: "POST", headers: h, body: body.replace("anomaly", "outro") })).status, 401);
+test("rotas removidas do v4 e métodos de escrita são recusados", async () => {
+  for (const p of ["/i/abcdefghijklmnop", "/admin/devices", "/enroll"]) assert.equal((await call(p)).status, 404, p);
+  assert.equal((await call("/enroll", { method: "POST", body: "{}" })).status, 405);
+  assert.equal((await call("/upload", { method: "POST", body: "{}" })).status, 405);
 });
 
-test("upload guarda registros de campo e admin lista", async () => {
-  const e = env();
-  const d = await device(e);
-  const body = JSON.stringify({ records: [{ uuid: "0123456789abcdef", type: "anomaly", data: { code: "CFRM0188" } }] });
-  const r = await call(e, "/upload", { method: "POST", headers: signed(d, "POST", "/upload", body), body });
-  assert.equal(r.status, 201);
-  assert.deepEqual((await r.json()).uuids, ["0123456789abcdef"]);
-  const bad = JSON.stringify({ records: [{ type: "x" }] });
-  assert.equal((await call(e, "/upload", { method: "POST", headers: signed(d, "POST", "/upload", bad), body: bad })).status, 400);
-  const f = await (await call(e, "/admin/field", { headers: { Authorization: `Bearer ${ADMIN}` } })).json();
-  assert.equal(f.batches.length, 1);
-  assert.equal(f.batches[0].records[0].data.code, "CFRM0188");
+test("sem pasta configurada responde 503", async () => {
+  assert.equal((await call("/regions", {}, { ...env(), GDRIVE_FOLDER_ID: "" })).status, 503);
 });
 
-test("bloqueio e restauração de aparelho", async () => {
-  const e = env();
-  const d = await device(e);
-  const adm = { method: "POST", headers: { Authorization: `Bearer ${ADMIN}` } };
-  await call(e, `/admin/devices/${d.id}/revoke`, adm);
-  assert.equal((await call(e, "/regions", { headers: signed(d, "GET", "/regions") })).status, 403);
-  await call(e, `/admin/devices/${d.id}/restore`, adm);
-  assert.equal((await call(e, "/regions", { headers: signed(d, "GET", "/regions") })).status, 200);
-  const list = await (await call(e, "/admin/devices", { headers: { Authorization: `Bearer ${ADMIN}` } })).json();
-  assert.equal(list.devices[0].publicKey, undefined);
-});
-
-test("admin exige token e DER→P1363", async () => {
-  assert.equal((await call(env(), "/admin/devices")).status, 401);
-  const der = Uint8Array.from([0x30, 0x45, 0x02, 0x21, 0x00, ...new Array(32).fill(1), 0x02, 0x20, ...new Array(32).fill(2)]);
-  const raw = derToP1363(der);
-  assert.equal(raw.length, 64);
-  assert.equal(raw[0], 1);
+test("catálogo vem do cache compartilhado sem reler o Drive; force relê", async () => {
+  const store = new Map();
+  globalThis.caches = { default: {
+    async match(k) { const v = store.get(k); return v ? new Response(v) : undefined; },
+    async put(k, res) { store.set(k, await res.text()); }
+  } };
+  const realFetch = globalThis.fetch;
+  let driveCalls = 0;
+  globalThis.fetch = async (url, init) => { if (String(url).includes("googleapis.com/drive")) driveCalls++; return realFetch(url, init); };
+  try {
+    assert.equal((await call("/regions")).status, 200);
+    const first = driveCalls;
+    assert.ok(first > 0);
+    catalog._reset(); // outro isolate: memória vazia, cache do data center preenchido
+    const r = await (await call("/regions/ro")).json();
+    assert.deepEqual(r.links, { "rede_ro.sqlite": "/download/redeRO_1234567" });
+    assert.equal((await call("/download/apkFile_1234567")).status, 200);
+    assert.equal(driveCalls, first + 1, "só o download foi ao Drive");
+    await call("/regions?force=1");
+    assert.ok(driveCalls > first + 1, "force relê o Drive");
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.caches;
+  }
 });

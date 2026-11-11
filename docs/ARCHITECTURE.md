@@ -5,10 +5,10 @@
 ```text
 :app                 Application (DI manual), MainActivity, navegação, BuildConfig a partir do .env
 :feature:home        hub: prontidão offline, atalhos das ferramentas
-:feature:sync        SyncManager, SyncService (foreground dataSync), ativação, atualização do app
+:feature:sync        SyncManager, SyncService (foreground dataSync), verificação e download de atualizações
 :feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime, ícones SVG do sGis original)
 :feature:camera      sFoto (CameraX + OverlayEffect: carimbo na prévia, foto e vídeo; galeria)
-:data:device         identidade (Android Keystore), HTTP só no Wi-Fi, GPS e bússola
+:data:device         HTTP só no Wi-Fi, GPS e bússola
 :data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
 :core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
 :core:common         formatação pt-BR (JVM puro)
@@ -57,9 +57,11 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 4. Só então renomeia todos para o lugar e grava o manifesto **por último**. Uma interrupção nunca deixa a região meio trocada.
 5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
 
-**Importação por pasta** (sem servidor e sem ativação): `PackageImport` lê a pasta escolhida no seletor do sistema
-(SAF), confere a assinatura do `manifest_<uf>.json`, a presença e o tamanho de cada arquivo, copia para `.partial/`
-calculando o SHA-256 no caminho e instala com o mesmo `RegionStore.install` do download (manifesto por último).
+Sem ativação desde o 2.2.0 / Worker v5 (fase de testes): as rotas de leitura do Worker são abertas e o app não assina
+as requisições. "Verificar atualizações" (Home e Atualizações) consulta `/regions` e `/app` com `force=1`; se o
+servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Baixar atualização**, que já inicia o
+download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
+removida: dados só chegam pelo download.
 
 O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`), via `Network.openConnection`.
 Dados móveis e hotspot nunca são usados. Downloads longos rodam no `SyncService` (foreground `dataSync`).

@@ -1,9 +1,9 @@
 {
   "name": "shub-sync-worker",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
   "type": "module",
-  "description": "sHub: distribuição segura de pacotes offline (Drive privado → app) e coleta de registros de campo",
+  "description": "sHub: distribuição de pacotes offline e do APK (Drive privado → app), sem ativação na fase de testes",
   "scripts": {
     "test": "node --test test/worker.test.mjs",
     "deploy": "wrangler deploy"
