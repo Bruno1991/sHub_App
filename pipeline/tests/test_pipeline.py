@@ -316,3 +316,196 @@ def test_indice_de_areas_so_com_arquivos_completos():
     idx = json.loads(areas.render_index([ok, incompleto, sem_manifesto]))
     assert [a["id"] for a in idx["areas"]] == ["cacoal"]
     assert idx["areas"][0]["links"] == {"a.sqlite": "ID_A_123456", "b.pmtiles": "ID_B_123456"}
+
+
+# ---------- publicação no Drive (Drive simulado) ----------
+
+class FakeDrive:
+    """Drive em memória: arquivos com ID, nome, pasta, conteúdo; registra cada operação."""
+    FOLDER = "application/vnd.google-apps.folder"
+
+    def __init__(self):
+        self.files: dict[str, dict] = {}
+        self.ops: list[tuple] = []
+        self._n = 0
+
+    def _new(self, name, parent, data=b"", mime="application/octet-stream"):
+        self._n += 1
+        fid = f"ID{self._n:010d}"
+        self.files[fid] = {"name": name, "parent": parent, "data": data, "mime": mime, "trashed": False}
+        return fid
+
+    def list(self, folder_id):
+        import hashlib
+        from shub_pipeline.drive import DriveFile
+        return [DriveFile(i, f["name"], len(f["data"]), hashlib.md5(f["data"]).hexdigest(), f["mime"])
+                for i, f in self.files.items() if f["parent"] == folder_id and not f["trashed"]]
+
+    def folder(self, name, parent="root", create=False):
+        for i, f in self.files.items():
+            if f["parent"] == parent and f["name"] == name and f["mime"] == self.FOLDER:
+                return i
+        return self._new(name, parent, mime=self.FOLDER) if create else None
+
+    def upload(self, path, folder_id, name=None, content_type="", new=False, **_):
+        name = name or path.name
+        data = path.read_bytes()
+        cur = None if new else next((f for f in self.list(folder_id) if f.name == name), None)
+        if cur:
+            self.files[cur.id]["data"] = data
+            self.ops.append(("patch", name))
+            return cur.id
+        self.ops.append(("post", name))
+        return self._new(name, folder_id, data)
+
+    from shub_pipeline.drive import Drive as _Drive
+    upload_text = _Drive.upload_text  # o mesmo do Drive real (só depende de self.upload)
+
+    def update(self, fid, name=None, **_):
+        self.ops.append(("rename", self.files[fid]["name"], name))
+        self.files[fid]["name"] = name
+
+    def trash(self, fid):
+        self.ops.append(("trash", self.files[fid]["name"]))
+        self.files[fid]["trashed"] = True
+
+    def read_bytes(self, fid):
+        return self.files[fid]["data"]
+
+
+def test_publicacao_nunca_troca_conteudo_de_id_publicado(tmp_path):
+    from shub_pipeline import publish
+    d = FakeDrive()
+    folder = d.folder("ro", create=True)
+    big = tmp_path / "rede_ro.sqlite"
+    big.write_bytes(b"v1")
+    publish.publish_files(d, folder, [big], log=lambda t: None)
+    v1_id = next(f.id for f in d.list(folder) if f.name == "rede_ro.sqlite")
+    # nova versão: o ID antigo continua com o conteúdo antigo (vira .old), o novo nome aponta para outro ID
+    big.write_bytes(b"v2")
+    mark = len(d.ops)
+    ids = publish.publish_files(d, folder, [big], log=lambda t: None)
+    names = {f.name: f.id for f in d.list(folder)}
+    assert ids == {"rede_ro.sqlite": names["rede_ro.sqlite"]}
+    assert d.files[v1_id]["data"] == b"v1" and names["rede_ro.sqlite.old"] == v1_id
+    assert names["rede_ro.sqlite"] != v1_id and d.files[names["rede_ro.sqlite"]]["data"] == b"v2"
+    assert not any(op[0] == "patch" and op[1] == "rede_ro.sqlite" for op in d.ops), "arquivo grande nunca no mesmo ID"
+    # a troca de nomes só acontece depois de tudo subir
+    first_rename = next(i for i, op in enumerate(d.ops) if i >= mark and op[0] == "rename")
+    assert all(op[0] != "post" for op in d.ops[first_rename:])
+    # sem mudança: nada sobe; a próxima publicação manda o .old para a lixeira
+    mark = len(d.ops)
+    assert publish.publish_files(d, folder, [big], log=lambda t: None) == {"rede_ro.sqlite": names["rede_ro.sqlite"]}
+    assert not any(op[0] == "post" for op in d.ops[mark:]), "sem mudança, nada sobe"
+    assert "rede_ro.sqlite.old" not in {f.name for f in d.list(folder)}
+    assert d.files[v1_id]["trashed"]
+
+
+def test_publica_area_e_indice_com_ids_novos(tmp_path):
+    import base64
+    from shub_pipeline import publish
+    d = FakeDrive()
+    uf_folder = d.folder("ro", create=True)
+    out = tmp_path / "cacoal"
+    out.mkdir()
+    (out / "enderecos_ro_cacoal.sqlite").write_bytes(b"end")
+    m = {"area": "cacoal", "code": "1100049", "name": "Cacoal", "version": "1", "createdAt": "x", "attribution": [],
+         "files": [{"kind": "addresses", "name": "enderecos_ro_cacoal.sqlite", "size": 3, "sha256": "s"}]}
+    (out / "manifest_ro_cacoal.json").write_text(json.dumps(m))
+    (out / "manifest_ro_cacoal.json.sig").write_text("SIG")
+    e = publish.publish_area(d, "ro", uf_folder, m, out, log=lambda t: None)
+    publish.write_index(d, "ro", uf_folder, [e], log=lambda t: None)
+    publish.write_readme(d, "ro", uf_folder, [e], log=lambda t: None)
+    assert publish.published_areas(d, "ro", uf_folder) == [e], "o índice publicado é relido numa leitura só"
+    idx_file = next(f for f in d.list(uf_folder) if f.name == "areas_ro.json")
+    idx = json.loads(d.read_bytes(idx_file.id))
+    a = idx["areas"][0]
+    assert a["id"] == "cacoal" and a["signature"] == "SIG" and json.loads(base64.b64decode(a["manifest"])) == m
+    assert d.files[a["links"]["enderecos_ro_cacoal.sqlite"]]["data"] == b"end"
+    readme = d.read_bytes(next(f for f in d.list(uf_folder) if f.name == "README.md").id).decode()
+    assert "`cacoal/` | Cacoal | 1" in readme and "areas_ro.json" in readme
+
+
+def test_manifesto_validado_antes_de_assinar(tmp_path):
+    f = tmp_path / "enderecos_ro_x.sqlite"
+    f.write_bytes(b"a")
+    area = {"uf": "RO", "id": "x", "code": "1100049", "name": "X", "bounds": [0, 0, 1, 1], "center": [0.5, 0.5, 11]}
+    assert manifest.build_area(area, [("addresses", f)], "1")["code"] == "1100049"
+    with pytest.raises(ValueError, match="código inválidos"):
+        manifest.build_area({**area, "code": "11"}, [("addresses", f)], "1")
+    with pytest.raises(ValueError, match="repetido"):
+        manifest.build_area(area, [("addresses", f), ("addresses", f)], "1")
+    with pytest.raises(ValueError, match="bounds"):
+        manifest.validate(manifest.build({**area, "bounds": [0, 0, 1]}, [("addresses", f)], "1"))
+
+
+def _fake_upload_session(monkeypatch, responses):
+    """Drive.upload com a sessão resumível simulada: cada PUT consome a próxima resposta da lista."""
+    import io
+    import urllib.error
+    from shub_pipeline import drive as D
+
+    class Ctx(io.BytesIO):
+        headers = {"Location": "https://upload/sessao"}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    sent = []
+    monkeypatch.setattr(D.Drive, "_req", lambda self, *a, **k: Ctx())
+    monkeypatch.setattr(D.time, "sleep", lambda s: None)
+
+    def urlopen(req, timeout=0):
+        sent.append(req.headers.get("Content-range"))
+        kind, value = responses.pop(0)
+        if kind == "308":
+            raise urllib.error.HTTPError(req.full_url, 308, "", {"Range": value} if value else {}, None)
+        if kind == "net":
+            raise urllib.error.URLError("caiu")
+        return Ctx(json.dumps({"id": value}).encode())
+    monkeypatch.setattr(D.urllib.request, "urlopen", urlopen)
+    return D.Drive(token="t"), sent
+
+
+def test_upload_retoma_depois_de_queda(monkeypatch, tmp_path):
+    f = tmp_path / "a.bin"
+    f.write_bytes(b"0123456789abcdefghij")
+    d, sent = _fake_upload_session(monkeypatch, [("308", "bytes=0-9"), ("net", None), ("308", "bytes=0-9"), ("200", "NOVO_ID_123")])
+    assert d.upload(f, "pasta", new=True, chunk=10) == "NOVO_ID_123"
+    assert sent == ["bytes 0-9/20", "bytes 10-19/20", "bytes */20", "bytes 10-19/20"], "pergunta quanto chegou e continua dali"
+
+
+def test_upload_sem_avanco_desiste_e_arquivo_vazio(monkeypatch, tmp_path):
+    from shub_pipeline import drive as D
+    f = tmp_path / "a.bin"
+    f.write_bytes(b"0123456789")
+    d, _ = _fake_upload_session(monkeypatch, [("308", None)] * 20)
+    with pytest.raises(RuntimeError, match="falhou"):
+        d.upload(f, "pasta", new=True, chunk=10)
+    vazio = tmp_path / "vazio.bin"
+    vazio.write_bytes(b"")
+    d, sent = _fake_upload_session(monkeypatch, [("200", "ID_VAZIO_123")])
+    assert d.upload(vazio, "pasta", new=True) == "ID_VAZIO_123" and sent == ["bytes */0"]
+    assert D.RETRIES >= 1
+
+
+def test_validacao_de_nome_igual_a_do_app(tmp_path):
+    for bad in ("a--b.sqlite", "x-.pmtiles", "padrao_ro_2026.11.pmtiles", "../x.sqlite", "A.sqlite"):
+        f = tmp_path / "ok.sqlite"
+        f.write_bytes(b"a")
+        m = manifest.build({"uf": "RO", "name": "R", "bounds": [0, 0, 1, 1], "center": [0, 0, 6]}, [("network", f)], "1")
+        m["files"][0]["name"] = bad
+        with pytest.raises(ValueError, match="nome inválido"):
+            manifest.validate(m)
+
+
+def test_satelite_empacotado_de_origem_sem_licenca_tambem_e_recusado(tmp_path):
+    import build_area
+    from shapely.geometry import box
+    state = tmp_path / "enderecos_xx.sqlite"
+    _state_db(state)
+    out = tmp_path / "out"
+    (out / "teste").mkdir(parents=True)
+    (out / "teste" / "satelite-outro_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles")
+    with pytest.raises(SystemExit, match="sem licença conferida"):
+        build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
+                             manifest.load_or_create_key(tmp_path / "k.pem"))

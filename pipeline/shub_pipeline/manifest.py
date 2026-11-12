@@ -21,9 +21,29 @@ from ecdsa.util import sigdecode_der, sigencode_der
 from .drive import sha256
 
 DEFAULT_KEY = Path(r"C:\dev\.secrets\shub-manifest-signing.pem")
+APP_PUBLIC_KEY = Path(__file__).resolve().parents[2] / "config" / "manifest_public_key.txt"
+
+
+class SigningKeyError(RuntimeError):
+    pass
+
+
+def load_signing_key(path: Path = DEFAULT_KEY, public: Path = APP_PUBLIC_KEY) -> SigningKey:
+    """Chave de PUBLICAÇÃO: precisa existir e ser o par da chave pública embutida no app.
+
+    Nunca cria chave nova: um manifesto assinado com outra chave seria recusado por todos os apps, inclusive a
+    atualização do app (sem conserto pela própria atualização).
+    """
+    if not path.exists():
+        raise SigningKeyError(f"chave de assinatura ausente: {path} (restaure o backup; NÃO gere outra)")
+    sk = SigningKey.from_pem(path.read_text())
+    if public_key_b64(sk) != public.read_text().strip():
+        raise SigningKeyError(f"{path} não corresponde à chave pública do app ({public}); publicação abortada")
+    return sk
 
 
 def load_or_create_key(path: Path = DEFAULT_KEY) -> SigningKey:
+    """Só para testes e para a criação inicial do projeto. Para publicar, use load_signing_key()."""
     if path.exists():
         return SigningKey.from_pem(path.read_text())
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +81,27 @@ def build(region: dict, files: list[tuple[str, Path]], version: str | None = Non
     }
 
 
+def validate(m: dict) -> dict:
+    """Mesmas regras do Manifest.parse do app: nomes únicos e seguros, tamanhos ≥ 0, bounds com 4 números, center com
+    2+, área com slug e código IBGE de 7 dígitos. Falha aqui na publicação em vez de o pacote sumir no aparelho."""
+    import re
+
+    names = [f["name"] for f in m["files"]]
+    problems = []
+    if len(names) != len(set(names)):
+        problems.append("nome de arquivo repetido")
+    # mesma regex do Manifest.kt (NAME): contrato Python ↔ Kotlin
+    problems += [f"nome inválido: {n}" for n in names if not re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*\.(sqlite|pmtiles)", n)]
+    problems += [f"tamanho negativo: {f['name']}" for f in m["files"] if f["size"] < 0]
+    if len(m["bounds"]) != 4 or len(m["center"]) < 2:
+        problems.append("bounds/center malformados")
+    if "area" in m and (not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", m["area"]) or not re.fullmatch(r"\d{7}", m.get("code", ""))):
+        problems.append(f"área/código inválidos: {m.get('area')}/{m.get('code')}")
+    if problems:
+        raise ValueError("manifesto inválido: " + "; ".join(problems))
+    return m
+
+
 def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
     """Manifesto de um município (shub_pipeline/areas.py), mesma chave e mesmo formato canônico do da região.
 
@@ -70,7 +111,7 @@ def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = 
                "attribution": area.get("attribution", [])}, files, version)
     m["area"] = area["id"]
     m["code"] = str(area["code"])
-    return m
+    return validate(m)
 
 
 def canonical(manifest: dict) -> bytes:

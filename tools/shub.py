@@ -63,6 +63,7 @@ def get(path: str) -> dict:
 def publish_app(apk: Path) -> None:
     import zipfile
     from shub_pipeline import manifest
+    from shub_pipeline.common import DATA_ROOT
     from shub_pipeline.drive import ROOT_FOLDER_ID, Drive, sha256
     # versionCode/versionName via aapt (build-tools do SDK)
     sdk = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "build-tools"
@@ -74,8 +75,8 @@ def publish_app(apk: Path) -> None:
     zipfile.ZipFile(apk).testzip()
     body_obj = {"package": m.group(1), "versionCode": int(m.group(2)), "versionName": m.group(3),
                 "size": apk.stat().st_size, "sha256": sha256(apk)}
-    body, sig = manifest.sign(body_obj, manifest.load_or_create_key())
-    out = REPO / ".data" / "app"
+    body, sig = manifest.sign(body_obj, manifest.load_signing_key())
+    out = DATA_ROOT / "app"
     out.mkdir(parents=True, exist_ok=True)
     (out / "app_manifest.json").write_bytes(body)
     (out / "app_manifest.json.sig").write_text(sig)

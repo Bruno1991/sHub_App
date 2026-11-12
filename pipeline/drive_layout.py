@@ -15,24 +15,14 @@ Nunca apaga nada e não toca nos arquivos do manifesto (renomear/mover mantém o
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 
-import build_region
-from shub_pipeline import layout
-from shub_pipeline.drive import API, FOLDER_MIME, ROOT_FOLDER_ID, Drive, DriveFile
+from shub_pipeline import layout, publish
+from shub_pipeline.drive import FOLDER_MIME, ROOT_FOLDER_ID, Drive
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
-
-def read_json(d: Drive, f: DriveFile) -> dict | None:
-    try:
-        with d._req(f"{API}/files/{f.id}?alt=media&supportsAllDrives=true") as r:
-            return json.loads(r.read())
-    except Exception:  # noqa: BLE001 — manifesto ilegível: a pasta é tratada como sem dados
-        return None
 
 
 def main() -> int:
@@ -57,11 +47,9 @@ def main() -> int:
     for folder in sorted((f for f in top if f.mime == FOLDER_MIME and re.fullmatch(r"[a-z]{2}", f.name)), key=lambda f: f.name):
         uf = folder.name
         files = d.list(folder.id)
-        man_file = next((f for f in files if f.name == f"manifest_{uf}.json"), None)
-        manifest = read_json(d, man_file) if man_file else None
+        manifest = publish.read_manifest(d, folder.id, f"manifest_{uf}.json")
         regions[uf] = manifest["version"] if manifest else None
-        delivered = {f["name"] for f in (manifest or {}).get("files", [])}
-        delivered |= {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, layout.FONTES, f"areas_{uf}.json"}
+        delivered = publish.delivered_names(uf, manifest)
         renames = {**layout.legacy_renames(uf), **extra_renames.get(uf, {})}
 
         fontes = next((f for f in files if f.mime == FOLDER_MIME and f.name == layout.FONTES), None)
@@ -73,7 +61,7 @@ def main() -> int:
 
         moved: list[layout.Entry] = []
         for f in files:
-            if f.name in delivered or f.mime == FOLDER_MIME:
+            if f.name in delivered or f.mime == FOLDER_MIME or publish.is_transient(f.name):
                 continue
             new = renames.get(f.name, f.name)
             flag = "" if layout.is_standard_name(new) else "  [nome fora do padrão: use --rename]"
@@ -98,10 +86,9 @@ def main() -> int:
         print(f"{act}{uf}/README.md e {uf}/fontes/README.md ({len([e for e in entries if e.name != layout.README])} fonte(s))")
         if a.apply:
             d.upload_text(layout.render_fontes(uf, entries), fontes_id, layout.README)
-            build_region.publish_index_and_readme(d, uf, folder.id, manifest, {f["name"] for f in (manifest or {}).get("files", [])})
+            publish.write_index_and_readme(d, uf, folder.id, manifest)
 
-    am = next((f for f in top if f.name == "app_manifest.json"), None)
-    app = read_json(d, am) if am else None
+    app = publish.read_manifest(d, ROOT_FOLDER_ID, "app_manifest.json")
     print(f"{act}README.md da raiz ({sum(1 for v in regions.values() if v)} UF com dados, app {app and app.get('versionName')})")
     if a.apply:
         d.upload_text(layout.render_root(regions, app and app.get("versionName")), ROOT_FOLDER_ID, layout.README)

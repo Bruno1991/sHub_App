@@ -17,6 +17,8 @@ import unicodedata
 from pathlib import Path
 
 SCHEMA_VERSION = 1
+DATA_ROOT = Path(__file__).resolve().parents[2] / ".data"   # sources/, work/, packages/ (fora do git)
+WORK = DATA_ROOT / "work"                                      # intermediários (ex.: enderecos_<uf>.sqlite)
 E6 = 1_000_000
 
 

@@ -19,6 +19,8 @@ GCLOUD = r"C:\google-cloud-sdk\bin\gcloud.cmd"
 API = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+RETRIES = 6         # tentativas seguidas em falha de rede (download e upload)
+BACKOFF_S = 3       # espera = BACKOFF_S × tentativa
 
 
 @dataclass
@@ -74,7 +76,7 @@ class Drive:
         if dest.exists() and dest.stat().st_size == f.size and md5(dest) == f.md5:
             return dest
         part = dest.with_suffix(dest.suffix + ".part")
-        for attempt in range(1, 7):
+        for attempt in range(1, RETRIES + 1):
             have = part.stat().st_size if part.exists() else 0
             try:
                 with self._req(f"{API}/files/{f.id}?alt=media&supportsAllDrives=true",
@@ -84,7 +86,7 @@ class Drive:
                 break
             except (urllib.error.URLError, TimeoutError) as e:
                 print(f"  retry {attempt}: {e}", flush=True)
-                time.sleep(3 * attempt)
+                time.sleep(BACKOFF_S * attempt)
         if f.md5 and md5(part) != f.md5:
             part.unlink()
             raise RuntimeError(f"MD5 divergente em {f.name}")
@@ -118,9 +120,11 @@ class Drive:
             return self.upload(p, folder_id, name, content_type=content_type)
 
     def upload(self, path: Path, folder_id: str, name: str | None = None, chunk: int = 32 << 20,
-               content_type: str = "application/octet-stream") -> str:
+               content_type: str = "application/octet-stream", new: bool = False) -> str:
+        """Envio resumível. Por padrão substitui o arquivo de mesmo nome (mesmo ID; só para arquivos pequenos, como
+        manifestos e README). Com new=True cria sempre um arquivo novo (ID novo): ver publish.publish_files."""
         name = name or path.name
-        existing = next((f for f in self.list(folder_id) if f.name == name and f.mime != FOLDER_MIME), None)
+        existing = None if new else next((f for f in self.list(folder_id) if f.name == name and f.mime != FOLDER_MIME), None)
         if existing and existing.md5 == md5(path):
             return existing.id
         size = path.stat().st_size
@@ -131,21 +135,47 @@ class Drive:
             "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": str(size),
             "X-Upload-Content-Type": content_type}) as r:
             session = r.headers["Location"]
-        sent = 0
+        sent, failures, probe = 0, 0, False
         with open(path, "rb") as fh:
-            while sent < size:
-                data = fh.read(chunk)
-                end = sent + len(data) - 1
+            while True:
+                # depois de uma falha (ou com tudo enviado), a volta seguinte só pergunta quanto chegou ("bytes */N")
+                data = b"" if probe or sent >= size else (fh.seek(sent), fh.read(chunk))[1]
+                rng = f"bytes {sent}-{sent + len(data) - 1}/{size}" if data else f"bytes */{size}"
                 req = urllib.request.Request(session, data=data, method="PUT",
-                                             headers={"Content-Length": str(len(data)), "Content-Range": f"bytes {sent}-{end}/{size}"})
+                                             headers={"Content-Length": str(len(data)), "Content-Range": rng})
                 try:
                     with urllib.request.urlopen(req, timeout=600) as r:
-                        return json.loads(r.read() or b"{}").get("id", existing.id if existing else "")
+                        file_id = json.loads(r.read() or b"{}").get("id") or (existing.id if existing else "")
+                    if not file_id:
+                        raise RuntimeError(f"o Drive não devolveu o ID de {name}")
+                    return file_id
                 except urllib.error.HTTPError as e:
-                    if e.code != 308:
+                    if e.code == 308:  # aceito em parte: o Drive diz até onde gravou
+                        received = self._received(e.headers.get("Range"))
+                        if probe:  # resposta à pergunta: retoma dali (só avanço real zera as falhas)
+                            sent, probe = received, False
+                            continue
+                        if received > sent:
+                            sent, failures = received, 0
+                            continue
+                        err: Exception = RuntimeError("o Drive não avançou")
+                    elif e.code < 500:
                         raise
-                sent = end + 1
-        return existing.id if existing else ""
+                    else:
+                        err = e
+                except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                    err = e
+                failures += 1  # falha de rede, 5xx ou sem avanço: espera e pergunta ao Drive quanto chegou
+                if failures > RETRIES:
+                    raise RuntimeError(f"upload de {name} falhou {failures} vezes seguidas") from err
+                time.sleep(BACKOFF_S * failures)
+                probe = True
+
+    @staticmethod
+    def _received(range_header: str | None) -> int:
+        """Header Range de um 308 ("bytes=0-N") → próximo byte a enviar; sem o header, nada foi gravado."""
+        return int(range_header.rsplit("-", 1)[1]) + 1 if range_header else 0
+
 
 
 def md5(path: Path) -> str:

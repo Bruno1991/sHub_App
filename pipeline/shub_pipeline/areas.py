@@ -28,6 +28,12 @@ from shapely.prepared import prep
 from . import addresses
 from .common import decode_parts, normalize
 
+CBERS_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
+OSM_ATTRIBUTION = "© OpenStreetMap (ODbL) · Protomaps"
+# origem do satélite (campo <origem> do nome satelite-<origem>_...) → atribuição exigida pela licença.
+# Origem fora desta lista não é empacotada: só entra imagem com licença conferida (s_Mosaic_Sat/docs/LICENSING.md).
+SATELLITE_ORIGINS = {"cbers4a": CBERS_ATTRIBUTION}
+
 # ~110 m: endereço/rua do outro lado da divisa ainda é achado (as regras do app vão até 40 m)
 BORDER_DEG = 0.001
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -51,6 +57,18 @@ def addresses_name(uf: str, area: str) -> str:
 
 def manifest_name(uf: str, area: str) -> str:
     return f"manifest_{uf}_{area}.json"
+
+
+def satellite_origin(path: Path) -> str:
+    return path.name.split("_", 1)[0].removeprefix("satelite-")
+
+
+def attribution(files: list[tuple[str, Path]]) -> list[str]:
+    """Atribuições do manifesto de um município, pelos arquivos que ele tem."""
+    out = [SATELLITE_ORIGINS[satellite_origin(p)] for kind, p in files if kind == "satellite_detail"]
+    if any(kind == "addresses" for kind, _ in files):
+        out += [addresses.IBGE_ATTRIBUTION, OSM_ATTRIBUTION]
+    return out
 
 
 def find_satellite(src_dir: Path, uf: str, area: str) -> Path | None:
@@ -112,38 +130,45 @@ def index_name(uf: str) -> str:
     return f"areas_{uf}.json"
 
 
-def collect(d, uf: str, uf_folder: str) -> list[dict]:
-    """Lê as pastas de município de <uf>/ no Drive → entradas do índice (manifesto assinado, links por ID do Drive).
+def index_entry(area: str, raw: bytes, signature: str, ids: dict[str, str]) -> dict:
+    """Entrada do índice: manifesto assinado (bytes exatos, Base64), assinatura e ID do Drive de cada arquivo."""
+    m = json.loads(raw)
+    return {
+        "id": area, "code": str(m.get("code", "")), "name": m["name"], "version": m["version"],
+        "size": sum(int(x["size"]) for x in m["files"]),
+        "manifest": base64.b64encode(raw).decode(), "signature": signature.strip(),
+        "links": {x["name"]: ids[x["name"]] for x in m["files"] if x["name"] in ids},
+    }
 
-    Uma pasta sem manifesto ou com manifesto ilegível vira entrada sem versão (só para o README), fora do índice.
+
+def entry(d, uf: str, folder_id: str, area: str) -> dict:
+    """Uma pasta de município no Drive → entrada do índice.
+
+    Sem manifesto, ou com manifesto ilegível, vira entrada sem versão (aparece no README, fica fora do índice).
     """
     from .drive import FOLDER_MIME
 
-    out = []
-    for f in d.list(uf_folder):
-        if f.mime != FOLDER_MIME or not SLUG_RE.match(f.name) or f.name == "fontes":
-            continue
-        inside = {x.name: x for x in d.list(f.id) if x.mime != FOLDER_MIME}
-        man, sig = inside.get(manifest_name(uf, f.name)), inside.get(manifest_name(uf, f.name) + ".sig")
-        entry: dict = {"id": f.name, "name": f.name, "version": None, "size": 0}
-        if man and sig:
-            try:
-                raw = d.read_bytes(man.id)
-                m = json.loads(raw)
-                entry.update({
-                    "code": str(m.get("code", "")), "name": m["name"], "version": m["version"],
-                    "size": sum(int(x["size"]) for x in m["files"]),
-                    "manifest": base64.b64encode(raw).decode(),
-                    "signature": d.read_bytes(sig.id).decode().strip(),
-                    "links": {x["name"]: inside[x["name"]].id for x in m["files"] if x["name"] in inside},
-                })
-            except (ValueError, KeyError, TypeError):
-                pass
-        out.append(entry)
-    return sorted(out, key=lambda e: e["name"])
+    inside = {x.name: x for x in d.list(folder_id) if x.mime != FOLDER_MIME}
+    man, sig = inside.get(manifest_name(uf, area)), inside.get(manifest_name(uf, area) + ".sig")
+    if man and sig:
+        try:
+            return index_entry(area, d.read_bytes(man.id), d.read_bytes(sig.id).decode(),
+                               {name: f.id for name, f in inside.items()})
+        except (ValueError, KeyError, TypeError):
+            pass
+    return {"id": area, "name": area, "version": None, "size": 0}
 
 
-def render_index(entries: list[dict]) -> str:
+def collect(d, uf: str, uf_folder: str) -> list[dict]:
+    """Todas as pastas de município de <uf>/ no Drive → entradas do índice, em ordem de nome."""
+    from .drive import FOLDER_MIME
+
+    found = [entry(d, uf, f.id, f.name) for f in d.list(uf_folder)
+             if f.mime == FOLDER_MIME and SLUG_RE.match(f.name) and f.name != "fontes"]
+    return sorted(found, key=lambda e: e["name"])
+
+
+def render_index(entries) -> str:
     """areas_<uf>.json: só as áreas com manifesto, assinatura e TODOS os arquivos presentes no Drive."""
     def complete(e: dict) -> bool:
         if not e.get("version"):

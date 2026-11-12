@@ -25,33 +25,13 @@ from pathlib import Path
 
 from shapely.geometry import shape
 
-import build_region
-from shub_pipeline import addresses, areas, layout, manifest, municipalities
+from shub_pipeline import areas, manifest, municipalities, publish
+from shub_pipeline.common import DATA_ROOT, WORK
 from shub_pipeline.drive import Drive
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = build_region.ROOT
-WORK = build_region.WORK
-OSM = "© OpenStreetMap (ODbL) · Protomaps"
-# origem do satélite (campo <origem> do nome satelite-<origem>_...) → atribuição exigida pela licença.
-# Origem fora desta lista não é empacotada: só entra imagem com licença conferida (ver s_Mosaic_Sat/docs/LICENSING.md).
-SATELLITE_ORIGINS = {"cbers4a": build_region.DETAIL_ATTRIBUTION}
-
-
-def satellite_origin(path: Path) -> str:
-    return path.name.split("_", 1)[0].removeprefix("satelite-")
-
-
-def attribution(files: list[tuple[str, Path]]) -> list[str]:
-    out = []
-    for kind, p in files:
-        if kind == "satellite_detail":
-            out.append(SATELLITE_ORIGINS[satellite_origin(p)])
-    if any(kind == "addresses" for kind, _ in files):
-        out += [addresses.IBGE_ATTRIBUTION, OSM]
-    return out
 
 
 def same_files(previous: dict | None, files: list[tuple[str, Path]]) -> bool:
@@ -71,11 +51,17 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
 
     files: list[tuple[str, Path]] = []
     sat = areas.find_satellite(src_root / slug, uf, slug)
-    if sat and satellite_origin(sat) not in SATELLITE_ORIGINS:
-        raise SystemExit(f"{sat.name}: origem '{satellite_origin(sat)}' sem licença conferida; não empacotado")
+    packaged = areas.find_satellite(out, uf, slug)
+    if not sat and packaged:
+        # fonte fora deste PC (ex.: checkout limpo): mantém o satélite já empacotado em vez de publicar sem ele,
+        # o que apagaria a camada dos celulares
+        print(f"   satélite  (sem fonte; mantido o empacotado {packaged.name})", flush=True)
+        sat = packaged
+    if sat and areas.satellite_origin(sat) not in areas.SATELLITE_ORIGINS:  # vale também para o já empacotado
+        raise SystemExit(f"{sat.name}: origem '{areas.satellite_origin(sat)}' sem licença conferida; não empacotado")
     if sat:
         target = out / sat.name
-        if not target.exists() or target.stat().st_size != sat.stat().st_size or target.stat().st_mtime != sat.stat().st_mtime:
+        if target != sat and (not target.exists() or target.stat().st_size != sat.stat().st_size or target.stat().st_mtime != sat.stat().st_mtime):
             shutil.copy2(sat, target)  # copy2 preserva a data: arquivo trocado (mesmo tamanho) também é copiado
         for old in out.glob(f"satelite-*_{uf}_{slug}_z*.pmtiles"):
             if old.name != sat.name:
@@ -113,7 +99,7 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
         "uf": uf.upper(), "id": slug, "code": code, "name": name,
         "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
         "center": [round(c.x, 5), round(c.y, 5), 11],
-        "attribution": attribution(files),
+        "attribution": areas.attribution(files),
     }, files)
     body, sig = manifest.sign(m, sk)
     assert manifest.verify(body, sig, manifest.public_key_b64(sk))
@@ -121,19 +107,6 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
     (out / (man_path.name + ".sig")).write_text(sig)
     print(f"   manifesto versão {m['version']} · {len(files)} arquivo(s)", flush=True)
     return m
-
-
-def publish(d: Drive, uf: str, m: dict, out: Path) -> None:
-    uf_folder = d.folder(uf, create=True)
-    folder = d.folder(m["area"], parent=uf_folder, create=True)
-    for f in m["files"]:
-        d.upload(out / f["name"], folder)
-        print("   ↑", f"{uf}/{m['area']}/{f['name']}", flush=True)
-    for n in (areas.manifest_name(uf, m["area"]), areas.manifest_name(uf, m["area"]) + ".sig"):  # manifesto por último
-        d.upload(out / n, folder)
-        print("   ↑", f"{uf}/{m['area']}/{n}", flush=True)
-    d.upload_text(layout.render_area(uf, m), folder, layout.README)
-    print("   ↑", f"{uf}/{m['area']}/{layout.README}", flush=True)
 
 
 def main() -> int:
@@ -150,23 +123,24 @@ def main() -> int:
     unknown = [c for c in a.areas if c not in geoms]
     if unknown:
         sys.exit(f"códigos fora da UF {uf.upper()}: {unknown}")
-    sk = manifest.load_or_create_key()
-    out_root = ROOT / "packages" / uf / "areas"
+    sk = manifest.load_signing_key()
+    out_root = DATA_ROOT / "packages" / uf / "areas"
     built = []
     for code in a.areas:
-        m = build_one(uf, code, names.get(code, code), geoms[code], ROOT / "sources" / uf / "areas", out_root,
+        m = build_one(uf, code, names.get(code, code), geoms[code], DATA_ROOT / "sources" / uf / "areas", out_root,
                       WORK / uf / f"enderecos_{uf}.sqlite", sk)
         if m:
             built.append(m)
     if a.publish and built:
         print("[publicar] Drive", flush=True)
         d = Drive()
+        uf_folder = d.folder(uf, create=True)
+        entries = {e["id"]: e for e in publish.published_areas(d, uf, uf_folder)}
         for m in built:
-            publish(d, uf, m, out_root / m["area"])
-        base = ROOT / "packages" / uf / f"manifest_{uf}.json"
-        bm = json.loads(base.read_bytes()) if base.exists() else None
-        build_region.publish_index_and_readme(d, uf, d.folder(uf), bm, {f["name"] for f in (bm or {}).get("files", [])})
-        print("   ↑", f"{uf}/{areas.index_name(uf)} e {uf}/{layout.README}", flush=True)
+            # índice regravado a cada município: uma publicação interrompida deixa o índice coerente com o Drive
+            entries[m["area"]] = publish.publish_area(d, uf, uf_folder, m, out_root / m["area"])
+            publish.write_index(d, uf, uf_folder, sorted(entries.values(), key=lambda e: e["name"]))
+        publish.write_readme(d, uf, uf_folder, sorted(entries.values(), key=lambda e: e["name"]))
     print(f"[ok] {len(built)} município(s) · {time.time() - t0:.0f} s", flush=True)
     return 0
 

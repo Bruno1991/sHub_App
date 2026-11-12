@@ -11,6 +11,11 @@ a pedido). Exceção pedida pelo usuário em 10/11/2026: no modo Satélite, os *
 aparecem por cima da imagem, com ajuste "Nomes das ruas no satélite" (padrão ligado).
 Textos do app, docs, commits e respostas em **português do Brasil**.
 
+**Fase de laboratório regional (decisão de 12/11/2026):** só Rondônia, tudo no Google Drive + Worker, para colher o
+retorno dos eletricistas. Não migrar o armazenamento nem abrir outras UFs sem pedido. Se o app for adotado
+oficialmente, a origem e a entrega dos dados mudam; por isso mantenha tudo padronizado (nomes e layout do Drive,
+manifestos, esquemas, contratos). Ver `docs/PLAN.md` ("Fase atual").
+
 ## Comandos
 
 Android (JDK 17 em `C:\dev\jdk-17.0.2`; no Git Bash o `JAVA_HOME` precisa ser definido):

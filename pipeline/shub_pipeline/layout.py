@@ -204,7 +204,7 @@ def render_uf(uf: str, manifest: dict | None, extra: list[Entry], has_fontes: bo
         ]
         for e in sorted(areas, key=lambda e: e.name):
             lines.append(f"| `{e.slug}/` | {e.name} | {e.version or 'sem dados publicados'} | {_mb(e.size) if e.size else '—'} |")
-    lines += ["", f"| Também nesta pasta | Responsabilidade |", "|---|---|", "| `README.md` | Este arquivo (gerado pelo pipeline). |"]
+    lines += ["", "| Também nesta pasta | Responsabilidade |", "|---|---|", "| `README.md` | Este arquivo (gerado pelo pipeline). |"]
     if areas:
         lines.append(f"| `areas_{uf}.json` | Índice dos municípios publicados (manifestos assinados e IDs dos arquivos), lido pelo servidor numa ida só. Gerado pelo pipeline. |")
     if has_fontes:
@@ -228,7 +228,7 @@ def render_fontes(uf: str, entries: list[Entry]) -> str:
         if e.name == README:
             continue
         lines.append(f"| `{e.name}` | {_mb(e.size)} | {describe_source(e.name)} |")
-    lines.append(f"| `README.md` | — | Este arquivo (gerado pelo pipeline). |")
+    lines.append("| `README.md` | — | Este arquivo (gerado pelo pipeline). |")
     lines.append("")
     return "\n".join(lines)
 

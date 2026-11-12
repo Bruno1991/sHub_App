@@ -26,18 +26,16 @@ from shapely.ops import unary_union
 from shapely.geometry import shape
 
 from shub_pipeline import addresses, areas, clients, layout, manifest, municipalities, network
-from shub_pipeline.common import normalize
+from shub_pipeline import publish
+from shub_pipeline.common import DATA_ROOT, WORK, normalize
 from shub_pipeline.drive import Drive
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = Path(__file__).resolve().parent.parent / ".data"
 
-WORK = ROOT / "work"
 
 BASE_ATTRIBUTION = ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"]
-DETAIL_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
 
 
 def map_files(uf: str) -> list[tuple[str, str]]:
@@ -56,7 +54,7 @@ def copy_maps(uf: str, src: Path, out: Path) -> list[tuple[str, Path]]:
 
 def attribution(kinds: set[str]) -> list[str]:
     """Atribuições da região; CBERS-4A e IBGE (endereços) só quando o arquivo faz parte do pacote."""
-    return BASE_ATTRIBUTION + ([DETAIL_ATTRIBUTION] if "satellite_detail" in kinds else [])         + ([addresses.IBGE_ATTRIBUTION] if "addresses" in kinds else [])
+    return BASE_ATTRIBUTION + ([areas.CBERS_ATTRIBUTION] if "satellite_detail" in kinds else [])         + ([addresses.IBGE_ATTRIBUTION] if "addresses" in kinds else [])
 
 
 def main() -> int:
@@ -68,8 +66,8 @@ def main() -> int:
     ap.add_argument("--skip", nargs="*", default=[], help="network clients municipalities addresses")
     a = ap.parse_args()
     uf = a.uf.lower()
-    src = ROOT / "sources" / uf
-    out = ROOT / "packages" / uf
+    src = DATA_ROOT / "sources" / uf
+    out = DATA_ROOT / "packages" / uf
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
@@ -130,8 +128,8 @@ def main() -> int:
         "attribution": attribution({k for k, _ in maps}),
     }
     files = [("network", net), ("clients", cli), ("municipalities", mun)] + maps
-    sk = manifest.load_or_create_key()
-    m = manifest.build(region, files)
+    sk = manifest.load_signing_key()
+    m = manifest.validate(manifest.build(region, files))
     body, sig = manifest.sign(m, sk)
     (out / f"manifest_{uf}.json").write_bytes(body)
     (out / f"manifest_{uf}.json.sig").write_text(sig)
@@ -142,32 +140,9 @@ def main() -> int:
 
     if a.publish:
         print("[publicar] Drive", flush=True)
-        d = Drive()
-        folder = d.folder(uf, create=True)
-        for _, p in files:
-            d.upload(p, folder)
-            print("   ↑", p.name, flush=True)
-        for n in (f"manifest_{uf}.json", f"manifest_{uf}.json.sig"):  # manifesto por último
-            d.upload(out / n, folder)
-            print("   ↑", n, flush=True)
-        publish_index_and_readme(d, uf, folder, m, {p.name for _, p in files})
-        print("   ↑", layout.README, flush=True)
+        publish.publish_region(Drive(), uf, out, [p for _, p in files])
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
-
-
-def publish_index_and_readme(d: Drive, uf: str, folder: str, m: dict | None, delivered_names: set[str]) -> None:
-    """Grava <uf>/areas_<uf>.json (índice dos municípios que o Worker lê numa ida só) e o README.md da UF."""
-    from shub_pipeline.drive import FOLDER_MIME
-
-    entries = areas.collect(d, uf, folder)
-    d.upload_text(areas.render_index(entries), folder, areas.index_name(uf), content_type="application/json")
-    delivered = delivered_names | {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, areas.index_name(uf)}
-    listing = d.list(folder)
-    extra = [layout.Entry(f.name, f.size) for f in listing if f.mime != FOLDER_MIME and f.name not in delivered]
-    has_fontes = any(f.name == layout.FONTES and f.mime == FOLDER_MIME for f in listing)
-    found = [layout.AreaEntry(e["id"], e["name"], e["version"], e["size"]) for e in entries]
-    d.upload_text(layout.render_uf(uf, m, extra, has_fontes, found), folder, layout.README)
 
 
 if __name__ == "__main__":
