@@ -1,7 +1,5 @@
 package com.saile.shub.data.packages
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,22 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
-import java.nio.file.Files
 
 /** Pacotes por município (áreas, 2.4.0): manifesto, armazenamento e escolha da área de um ponto. */
 class AreasTest {
 
-    private fun sha(text: String): String = PackageSync.sha256(Files.createTempFile("s", ".bin").toFile().apply { writeText(text); deleteOnExit() })
-
-    private fun manifest(area: String?, version: String, files: Map<Pair<String, String>, String>, code: String? = "1100049") = JSONObject()
-        .put("schema", 1).put("region", "RO").put("name", if (area == null) "Rondônia" else "Cacoal").put("version", version)
-        .apply { if (area != null) put("area", area); if (area != null && code != null) put("code", code) }
-        .put("bounds", JSONArray("[-61.80,-11.62,-61.00,-10.99]")).put("center", JSONArray("[-61.44,-11.43,12]"))
-        .put("attribution", JSONArray(listOf("Imagem CBERS-4A © INPE (CC BY 4.0)")))
-        .put("files", JSONArray(files.map { (kn, content) ->
-            JSONObject().put("kind", kn.first).put("name", kn.second).put("size", content.length).put("sha256", sha(content))
-        }))
-        .toString().toByteArray()
+    private fun manifest(area: String?, version: String, files: Map<Pair<String, String>, String>, code: String? = "1100049") =
+        testManifest(version, area, files, code)
 
     @Test
     fun `area manifest is parsed with slug, code and longer file names`() {
@@ -58,15 +46,6 @@ class AreasTest {
         }
     }
 
-    private fun newStore(): Pair<RegionStore, File> {
-        val root = Files.createTempDirectory("regions").toFile()
-        var active: String? = null
-        return RegionStore(root, object : RegionStore.Pref {
-            override fun get() = active
-            override fun set(value: String?) { active = value }
-        }) to root
-    }
-
     /** Simula o PackageSync: grava os arquivos no .partial e instala. */
     private fun install(store: RegionStore, raw: ByteArray, contents: Map<String, String>) {
         val m = RegionManifest.parse(raw)
@@ -87,7 +66,7 @@ class AreasTest {
 
         assertEquals(listOf("cacoal"), store.installedAreas("RO"))
         assertEquals("2026.11.12.1500", store.installedArea("ro", "cacoal")!!.version)
-        assertEquals(File(root, "ro/areas/cacoal/enderecos_ro_cacoal.sqlite"), store.installedAreaFile("RO", "cacoal", PackageKind.ADDRESSES))
+        assertEquals(File(root, "ro/areas/cacoal/enderecos_ro_cacoal.sqlite"), store.file(store.installedArea("RO", "cacoal")!!, PackageKind.ADDRESSES))
         assertTrue(store.pending(RegionManifest.parse(area)).isEmpty())
         assertFalse(File(root, "ro/areas/cacoal/.partial").exists())
         // a área não vira região nem muda a região ativa
@@ -98,7 +77,7 @@ class AreasTest {
         install(store, manifest(null, "2026.11.13.1000", mapOf(("network" to "rede2_ro.sqlite") to "rede v2")), mapOf("rede2_ro.sqlite" to "rede v2"))
         assertFalse(File(root, "ro/rede_ro.sqlite").exists())
         assertEquals(listOf("cacoal"), store.installedAreas("RO"))
-        assertTrue(store.installedAreaFile("RO", "cacoal", PackageKind.SATELLITE_DETAIL)!!.exists())
+        assertTrue(store.file(store.installedArea("RO", "cacoal")!!, PackageKind.SATELLITE_DETAIL)!!.exists())
 
         // versão nova da área: só o arquivo que mudou fica pendente; o antigo some depois de instalar
         val v2 = manifest("cacoal", "2026.11.20.1500", mapOf(

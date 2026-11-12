@@ -3,6 +3,7 @@ package com.saile.shub.data.packages
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.Closeable
 import java.io.File
 
 /** Área (município) instalada da região ativa: mosaico de alta resolução e endereços dela (2.4.0). */
@@ -59,7 +60,8 @@ data class InstalledRegion(val uf: String, val name: String, val version: String
 
 /**
  * Repositório único dos dados offline. Abre os bancos da região ativa e os reabre depois de uma
- * atualização ([reload]); os bancos antigos são fechados só depois que o novo estado é publicado.
+ * atualização ([reload]); os bancos antigos são fechados só depois que o novo estado é publicado. Quem ainda tem o
+ * estado anterior não falha: banco fechado responde vazio (ReadOnlyDb).
  */
 class OfflineData(private val store: RegionStore, private val verifier: ManifestVerifier) {
     private val _active = MutableStateFlow<ActiveRegion?>(null)
@@ -70,28 +72,27 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         val previous = _active.value
         val uf = store.activeRegion
         val m = uf?.let { store.installed(it, verifier) }
+        // um manifesto lido e verificado, reaproveitado para todos os arquivos do pacote base
+        fun file(kind: PackageKind) = store.file(m!!, kind)
         _active.value = if (uf == null || m == null) null else ActiveRegion(
             manifest = m,
-            basemap = store.installedFile(uf, PackageKind.BASEMAP),
-            satellite = store.installedFile(uf, PackageKind.SATELLITE),
-            satelliteDetail = store.installedFile(uf, PackageKind.SATELLITE_DETAIL),
-            network = store.installedFile(uf, PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
-            clients = store.installedFile(uf, PackageKind.CLIENTS)?.let { runCatching { ClientsDb(it) }.getOrNull() },
-            municipalities = store.installedFile(uf, PackageKind.MUNICIPALITIES)?.let { runCatching { MunicipalityDb(it, uf) }.getOrNull() },
-            addresses = store.installedFile(uf, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
+            basemap = file(PackageKind.BASEMAP),
+            satellite = file(PackageKind.SATELLITE),
+            satelliteDetail = file(PackageKind.SATELLITE_DETAIL),
+            network = file(PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
+            clients = file(PackageKind.CLIENTS)?.let { runCatching { ClientsDb(it) }.getOrNull() },
+            municipalities = file(PackageKind.MUNICIPALITIES)?.let { runCatching { MunicipalityDb(it, uf) }.getOrNull() },
+            addresses = file(PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
             areas = store.installedAreas(uf).mapNotNull { id ->
                 val am = store.installedArea(uf, id, verifier) ?: return@mapNotNull null
                 ActiveArea(  // um manifesto lido e verificado por área, reaproveitado para os arquivos
                     manifest = am,
-                    satelliteDetail = store.areaFile(uf, id, am, PackageKind.SATELLITE_DETAIL),
-                    addresses = store.areaFile(uf, id, am, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
+                    satelliteDetail = store.file(am, PackageKind.SATELLITE_DETAIL),
+                    addresses = store.file(am, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
                 )
             }.sortedBy { it.manifest.name.lowercase() },
         )
-        previous?.let { p ->
-            (listOfNotNull(p.network, p.clients, p.municipalities, p.addresses) + p.areas.mapNotNull { it.addresses })
-                .forEach { runCatching { it.close() } }
-        }
+        previous?.databases()?.forEach { runCatching { it.close() } }
     }
 
     /** Regiões instaladas com assinatura válida, em ordem de UF. */
@@ -106,6 +107,10 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         reload()
     }
 }
+
+/** Bancos abertos de um estado (para fechar quando ele é substituído). */
+internal fun ActiveRegion.databases(): List<Closeable> =
+    listOfNotNull(network, clients, municipalities, addresses) + areas.mapNotNull { it.addresses }
 
 /** Escolha da área para um ponto (função pura, testada na JVM). */
 object AreaChoice {

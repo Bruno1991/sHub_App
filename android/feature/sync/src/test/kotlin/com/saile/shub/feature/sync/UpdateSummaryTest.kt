@@ -1,6 +1,7 @@
 package com.saile.shub.feature.sync
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,5 +83,17 @@ class UpdateSummaryTest {
     fun `failures are not reported as up to date`() {
         assertEquals("Nenhuma região publicada no servidor.", UpdateSummary.message(emptyList(), null))
         assertEquals("Não foi possível conferir a versão do app.", UpdateSummary.message(listOf(row("2026.12.01.0800", 0)), null, appCheckFailed = true))
+    }
+
+    @Test
+    fun `home warning only for what the download button can fetch`() {
+        val ro = row("2026.12.01.0800", 0)
+        val mt = RegionRow("MT", "Mato Grosso", "2", "1", 5, active = false)
+        fun data(rows: List<RegionRow>, uf: String?) = UpdateSummary.downloadableData(UpdateSummary.activeRow(rows, uf))
+        assertNull("atualização de outra UF não acende o aviso", data(listOf(ro, mt), "RO"))
+        assertEquals("MT", data(listOf(ro, mt), "mt")?.uf)
+        assertNull("sem região ativa, nada de dados (só o app, que a Home trata à parte)", data(listOf(mt), null))
+        val roArea = ro.copy(areas = listOf(area("2026.11.12.1500", "2026.12.02.0900", 1)))
+        assertEquals("município baixado da região ativa", "RO", data(listOf(roArea, mt), "RO")?.uf)
     }
 }

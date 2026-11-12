@@ -2,6 +2,10 @@ package com.saile.shub.data.packages
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Pacotes instalados no armazenamento interno do app:
@@ -30,7 +34,14 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         },
     )
 
-    init { root.mkdirs() }
+    init {
+        root.mkdirs()
+        // uma vez por processo: conclui ou descarta trocas de manifesto interrompidas (queda no meio do commit)
+        root.listFiles()?.filter { it.isDirectory }?.forEach { region ->
+            recover(region)
+            File(region, AREAS).listFiles()?.filter { it.isDirectory }?.forEach(::recover)
+        }
+    }
 
     fun dir(uf: String) = File(root, uf.lowercase()).apply { mkdirs() }
     fun partialDir(uf: String) = File(dir(uf), ".partial").apply { mkdirs() }
@@ -50,37 +61,45 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     /** `.partial/` do pacote do manifesto (área ou base). */
     fun partialDirFor(m: RegionManifest) = File(dirOf(m), ".partial").apply { mkdirs() }
 
+    /** Parcial do download de [f] em `.partial/`: arquivo + início do SHA-256 (outra versão nunca emenda nesta). */
+    fun partialFile(m: RegionManifest, f: PackageFile) = File(partialDirFor(m), partialName(f))
+
     /** Região ativa no app (a primeira instalada, se nenhuma foi escolhida). */
     var activeRegion: String?
         get() = activePref.get()?.takeIf { installed(it) != null } ?: installedRegions().firstOrNull()
         set(v) = activePref.set(v?.lowercase())
 
-    fun installedRegions(): List<String> = root.listFiles()?.filter { File(it, MANIFEST).exists() }?.map { it.name }?.sorted() ?: emptyList()
+    fun installedRegions(): List<String> =
+        root.listFiles()?.filter { it.isDirectory && File(it, MANIFEST).exists() }?.map { it.name }?.sorted() ?: emptyList()
 
     /** Manifesto instalado (re-verificado a cada leitura). */
     fun installed(uf: String, verifier: ManifestVerifier? = null): RegionManifest? = readManifest(dir(uf), verifier)
 
     /** Slugs das áreas instaladas da região, em ordem. */
     fun installedAreas(uf: String): List<String> =
-        areasDir(uf).listFiles()?.filter { it.isDirectory && File(it, MANIFEST).exists() && RegionManifest.AREA_ID.matches(it.name) }
+        areasDir(uf).listFiles()?.filter { it.isDirectory && RegionManifest.AREA_ID.matches(it.name) && File(it, MANIFEST).exists() }
             ?.map { it.name }?.sorted() ?: emptyList()
 
     /** Manifesto da área instalada (re-verificado); null se não está instalada ou não confere. */
     fun installedArea(uf: String, id: String, verifier: ManifestVerifier? = null): RegionManifest? =
         readManifest(areaDir(uf, id), verifier)?.takeIf { it.area == id && it.region.equals(uf, ignoreCase = true) }
 
-    /** Arquivo instalado de um tipo, se existir e tiver o tamanho declarado. */
-    fun installedFile(uf: String, kind: PackageKind): File? = fileOf(dir(uf), installed(uf), kind)
-
-    fun installedAreaFile(uf: String, id: String, kind: PackageKind): File? = fileOf(areaDir(uf, id), installedArea(uf, id), kind)
-
-    /** Como [installedAreaFile], com o manifesto já lido (e verificado) pelo chamador. */
-    fun areaFile(uf: String, id: String, manifest: RegionManifest, kind: PackageKind): File? = fileOf(areaDir(uf, id), manifest, kind)
+    /**
+     * Arquivo de um tipo do pacote do [manifest] instalado (base ou área), se existir com o tamanho declarado. O
+     * manifesto vem lido (e verificado) pelo chamador: um por pacote, reaproveitado para todos os arquivos.
+     */
+    fun file(manifest: RegionManifest, kind: PackageKind): File? {
+        val f = manifest.file(kind) ?: return null
+        return File(dirOf(manifest), f.name).takeIf { it.exists() && it.length() == f.size }
+    }
 
     /** Arquivos de [manifest] (base ou área) que ainda não estão instalados com o mesmo SHA-256 e tamanho. */
-    fun pending(manifest: RegionManifest): List<PackageFile> {
+    fun pending(manifest: RegionManifest): List<PackageFile> =
+        pending(manifest, if (manifest.area != null) installedArea(manifest.region, manifest.area) else installed(manifest.region))
+
+    /** Como [pending], com o manifesto instalado já lido pelo chamador ([current], null = não instalado). */
+    fun pending(manifest: RegionManifest, current: RegionManifest?): List<PackageFile> {
         val dir = dirOf(manifest)
-        val current = if (manifest.area != null) installedArea(manifest.region, manifest.area) else installed(manifest.region)
         return manifest.files.filter { f ->
             val have = current?.files?.firstOrNull { it.name == f.name }
             val local = File(dir, f.name)
@@ -94,13 +113,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
      */
     fun install(manifest: RegionManifest, signature: String, staged: List<Pair<PackageFile, File>>) {
         val dir = dirOf(manifest).apply { mkdirs() }
-        for ((f, part) in staged) {
-            val target = File(dir, f.name)
-            if (!part.renameTo(target)) {
-                target.delete()
-                check(part.renameTo(target)) { "Não foi possível instalar ${f.name}" }
-            }
-        }
+        for ((f, part) in staged) move(part, File(dir, f.name))
         commitManifest(dir, manifest.raw, signature)
         cleanupDir(dir, manifest)
         File(dir, ".partial").deleteRecursively()
@@ -110,12 +123,50 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     /** Grava o manifesto do pacote base por último: só então a nova versão passa a valer. */
     fun commitManifest(uf: String, raw: ByteArray, signature: String) = commitManifest(dir(uf), raw, signature)
 
+    /**
+     * Troca manifesto e assinatura juntos, à prova de interrupção:
+     * 1. grava `manifest.json.new` (fsync) e a assinatura em `manifest.json.sig.tmp` (fsync);
+     * 2. renomeia `.sig.tmp` → `.sig.new`: **ponto de confirmação** (só existe com os dois arquivos completos);
+     * 3. [finishCommit]: `.new` → `manifest.json`, `.sig.new` → `manifest.json.sig`.
+     * Interrupção antes de 2: vale a versão anterior (os `.new` são descartados na próxima abertura). Depois de 2: a
+     * próxima abertura conclui a troca ([recover], no init). Nunca fica manifesto de uma versão com assinatura de outra.
+     */
     private fun commitManifest(dir: File, raw: ByteArray, signature: String) {
-        val tmp = File(dir, "$MANIFEST.new")
-        tmp.writeBytes(raw)
-        File(dir, "$MANIFEST.sig").writeText(signature)
-        val target = File(dir, MANIFEST)
-        check(tmp.renameTo(target) || run { target.delete(); tmp.renameTo(target) })
+        writeSynced(File(dir, M_NEW), raw)
+        writeSynced(File(dir, S_TMP), signature.toByteArray())
+        move(File(dir, S_TMP), File(dir, S_NEW))
+        finishCommit(dir)
+    }
+
+    /** Etapa 3 do [commitManifest] (também usada por [recover]). */
+    internal fun finishCommit(dir: File) {
+        val mNew = File(dir, M_NEW)
+        if (mNew.exists()) move(mNew, File(dir, MANIFEST))
+        move(File(dir, S_NEW), File(dir, "$MANIFEST.sig"))
+    }
+
+    /** Na abertura: conclui uma troca confirmada ou descarta uma que não chegou ao ponto de confirmação. */
+    private fun recover(dir: File) {
+        if (File(dir, S_NEW).exists()) runCatching { finishCommit(dir) }
+        else {
+            File(dir, M_NEW).delete()
+            File(dir, S_TMP).delete()
+        }
+    }
+
+    private fun writeSynced(f: File, bytes: ByteArray) {
+        FileOutputStream(f).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+    }
+
+    private fun move(from: File, to: File) {
+        try {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     /** Remove arquivos do pacote base que não pertencem ao manifesto atual (versões antigas); pastas ficam. */
@@ -128,6 +179,32 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         dir.listFiles()?.forEach { f ->
             if (f.isFile && f.name !in keep && !f.name.startsWith(MANIFEST)) f.delete()
         }
+    }
+
+    /**
+     * Restos de downloads interrompidos ou cancelados (chamar só sem download em andamento):
+     * - em `.partial/` de cada pacote (base e áreas): parcial de arquivo [pending] (ainda pendente no catálogo) fica
+     *   até 7 dias, para retomar; parcial que o catálogo não lista só é apagado com mais de 2 dias, porque o catálogo
+     *   pode estar velho (reserva do Worker com o Drive fora) e o parcial ser de uma versão mais nova;
+     * - pasta de área sem `manifest.json` e sem parcial restante (primeiro download abandonado) é apagada inteira.
+     * Devolve os bytes liberados.
+     */
+    fun cleanupPartials(uf: String, pending: Collection<PackageFile> = emptyList(), now: Long = System.currentTimeMillis()): Long {
+        val keep = pending.mapTo(HashSet(), ::partialName)
+        var freed = 0L
+        fun drop(f: File) = f.walkBottomUp().forEach { if (it.isFile) freed += it.length(); it.delete() }
+        val areaDirs = areasDir(uf).listFiles()?.filter { it.isDirectory } ?: emptyList()
+        // pendente: fica até 7 dias (retomar). Não pendente: só depois de 2 dias, porque o catálogo pode estar velho
+        // (reserva do Worker com o Drive fora) e o parcial ser de uma versão mais nova que ele ainda não mostra.
+        fun expired(f: File) = now - f.lastModified() > if (f.name in keep) PARTIAL_MAX_AGE_MS else ORPHAN_MIN_AGE_MS
+        for (pkg in listOf(dir(uf)) + areaDirs) {
+            File(pkg, ".partial").listFiles()?.forEach { f -> if (expired(f)) drop(f) }
+        }
+        for (d in areaDirs) {
+            val resumable = File(d, ".partial").listFiles()?.isNotEmpty() == true
+            if (!File(d, MANIFEST).exists() && !File(d, S_NEW).exists() && !resumable) drop(d)
+        }
+        return freed
     }
 
     /** Remove a região inteira (base e áreas). */
@@ -152,13 +229,15 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         return runCatching { RegionManifest.parse(raw) }.getOrNull()
     }
 
-    private fun fileOf(dir: File, m: RegionManifest?, kind: PackageKind): File? {
-        val f = m?.file(kind) ?: return null
-        return File(dir, f.name).takeIf { it.exists() && it.length() == f.size }
-    }
-
     private companion object {
+        fun partialName(f: PackageFile): String = f.name + "." + f.sha256.take(12)
+
         const val MANIFEST = "manifest.json"
+        const val M_NEW = "manifest.json.new"
+        const val S_TMP = "manifest.json.sig.tmp"
+        const val S_NEW = "manifest.json.sig.new"
         const val AREAS = "areas"
+        const val PARTIAL_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        const val ORPHAN_MIN_AGE_MS = 2L * 24 * 60 * 60 * 1000
     }
 }

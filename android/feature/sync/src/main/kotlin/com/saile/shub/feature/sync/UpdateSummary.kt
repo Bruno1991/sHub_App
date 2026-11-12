@@ -19,6 +19,13 @@ object UpdateSummary {
     fun hasUpdates(rows: List<RegionRow>): Boolean =
         rows.any { (it.installedVersion != null && it.pendingBytes > 0) || it.areas.any(::hasPending) }
 
+    /** Linha da região ativa: a única que o botão "Baixar atualização" da Home baixa (com o app). */
+    fun activeRow(rows: List<RegionRow>, activeUf: String?): RegionRow? =
+        activeUf?.let { uf -> rows.firstOrNull { it.uf.equals(uf, ignoreCase = true) } }
+
+    /** Dados da região ativa com algo a baixar (base ou municípios baixados), ou null. */
+    fun downloadableData(active: RegionRow?): RegionRow? = active?.takeIf { hasUpdates(listOf(it)) }
+
     /** Rótulo das versões novas da região (ex.: "2026.12.01.0800, Cacoal 2026.12.02.0900"), ou null. */
     fun newDataLabel(row: RegionRow?): String? {
         row ?: return null

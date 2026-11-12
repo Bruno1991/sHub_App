@@ -88,7 +88,12 @@ fun GisScreen(
     val controller = remember(region) { GisController(context, region, scope) }
     // os ouvintes do mapa são instalados uma vez: sempre falam com o controlador da região atual
     val ctl by rememberUpdatedState(controller)
-    DisposableEffect(controller) { onDispose { controller.renderer = null } }
+    DisposableEffect(controller) {
+        onDispose {
+            controller.renderer = null
+            controller.dispose()  // cancela consultas do controlador da região anterior
+        }
+    }
     val ui by controller.ui.collectAsStateWithLifecycle()
     val tracker = remember { LocationTracker(context) }
     var hasLocation by remember { mutableStateOf(tracker.hasPermission()) }

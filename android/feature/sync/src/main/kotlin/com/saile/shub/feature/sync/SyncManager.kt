@@ -14,6 +14,7 @@ import com.saile.shub.data.packages.ManifestRejectedException
 import com.saile.shub.data.packages.OfflineData
 import com.saile.shub.data.packages.PackageFile
 import com.saile.shub.data.packages.PackageSync
+import com.saile.shub.data.packages.RegionManifest
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.data.packages.SyncProgress
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -121,9 +123,14 @@ class SyncManager(
             val installedActive = store.activeRegion
             val catalog = packages.catalog(force = !quiet)
             val rows = catalog.regions.map { (r, update, areas) ->
-                val installed = store.installed(r.uf)
                 remoteAreas[r.uf.lowercase()] = areas
-                RegionRow(r.uf, r.name, r.version, installed?.version, update.pendingBytes, installedActive.equals(r.uf, ignoreCase = true), areaRows(r.uf))
+                // restos de downloads abandonados; os parciais ainda pendentes ficam para retomar
+                withContext(Dispatchers.IO) {
+                    runCatching { store.cleanupPartials(r.uf, update.pending + areas.flatMap { it.update.pending }) }
+                }
+                val known = areas.associate { it.id to it.update.installed }  // lidos agora pelo catálogo
+                RegionRow(r.uf, r.name, r.version, update.installed?.version, update.pendingBytes,
+                    installedActive.equals(r.uf, ignoreCase = true), areaRows(r.uf, known))
             }
             val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
             val app = appResult?.getOrNull()
@@ -191,7 +198,7 @@ class SyncManager(
                 done += "${region.update.manifest.name} ${region.update.manifest.version}"
             }
             val installed = store.installedAreas(uf).toSet()
-            region.areas.filter { it.id in installed && store.pending(it.update.manifest).isNotEmpty() }.forEach { a ->
+            region.areas.filter { it.id in installed && !it.update.isUpToDate }.forEach { a ->
                 applyArea(a)
                 done += "${a.name} ${a.version}"
             }
@@ -203,8 +210,8 @@ class SyncManager(
     }
 
     private suspend fun applyArea(area: CatalogArea): String {
-        if (store.pending(area.update.manifest).isEmpty()) return "${area.name} já está atualizado."
-        packages.applyArea(area, fileProgress(area.update.pending, area.name))
+        if (area.update.isUpToDate) return "${area.name} já está atualizado."
+        packages.apply(area.update, fileProgress(area.update.pending, area.name))
         return "${area.name} baixado (versão ${area.version})."
     }
 
@@ -213,17 +220,19 @@ class SyncManager(
 
     /**
      * Linhas de municípios da UF: os do servidor (com o estado no aparelho) e os baixados que saíram do servidor.
-     * Pendências recalculadas pelo que está em disco agora.
+     * Pendências pelo que está em disco agora (muda depois de baixar/remover): um manifesto lido por área instalada,
+     * a não ser que já venha em [known] (lido na mesma verificação).
      */
-    private fun areaRows(uf: String): List<AreaRow> {
+    private fun areaRows(uf: String, known: Map<String, RegionManifest?> = emptyMap()): List<AreaRow> {
         val remote = remoteAreas[uf.lowercase()].orEmpty()
+        val installed = store.installedAreas(uf).associateWith { id -> if (id in known) known[id] else store.installedArea(uf, id) }
         val rows = remote.map { a ->
-            val inst = store.installedArea(uf, a.id)
-            val pending = if (inst == null) a.size else store.pending(a.update.manifest).sumOf { it.size }
+            val inst = installed[a.id]
+            val pending = if (inst == null) a.size else store.pending(a.update.manifest, inst).sumOf { it.size }
             AreaRow(uf.uppercase(), a.id, a.code, a.name, a.version, inst?.version, a.size, pending)
         }
-        val gone = store.installedAreas(uf).filter { id -> remote.none { it.id == id } }.mapNotNull { id ->
-            store.installedArea(uf, id)?.let { m -> AreaRow(uf.uppercase(), id, m.code, m.name, null, m.version, m.totalSize, 0) }
+        val gone = installed.filterKeys { id -> remote.none { it.id == id } }.mapNotNull { (id, m) ->
+            m?.let { AreaRow(uf.uppercase(), id, it.code, it.name, null, it.version, it.totalSize, 0) }
         }
         return (rows + gone).sortedBy { it.name.lowercase() }
     }

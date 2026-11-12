@@ -14,9 +14,13 @@ import java.io.File
  * o comportamento é o mesmo em todos os aparelhos.
  *
  * Uma conexão por banco, protegida por trava (consultas curtas; leitura concorrente não é necessária).
+ * Depois de [close] (troca de região ou atualização) as consultas devolvem vazio em vez de falhar: quem ainda tem o
+ * estado anterior (sGis, carimbo) só deixa de achar dados, e nada derruba o app. Como o fechamento também pega a
+ * trava, uma consulta em andamento nunca é cortada no meio.
  */
 internal class ReadOnlyDb(file: File) : Closeable {
     private val conn: SQLiteConnection = BundledSQLiteDriver().open(file.path, SQLITE_OPEN_READONLY)
+    private var closed = false
 
     init {
         // tabelas temporárias e ordenações em memória; o arquivo nunca é escrito
@@ -27,6 +31,7 @@ internal class ReadOnlyDb(file: File) : Closeable {
     private fun exec(sql: String) = synchronized(this) { conn.prepare(sql).use { it.step() } }
 
     fun <T> query(sql: String, vararg args: Any?, row: (Row) -> T): List<T> = synchronized(this) {
+        if (closed) return emptyList()
         conn.prepare(sql).use { st ->
             bind(st, args)
             val r = Row(st)
@@ -36,6 +41,7 @@ internal class ReadOnlyDb(file: File) : Closeable {
 
     /** Percorre linhas até [row] devolver não-nulo (parada antecipada). */
     fun <T : Any> firstOf(sql: String, vararg args: Any?, row: (Row) -> T?): T? = synchronized(this) {
+        if (closed) return null
         conn.prepare(sql).use { st ->
             bind(st, args)
             val r = Row(st)
@@ -59,7 +65,12 @@ internal class ReadOnlyDb(file: File) : Closeable {
         }
     }
 
-    override fun close() = synchronized(this) { conn.close() }
+    override fun close() = synchronized(this) {
+        if (!closed) {
+            closed = true
+            conn.close()
+        }
+    }
 
     /** Acesso às colunas da linha atual (índice a partir de 0). */
     class Row(private val st: SQLiteStatement) {

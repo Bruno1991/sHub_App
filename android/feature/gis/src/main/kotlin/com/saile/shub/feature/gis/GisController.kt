@@ -15,6 +15,8 @@ import com.saile.shub.data.packages.Viewport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** Algo selecionado no mapa ou na busca: só as informações do banco (ou as coordenadas, num ponto livre). */
 data class Selection(
@@ -61,8 +64,17 @@ data class CameraRequest(val target: LatLon, val zoom: Double?, val seq: Long = 
 class GisController(
     context: Context,
     val region: ActiveRegion,
-    private val scope: CoroutineScope,
+    parentScope: CoroutineScope,
 ) {
+    /**
+     * Escopo próprio, filho do da tela: [dispose] cancela as consultas deste controlador quando a região muda (os
+     * bancos de [region] fecham e passam a responder vazio; cancelar só evita trabalho inútil).
+     */
+    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+
+    /** Cancela as consultas em andamento; chamado pela tela ao trocar de região ou sair. */
+    fun dispose() = scope.cancel()
+
     private val prefs = context.getSharedPreferences("gis", Context.MODE_PRIVATE)
     private val layersById = region.network?.layers?.associateBy { it.id } ?: emptyMap()
     /** Camadas marcadas por região (os ids mudam de uma região para outra); RO mantém a chave antiga. */
@@ -201,7 +213,11 @@ class GisController(
         moveCamera = move,
     )
 
+    /** Muda a cada [select] (inclusive limpar): consulta assíncrona que terminar depois de outra escolha é descartada. */
+    private val selectionSeq = AtomicLong()
+
     fun select(s: Selection?, moveCamera: Boolean = false) {
+        selectionSeq.incrementAndGet()
         _ui.update { it.copy(selection = s, results = if (s != null) emptyList() else it.results) }
         drawSelection()
         if (s != null && moveCamera && hasPosition(s)) _camera.value = CameraRequest(s.point, maxOf(_ui.value.zoom, 17.0))
@@ -229,7 +245,7 @@ class GisController(
                 buildList {
                     CoordinateParser.parse(text)?.let { p ->
                         add(SearchHit("Coordenada", UtmConverter.toUtm(p).format() + " · " + UtmConverter.formatDecimal(p, 5), "coord") {
-                            select(pointSelection(p, "Ponto pesquisado"), moveCamera = true)
+                            selectPointAt(p, "Ponto pesquisado", moveCamera = true)
                         })
                     }
                     region.clients?.search(text, 25)?.forEach { u ->
@@ -252,7 +268,16 @@ class GisController(
     }
 
     /** Toque longo no mapa: ponto livre com coordenadas. */
-    fun selectPoint(p: LatLon) = select(pointSelection(p, "Ponto no mapa"))
+    fun selectPoint(p: LatLon) = selectPointAt(p, "Ponto no mapa", moveCamera = false)
+
+    /** O município sai do banco: consulta fora da thread principal. */
+    private fun selectPointAt(p: LatLon, title: String, moveCamera: Boolean) {
+        val seq = selectionSeq.get()
+        scope.launch {
+            val s = withContext(Dispatchers.IO) { pointSelection(p, title) }
+            if (selectionSeq.get() == seq) select(s, moveCamera)  // o usuário não escolheu outra coisa enquanto isso
+        }
+    }
 
     private fun pointSelection(p: LatLon, title: String): Selection {
         val municipality = region.municipalities?.locate(p.lat, p.lon)

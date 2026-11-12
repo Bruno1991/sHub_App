@@ -52,6 +52,9 @@ fun ShubNavHost(container: AppContainer) {
     val region by container.offline.active.collectAsStateWithLifecycle()
     val sync by container.sync.state.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
+    // o aviso e o botão "Baixar atualização" da Home tratam só da região ativa (e do app): uma regra, um lugar
+    val activeRow = UpdateSummary.activeRow(sync.regions, region?.uf)
+    val activeData = UpdateSummary.downloadableData(activeRow)
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         AnimatedContent(nav.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { screen ->
@@ -61,10 +64,10 @@ fun ShubNavHost(container: AppContainer) {
                     status = HomeStatus(
                         wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
                         message = sync.message, isError = sync.isError,
-                        updatesAvailable = sync.appUpdate != null || UpdateSummary.hasUpdates(sync.regions),
+                        updatesAvailable = activeData != null || sync.appUpdate != null,
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
                         // só versão realmente mais nova (da região ou de município baixado); arquivo faltando não entra
-                        newDataVersion = UpdateSummary.newDataLabel(sync.regions.firstOrNull { it.uf.equals(region?.uf, ignoreCase = true) }),
+                        newDataVersion = UpdateSummary.newDataLabel(activeRow),
                     ),
                     appVersion = version,
                     onOpen = {
@@ -79,11 +82,9 @@ fun ShubNavHost(container: AppContainer) {
                     onCheck = { container.sync.refresh() },
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
-                        val uf = region?.uf
                         // dados da região ativa e municípios baixados primeiro; o app depois
-                        val data = sync.regions.firstOrNull { it.uf.equals(uf, ignoreCase = true) && UpdateSummary.hasUpdates(listOf(it)) }
                         when {
-                            data != null -> container.sync.installUpdates(data.uf)
+                            activeData != null -> container.sync.installUpdates(activeData.uf)
                             sync.appUpdate != null -> container.sync.downloadApp()
                         }
                         nav.push(Screen.Sync)

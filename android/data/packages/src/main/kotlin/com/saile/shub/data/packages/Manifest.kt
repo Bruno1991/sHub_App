@@ -56,6 +56,8 @@ data class RegionManifest(
         private val NAME = Regex("^[a-z0-9]+(?:[-_][a-z0-9]+)*\\.(sqlite|pmtiles)$")
         /** Slug de área: vira nome de pasta no aparelho, então só minúsculas, dígitos e hífens. */
         val AREA_ID = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
+        /** Código IBGE de município: 7 dígitos. */
+        private val IBGE_CODE = Regex("^[0-9]{7}$")
 
         fun parse(raw: ByteArray): RegionManifest {
             val o = JSONObject(String(raw, Charsets.UTF_8))
@@ -68,9 +70,15 @@ data class RegionManifest(
                 require(NAME.matches(name)) { "nome de arquivo inválido: $name" }
                 val sha = f.getString("sha256").lowercase()
                 require(Regex("^[0-9a-f]{64}$").matches(sha)) { "sha256 inválido" }
-                PackageFile(kind, name, f.getLong("size"), sha)
+                val size = f.getLong("size")
+                require(size >= 0) { "tamanho inválido: $name" }
+                PackageFile(kind, name, size, sha)
             }
+            require(files.map { it.name }.toSet().size == files.size) { "arquivo repetido no manifesto" }
             fun doubles(key: String) = o.getJSONArray(key).let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
+            val bounds = doubles("bounds").also { require(it.size == 4) { "bounds inválido" } }
+            val center = doubles("center").also { require(it.size >= 2) { "center inválido" } }
+            val code = o.optString("code").takeIf { it.isNotBlank() }?.also { require(IBGE_CODE.matches(it)) { "código IBGE inválido: $it" } }
             val attr = o.optJSONArray("attribution")
             val area = o.optString("area").takeIf { it.isNotBlank() }?.also { require(AREA_ID.matches(it)) { "área inválida: $it" } }
             return RegionManifest(
@@ -78,13 +86,13 @@ data class RegionManifest(
                 name = o.getString("name"),
                 version = o.getString("version"),
                 createdAt = o.optString("createdAt").takeIf { it.isNotBlank() },
-                bounds = doubles("bounds"),
-                center = doubles("center"),
+                bounds = bounds,
+                center = center,
                 attribution = (0 until (attr?.length() ?: 0)).map { attr!!.getString(it) },
                 files = files,
                 raw = raw,
                 area = area,
-                code = o.optString("code").takeIf { it.isNotBlank() },
+                code = code,
             )
         }
 
