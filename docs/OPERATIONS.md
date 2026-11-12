@@ -15,7 +15,8 @@ Guarde cópias fora do PC.
 
 ## 1. Atualizar os dados de uma região
 
-Coloque as fontes em `.data/sources/<uf>/`: `rd_<uf>.gpkg`, `uc_<uf>.json`, `padrao_<uf>.pmtiles`, `satelite_<uf>.pmtiles`
+Coloque as fontes em `.data/sources/<uf>/`: `rede_<uf>.gpkg`, `clientes_<uf>.json` (os nomes antigos `rd_`/`uc_` ainda
+são aceitos), `padrao_<uf>.pmtiles`, `satelite_<uf>.pmtiles`
 e, opcional, `detalhe_<uf>.pmtiles` (satélite detalhado: raster WebP, PMTiles v3, ex.: CBERS-4A 2 m de Cacoal, z12–16).
 Com o detalhe presente, o manifesto ganha o tipo `satellite_detail` e a atribuição "Imagem CBERS-4A © INPE (CC BY 4.0)";
 no app ele é desenhado por cima do Sentinel-2 só dentro dos limites e zooms do arquivo.
@@ -31,6 +32,37 @@ cd pipeline
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
 na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s na memória e 5 min no KV; "Verificar atualizações" no app força a
 releitura, no máximo uma vez a cada 20 s).
+
+### 1.1 Pasta do Drive (energisa-data) e padrão de nomes
+
+O padrão vale para todas as UFs e está em `pipeline/shub_pipeline/layout.py`:
+
+```text
+energisa-data/
+  README.md                         o que há na pasta e o padrão de nomes (gerado)
+  sHub_latest.apk, app_manifest.json(.sig)
+  <uf>/                             sigla minúscula
+    README.md                       arquivos entregues, tamanhos e versão (gerado a cada --publish)
+    manifest_<uf>.json(.sig)        + rede_/clientes_/municipios_<uf>.sqlite, padrao_/satelite_/detalhe_<uf>.pmtiles
+    fontes/                         entrada do pipeline; o Worker NUNCA entrega nada daqui
+      README.md
+      rede_<uf>.gpkg  clientes_<uf>.json  satelite-<origem>_<uf>_<recorte>_z<min>-<max>.mbtiles
+```
+
+Nomes: campos separados por `_`, palavras dentro de um campo por `-`, minúsculo e sem acento. Só o que o manifesto
+assinado lista chega ao app; arquivos soltos na pasta da UF aparecem no README como "fora do padrão".
+
+```bash
+cd pipeline
+.venv/Scripts/python drive_layout.py              # mostra o plano
+.venv/Scripts/python drive_layout.py --apply      # move soltos para fontes/, renomeia rd_/uc_, grava os README.md
+.venv/Scripts/python drive_layout.py --apply --rename "ro:nome_atual.mbtiles=satelite-google_ro_cacoal-10km_z10-18.mbtiles"
+```
+
+Nunca apaga nada; renomear e mover mantêm o ID do arquivo (links continuam valendo). Reorganizado em 12/11/2026:
+`ro/rd_ro.gpkg` → `ro/fontes/rede_ro.gpkg`, `ro/uc_ro.json` → `ro/fontes/clientes_ro.json`, o MBTiles do Google
+(z10–18, Cacoal + 10 km, 6,9 GB) → `ro/fontes/satelite-google_ro_cacoal-10km_z10-18.mbtiles`. Uso das imagens Google
+informado como autorizado pelo usuário em 12/11/2026 (base de testes); ainda **fora do pacote entregue ao app**.
 
 ## 2. Worker
 

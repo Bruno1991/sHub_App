@@ -140,3 +140,35 @@ def test_satellite_detail_map_is_packaged_with_cbers_attribution(tmp_path):
     assert manifest.verify(body, sig, manifest.public_key_b64(sk))
     detail = next(f for f in m["files"] if f["kind"] == "satellite_detail")
     assert detail["name"] == "detalhe_xx.pmtiles" and detail["size"] == len(b"PMTiles\x03detalhe")
+
+
+# ---------- padrão de nomes do Drive (layout) ----------
+
+def test_layout_nomes_padrao_e_fontes_antigas(tmp_path):
+    from shub_pipeline import layout
+    assert layout.is_standard_name("rede_ro.sqlite")
+    assert layout.is_standard_name("satelite-google_ro_cacoal-10km_z10-18.mbtiles")
+    assert not layout.is_standard_name("Cacoal Poligono.mbtiles")
+    assert not layout.is_standard_name("rede_RO.sqlite")
+    # nome antigo aceito enquanto o novo não existe; o novo tem prioridade
+    (tmp_path / "rd_ro.gpkg").write_bytes(b"x")
+    assert layout.source_path(tmp_path, "ro", "network").name == "rd_ro.gpkg"
+    (tmp_path / "rede_ro.gpkg").write_bytes(b"x")
+    assert layout.source_path(tmp_path, "ro", "network").name == "rede_ro.gpkg"
+    assert layout.source_path(tmp_path, "ro", "clients").name == "clientes_ro.json"
+    assert layout.legacy_renames("mt") == {"rd_mt.gpkg": "rede_mt.gpkg", "uc_mt.json": "clientes_mt.json"}
+
+
+def test_layout_readmes():
+    from shub_pipeline import layout
+    m = {"name": "Rondônia", "version": "2026.11.10.2100", "createdAt": "2026-11-10T21:00:00+00:00",
+         "files": [{"name": "rede_ro.sqlite", "kind": "network", "size": 380000000}]}
+    uf = layout.render_uf("ro", m, [layout.Entry("solto.bin", 1)], True)
+    assert "versão 2026.11.10.2100" in uf and "`rede_ro.sqlite`" in uf and "362,4 MB" in uf
+    assert "`fontes/`" in uf and "`solto.bin`" in uf
+    vazio = layout.render_uf("mt", None, [], True)
+    assert "Sem dados publicados" in vazio and "rede_mt.gpkg" in vazio
+    f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("satelite-google_ro_cacoal-10km_z10-18.mbtiles", 5)])
+    assert "Vira rede_<uf>.sqlite" in f and "NÃO faz parte do pacote" in f and "Imagens © Google" in f
+    root = layout.render_root({"ro": "2026.11.10.2100", "mt": None}, "2.2.1")
+    assert "versão 2.2.1" in root and "`ro/` (versão 2026.11.10.2100)" in root and "`mt/`" in root

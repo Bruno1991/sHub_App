@@ -3,9 +3,11 @@
   .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia"            # só gera
   .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia" --publish  # gera e envia ao Drive
 
-Fontes esperadas em ../.data/sources/<uf>/:  rd_<uf>.gpkg, uc_<uf>.json, padrao_<uf>.pmtiles, satelite_<uf>.pmtiles
-e, opcional, detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal).
-Saída em ../.data/packages/<uf>/ — a mesma pasta serve para importar no app ("Importar dados de uma pasta").
+Fontes esperadas em ../.data/sources/<uf>/ (padrão de nomes em shub_pipeline/layout.py): rede_<uf>.gpkg,
+clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles, satelite_<uf>.pmtiles e, opcional,
+detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal).
+Saída em ../.data/packages/<uf>/. Com --publish, envia ao Drive <uf>/ só o que mudou, o manifesto por último e
+atualiza o <uf>/README.md.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from pathlib import Path
 from shapely.ops import unary_union
 from shapely.geometry import shape
 
-from shub_pipeline import clients, manifest, municipalities, network
+from shub_pipeline import clients, layout, manifest, municipalities, network
 from shub_pipeline.drive import Drive
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -75,12 +77,12 @@ def main() -> int:
     print("[2/5] rede elétrica", flush=True)
     net = out / f"rede_{uf}.sqlite"
     if "network" not in a.skip:
-        print("  ", network.build(src / f"rd_{uf}.gpkg", net), flush=True)
+        print("  ", network.build(layout.source_path(src, uf, "network"), net), flush=True)
 
     print("[3/5] clientes", flush=True)
     cli = out / f"clientes_{uf}.sqlite"
     if "clients" not in a.skip:
-        clients.build(src / f"uc_{uf}.json", cli)
+        clients.build(layout.source_path(src, uf, "clients"), cli)
 
     print("[4/5] mapas", flush=True)
     maps = copy_maps(uf, src, out)
@@ -114,6 +116,12 @@ def main() -> int:
         for n in (f"manifest_{uf}.json", f"manifest_{uf}.json.sig"):  # manifesto por último
             d.upload(out / n, folder)
             print("   ↑", n, flush=True)
+        delivered = {p.name for _, p in files} | {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, layout.FONTES}
+        listing = d.list(folder)
+        extra = [layout.Entry(f.name, f.size) for f in listing if f.name not in delivered]
+        has_fontes = any(f.name == layout.FONTES for f in listing)
+        d.upload_text(layout.render_uf(uf, m, extra, has_fontes), folder, layout.README)
+        print("   ↑", layout.README, flush=True)
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
 

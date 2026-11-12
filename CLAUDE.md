@@ -90,7 +90,9 @@ região com um submenu de versão por banco) seguem o padrão do sFoto e abrem r
 
 Sem ativação nem importação por pasta (removidas a pedido em 11/11/2026; não reintroduzir sem pedido). O Worker (v5 no ar,
 v6 com `/catalog` e cache no KV pronto) só tem rotas de leitura abertas; a integridade continua no manifesto
-assinado. Desempenho medido e plano em `docs/PERFORMANCE.md`. "Verificar atualizações" (Home e
+assinado. Desempenho medido e plano em `docs/PERFORMANCE.md`.
+Pasta do Drive: padrão de nomes em `pipeline/shub_pipeline/layout.py` (`<uf>/` entregue pelo manifesto, `<uf>/fontes/`
+nunca entregue, README.md gerados por `pipeline/drive_layout.py` e pelo `--publish`); ver OPERATIONS.md §1.1. "Verificar atualizações" (Home e
 Atualizações) força a releitura do catálogo; a Home avisa quando há arquivos mais recentes que os instalados
 (`VersionNotices`, `UpdateSummary`) e "Baixar atualização" já inicia o download. `RegionStore(root, Pref)` roda em
 teste JVM.

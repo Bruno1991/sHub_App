@@ -62,13 +62,14 @@ vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás 
 ## Versão 2.2.1 — validação no A23 (12/11/2026)
 
 Correções da revisão de código do 2.2.0. Automatizados verdes (54 testes Android, 6 do pipeline, 10 do Worker v6;
-lint sem erros; debug e release compilados). Worker v6 ainda não publicado.
+lint sem erros; debug e release compilados). Pipeline: 8 testes (inclui o padrão de nomes do Drive).
 
 | Verificação | Estado |
 |---|---|
 | Release 2.2.1 por cima do 2.2.0: dados mantidos; Home "Em dia" usando o Worker v5 (sem `/catalog`, cai para as rotas antigas) | ✅ |
 | Desempenho (partida, memória, arrasto no sGis) | ✅ medido; ver [PERFORMANCE.md](PERFORMANCE.md) |
-| Verificação pelo `/catalog` (Worker v6) | ⬜ depende de publicar o Worker v6 |
+| Verificação pelo `/catalog` (Worker v6 05703daf): resultado "Tudo em dia" na própria Home em menos de 4 s | ✅ |
+| APK 2.2.1 publicado no Drive (mesmo link; MD5 conferido) e servido pelo Worker | ✅ |
 
 ## Versão 2.2.0 — validação no A23 (11/11/2026)
 

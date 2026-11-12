@@ -91,7 +91,25 @@ class Drive:
         part.replace(dest)
         return dest
 
-    def upload(self, path: Path, folder_id: str, name: str | None = None, chunk: int = 32 << 20) -> str:
+    def update(self, file_id: str, name: str | None = None, add_parent: str | None = None, remove_parent: str | None = None) -> dict:
+        """Renomeia e/ou move um arquivo (mesmo ID: links e permissões continuam valendo)."""
+        q = {"supportsAllDrives": "true", "fields": "id,name,parents"}
+        if add_parent:
+            q["addParents"] = add_parent
+        if remove_parent:
+            q["removeParents"] = remove_parent
+        return self._json(f"{API}/files/{file_id}?{urllib.parse.urlencode(q)}", "PATCH", {"name": name} if name else {})
+
+    def upload_text(self, text: str, folder_id: str, name: str, content_type: str = "text/markdown") -> str:
+        """Grava um arquivo de texto pequeno (ex.: README.md), substituindo o de mesmo nome."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / name
+            p.write_text(text, encoding="utf-8", newline="\n")
+            return self.upload(p, folder_id, name, content_type=content_type)
+
+    def upload(self, path: Path, folder_id: str, name: str | None = None, chunk: int = 32 << 20,
+               content_type: str = "application/octet-stream") -> str:
         name = name or path.name
         existing = next((f for f in self.list(folder_id) if f.name == name and f.mime != FOLDER_MIME), None)
         if existing and existing.md5 == md5(path):
@@ -102,7 +120,7 @@ class Drive:
             f"{UPLOAD}/files?uploadType=resumable&supportsAllDrives=true"
         with self._req(url, "PATCH" if existing else "POST", meta, {
             "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": str(size),
-            "X-Upload-Content-Type": "application/octet-stream"}) as r:
+            "X-Upload-Content-Type": content_type}) as r:
             session = r.headers["Location"]
         sent = 0
         with open(path, "rb") as fh:
