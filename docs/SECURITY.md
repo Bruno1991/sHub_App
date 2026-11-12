@@ -23,8 +23,13 @@
 
 ## Pendências conhecidas
 
+Contexto: laboratório regional (só RO, Drive + Worker; ver PLAN.md, "Fase atual"). As pendências abaixo são
+aceitas nesta fase e devem ser resolvidas na distribuição oficial, que terá outra origem e outra entrega.
+
 - Os pacotes ficam sem criptografia no armazenamento privado do app. Isso protege contra outros apps, mas não
   contra um aparelho com root. Criptografar (SQLCipher) custaria desempenho no mapa; reavaliar se a política da empresa exigir.
 - **Dados abertos a quem tiver o app:** qualquer um que conheça a URL do Worker baixa a rede e a base de clientes,
   e não há como bloquear um aparelho perdido. Resolver antes de distribuir fora da equipe de testes.
+- Publicação do pacote base: janela de segundos entre a troca de nomes e o manifesto novo (o app recusa pelo
+  SHA-256 e tenta de novo). O APK fica no mesmo ID de propósito (link compartilhado). Ver OPERATIONS §1.2.
 - Sem limite de requisições no Worker: downloads repetidos consomem a cota do Drive da Service Account.

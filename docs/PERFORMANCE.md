@@ -1,5 +1,8 @@
 # Desempenho — avaliação de ponta a ponta e plano
 
+> Fase de laboratório regional (só RO, Drive + Worker): os limites de escala do Drive e do Worker estão
+> registrados, mas a migração de armazenamento fica para a adoção oficial (PLAN.md, "Fase atual").
+
 Medido em 12/11/2026 (app 2.2.1 release no Galaxy A23, Worker v5 no ar, pacote RO 2026.11.10.2100).
 
 ## Onde estamos

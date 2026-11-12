@@ -17,6 +17,10 @@ malha IBGE                        rotas abertas (fase de testes)      de uma vez
 ```
 
 O servidor prepara pacotes por região já indexados; o celular só baixa, confere e usa.
+
+**Fase atual: laboratório regional, só Rondônia.** Os dados ficam no Google Drive (teste com os eletricistas para
+colher retorno). Se o app for adotado oficialmente, a origem e a entrega dos dados mudam; por isso tudo segue um
+padrão (nomes, manifestos, esquemas). Ver [docs/PLAN.md](docs/PLAN.md#fase-atual-laboratório-regional-decisão-de-12112026).
 Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Estrutura

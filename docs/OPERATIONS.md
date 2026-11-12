@@ -1,5 +1,8 @@
 # Operação
 
+Fase de laboratório regional (só RO, tudo no Google Drive; ver PLAN.md, "Fase atual"): não migrar o
+armazenamento nem publicar outras UFs sem decisão do usuário. Manter o padrão de nomes e o layout do §1.1.
+
 Pré-requisitos no PC: JDK 17 (`C:\dev\jdk-17.0.2`), Android SDK, Python 3.12 (`pipeline/.venv`),
 Node 20, `gcloud` autenticado (Drive) e `C:\dev\.env` com as variáveis abaixo.
 
@@ -88,6 +91,19 @@ Satélite: só entra imagem de origem com licença conferida (`SATELLITE_ORIGINS
 assinatura e o ID do Drive de cada arquivo de cada município completo. O Worker lê só esse índice (uma leitura por
 UF), então o catálogo cabe no limite de subrequisições do Worker com qualquer número de municípios. Município fora do
 índice não aparece no app. `drive_layout.py --apply` também regrava o índice.
+
+Publicação sem janela de inconsistência (`shub_pipeline/publish.py`, usado pelo `build_region`, `build_area` e
+`drive_layout`):
+1. restos da publicação anterior (`<nome>.old`, `<nome>.novo`) vão para a lixeira do Drive;
+2. cada arquivo que mudou sobe como `<nome>.novo`, com **ID novo** (nada publicado muda enquanto sobe);
+3. troca rápida de nomes: o atual vira `<nome>.old` (mesmo ID e conteúdo) e o novo assume o nome. Nos municípios o
+   Worker serve por ID (índice), então o índice antigo vale até ser trocado. **No pacote base** o Worker acha os
+   arquivos pelo nome: sobra uma janela de segundos (que o cache do KV pode guardar por até 5 min) em que o app
+   recusa o arquivo pelo SHA-256 e tenta de novo; fechar exige índice com IDs também para o base (Worker v8);
+4. manifesto e assinatura; 5. índice `areas_<uf>.json` (a cada município) e README.md.
+Upload resumível com retomada em falha de rede. A chave de assinatura precisa existir e ser o par de
+`config/manifest_public_key.txt` (`load_signing_key`); senão a publicação é abortada (nunca se gera chave nova).
+O Worker guarda o último catálogo bom no KV (`catalog:v7:last-good`) e o serve se o Drive falhar.
 
 Ordem na troca para o 2.4.0: publique os municípios e o app 2.4.0 **antes** do pacote base sem endereços. Um app
 2.3.x que baixar o base novo perde `enderecos_<uf>.sqlite` e `detalhe_<uf>.pmtiles` (o `cleanup` apaga o que saiu

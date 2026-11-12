@@ -11,6 +11,21 @@ Hub de ferramentas de campo para eletricistas, **100% offline**; dados e app atu
 
 Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 
+## Fase atual: laboratório regional (decisão de 12/11/2026)
+
+- O sHub está em **laboratório e teste regional**: o objetivo é colher o retorno dos eletricistas sobre o que
+  melhorar. Só **Rondônia** é trabalhada nesta fase; as outras UFs têm pasta no Drive com o padrão pronto, sem dados.
+- **Tudo fica no Google Drive** (`energisa-data`), servido pelo Worker. Não migrar para outro armazenamento (R2, S3,
+  servidor próprio) nesta fase. Os limites conhecidos (cota de download do Drive, catálogo único, plano gratuito da
+  Cloudflare) não pesam com a equipe de testes; ver `docs/PERFORMANCE.md`.
+- Depois de meses de teste e consolidação, se o app for adotado oficialmente pela empresa, **a origem dos dados e a
+  forma de entrega vão mudar** (sistemas e infraestrutura da distribuidora, controle de acesso, distribuição
+  gerenciada). Por isso o foco agora é manter **tudo padronizado**: nomes e layout do Drive, manifestos assinados,
+  esquemas dos bancos e contratos Python ↔ Kotlin. Assim a troca futura é só de origem e de transporte, sem mudar o
+  app nem o formato dos pacotes.
+- Adiado para a fase oficial: armazenamento de objetos, catálogo por UF com cache (ETag), limite de requisições e
+  controle de acesso por aparelho.
+
 ## Princípios
 
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.
