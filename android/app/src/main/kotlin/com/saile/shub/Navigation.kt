@@ -78,7 +78,6 @@ fun ShubNavHost(container: AppContainer) {
                     },
                     onSync = { nav.push(Screen.Sync) },
                     onCheck = { container.sync.refresh() },
-                    onDismissMessage = { container.sync.dismissMessage() },
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
                         val uf = region?.uf

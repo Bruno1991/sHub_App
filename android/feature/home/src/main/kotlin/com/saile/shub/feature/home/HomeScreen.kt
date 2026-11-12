@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +55,7 @@ data class HomeStatus(
     val busyTask: String?,
     /** Hora da última verificação de atualizações (ms), ou null se ainda não verificou. */
     val lastCheck: Long? = null,
-    /** Resultado ou erro do último trabalho de atualização (some ao tocar em OK). */
+    /** Resultado ou erro do último trabalho de atualização, mostrado no cartão "Atualizações". */
     val message: String? = null,
     val isError: Boolean = false,
     val updatesAvailable: Boolean,
@@ -75,7 +74,6 @@ fun HomeScreen(
     onSync: () -> Unit,
     onCheck: () -> Unit,
     onDownloadUpdate: () -> Unit,
-    onDismissMessage: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -102,13 +100,6 @@ fun HomeScreen(
 
         val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
         notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
-
-        status.message?.let { msg ->
-            SectionCard {
-                Text(msg, color = if (status.isError) ShubColors.Danger else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-                TextButton(onClick = onDismissMessage) { Text("OK") }
-            }
-        }
 
         if (region == null) {
             SectionCard(title = "Primeiro uso") {
@@ -227,17 +218,26 @@ private fun SyncRow(s: HomeStatus, onSync: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Atualizações", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    when {
-                        s.busyTask != null -> s.busyTask
-                        s.updatesAvailable -> "Há atualização disponível"
-                        !s.wifi -> "Sem Wi-Fi · trabalhando offline"
-                        s.lastCheck != null -> "Em dia · verificado em ${Formats.dateTime(s.lastCheck)}"
-                        else -> "Ainda não verificado"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (s.updatesAvailable || s.busyTask != null) ShubColors.Warn else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // resultado da última verificação/download aqui mesmo (sem cartão separado no topo)
+                val (text, color) = when {
+                    s.busyTask != null -> s.busyTask to ShubColors.Warn
+                    s.message != null -> s.message to when {
+                        s.isError -> ShubColors.Danger
+                        s.updatesAvailable -> ShubColors.Warn
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    s.updatesAvailable -> "Há atualização disponível" to ShubColors.Warn
+                    !s.wifi -> "Sem Wi-Fi · trabalhando offline" to MaterialTheme.colorScheme.onSurfaceVariant
+                    s.lastCheck != null -> "Em dia" to MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> "Ainda não verificado" to MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+                if (s.busyTask == null && s.lastCheck != null) {
+                    Text(
+                        "Verificado em ${Formats.dateTime(s.lastCheck)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             StatusPill(if (s.wifi) "Wi-Fi" else "Offline", if (s.wifi) StatusLevel.Ok else StatusLevel.Neutral)
         }

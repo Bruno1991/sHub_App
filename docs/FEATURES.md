@@ -31,7 +31,7 @@ sobre o satélite voltaram a pedido do usuário (10/11/2026) como um ajuste do m
 | Função | Estado | Observação |
 |---|---|---|
 | Versões na Home | ✅ | "App 2.2.0 · Dados <versão>" no topo; aviso discreto quando os dados têm mais de 30 dias |
-| Verificar atualizações (2.2) | ✅ | Botão na Home e em Atualizações (só no Wi-Fi). Se o servidor tiver arquivos mais recentes que os instalados, a Home avisa ("Há arquivos mais recentes que os seus: app X e dados Y") com **Baixar atualização**, que já baixa e mostra o progresso. Sem novidade: "Em dia · verificado em …". Validado no A23 em 11/11/2026 |
+| Verificar atualizações (2.2) | ✅ | Botão na Home e em Atualizações (só no Wi-Fi). Se o servidor tiver arquivos mais recentes que os instalados, a Home avisa ("Há arquivos mais recentes que os seus: app X e dados Y") com **Baixar atualização**, que já baixa e mostra o progresso. O resultado (ou o erro) aparece dentro do próprio cartão "Atualizações", com "Verificado em dd/mm/aaaa hh:mm" embaixo (2.2.2, sem cartão separado no topo). Validado no A23 em 12/11/2026 |
 | Sem ativação (2.2) | ✅ | Convite, ativação e importação por pasta removidos; quem tem o APK baixa os dados pelo Worker (fase de testes, ver SECURITY.md) |
 
 ## sFoto (porte fiel do sFoto original)
