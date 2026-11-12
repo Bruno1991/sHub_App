@@ -4,13 +4,14 @@
   .venv\\Scripts\\python.exe build_region.py --uf RO --ibge 11 --name "Rondônia" --publish  # gera e envia ao Drive
 
 Fontes esperadas em ../.data/sources/<uf>/ (padrão de nomes em shub_pipeline/layout.py): rede_<uf>.gpkg,
-clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles, satelite_<uf>.pmtiles e, opcional,
-detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal). As fontes do IBGE
-do banco de endereços (enderecos-cnefe_<uf>.zip, setores-ibge_<uf>.gpkg) são baixadas sozinhas se faltarem. Com
---skip addresses, um enderecos_<uf>.sqlite já gerado continua no pacote; se a etapa falhar, o pacote segue sem ela
-(ou com o banco anterior) e o aviso aparece no log.
-Saída em ../.data/packages/<uf>/. Com --publish, envia ao Drive <uf>/ só o que mudou, o manifesto por último e
-atualiza o <uf>/README.md.
+clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles e satelite_<uf>.pmtiles.
+Saída em ../.data/packages/<uf>/ (pacote base, entregue a todos). Com --publish, envia ao Drive <uf>/ só o que mudou,
+o manifesto por último e atualiza o <uf>/README.md.
+
+Endereços e satélite de alta resolução são por município desde o 2.4.0 (build_area.py). Aqui só se gera o banco de
+endereços da UF inteira, intermediário em ../.data/work/<uf>/enderecos_<uf>.sqlite, que o build_area recorta. As
+fontes do IBGE (enderecos-cnefe_<uf>.zip, setores-ibge_<uf>.gpkg) são baixadas sozinhas se faltarem; com
+--skip addresses, o banco intermediário existente é mantido.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from pathlib import Path
 from shapely.ops import unary_union
 from shapely.geometry import shape
 
-from shub_pipeline import addresses, clients, layout, manifest, municipalities, network
+from shub_pipeline import addresses, areas, clients, layout, manifest, municipalities, network
 from shub_pipeline.common import normalize
 from shub_pipeline.drive import Drive
 
@@ -33,13 +34,16 @@ if hasattr(sys.stdout, "reconfigure"):
 
 ROOT = Path(__file__).resolve().parent.parent / ".data"
 
+WORK = ROOT / "work"
+
 BASE_ATTRIBUTION = ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"]
 DETAIL_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
 
 
 def map_files(uf: str) -> list[tuple[str, str]]:
-    """(kind, arquivo) dos mapas PMTiles, na ordem do manifesto; cada um entra só se existir."""
-    return [("basemap", f"padrao_{uf}.pmtiles"), ("satellite", f"satelite_{uf}.pmtiles"), ("satellite_detail", f"detalhe_{uf}.pmtiles")]
+    """(kind, arquivo) dos mapas PMTiles do pacote base, na ordem do manifesto; cada um entra só se existir.
+    O satélite de alta resolução é por município (build_area.py)."""
+    return [("basemap", f"padrao_{uf}.pmtiles"), ("satellite", f"satelite_{uf}.pmtiles")]
 
 
 def copy_maps(uf: str, src: Path, out: Path) -> list[tuple[str, Path]]:
@@ -91,8 +95,12 @@ def main() -> int:
     print("[4/6] mapas", flush=True)
     maps = copy_maps(uf, src, out)
 
-    print("[5/6] endereços (CNEFE/IBGE, setores, ruas do mapa padrão)", flush=True)
-    adr = out / f"enderecos_{uf}.sqlite"
+    print("[5/6] endereços da UF (intermediário; o build_area recorta por município)", flush=True)
+    adr = WORK / uf / f"enderecos_{uf}.sqlite"
+    adr.parent.mkdir(parents=True, exist_ok=True)
+    legacy = out / f"enderecos_{uf}.sqlite"  # até o 2.3: o banco da UF ficava no pacote
+    if legacy.exists() and not adr.exists():
+        legacy.replace(adr)
     if "addresses" in a.skip:
         print("   (pulado; " + ("usa o banco existente)" if adr.exists() else "sem banco de endereços)"), flush=True)
     elif not (src / f"padrao_{uf}.pmtiles").exists():
@@ -112,18 +120,16 @@ def main() -> int:
             print(f"   {counts} · {adr.stat().st_size / 1e6:.1f} MB", flush=True)
         except Exception as e:  # noqa: BLE001 — endereço é opcional: o resto do pacote não pode ser perdido
             print(f"   AVISO: endereços não gerados ({e!r}); "
-                  + ("mantido o banco anterior" if adr.exists() else "pacote sem endereços"), flush=True)
-    extra = [("addresses", adr)] if adr.exists() else []
+                  + ("mantido o banco anterior" if adr.exists() else "sem banco de endereços"), flush=True)
 
     print("[6/6] manifesto assinado", flush=True)
     region = {
         "uf": a.uf.upper(), "name": a.name,
         "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
         "center": [round(c.x, 5), round(c.y, 5), 6.5],
-        "attribution": attribution({k for k, _ in maps} | {k for k, _ in extra}),
+        "attribution": attribution({k for k, _ in maps}),
     }
-    files = [("network", net), ("clients", cli), ("municipalities", mun)] + extra
-    files += maps
+    files = [("network", net), ("clients", cli), ("municipalities", mun)] + maps
     sk = manifest.load_or_create_key()
     m = manifest.build(region, files)
     body, sig = manifest.sign(m, sk)
@@ -144,14 +150,24 @@ def main() -> int:
         for n in (f"manifest_{uf}.json", f"manifest_{uf}.json.sig"):  # manifesto por último
             d.upload(out / n, folder)
             print("   ↑", n, flush=True)
-        delivered = {p.name for _, p in files} | {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, layout.FONTES}
-        listing = d.list(folder)
-        extra = [layout.Entry(f.name, f.size) for f in listing if f.name not in delivered]
-        has_fontes = any(f.name == layout.FONTES for f in listing)
-        d.upload_text(layout.render_uf(uf, m, extra, has_fontes), folder, layout.README)
+        publish_index_and_readme(d, uf, folder, m, {p.name for _, p in files})
         print("   ↑", layout.README, flush=True)
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
+
+
+def publish_index_and_readme(d: Drive, uf: str, folder: str, m: dict | None, delivered_names: set[str]) -> None:
+    """Grava <uf>/areas_<uf>.json (índice dos municípios que o Worker lê numa ida só) e o README.md da UF."""
+    from shub_pipeline.drive import FOLDER_MIME
+
+    entries = areas.collect(d, uf, folder)
+    d.upload_text(areas.render_index(entries), folder, areas.index_name(uf), content_type="application/json")
+    delivered = delivered_names | {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, areas.index_name(uf)}
+    listing = d.list(folder)
+    extra = [layout.Entry(f.name, f.size) for f in listing if f.mime != FOLDER_MIME and f.name not in delivered]
+    has_fontes = any(f.name == layout.FONTES and f.mime == FOLDER_MIME for f in listing)
+    found = [layout.AreaEntry(e["id"], e["name"], e["version"], e["size"]) for e in entries]
+    d.upload_text(layout.render_uf(uf, m, extra, has_fontes, found), folder, layout.README)
 
 
 if __name__ == "__main__":

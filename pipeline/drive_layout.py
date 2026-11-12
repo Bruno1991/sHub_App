@@ -8,7 +8,8 @@ O que faz, em cada pasta de UF:
 - arquivos fora do manifesto (fontes, testes) vão para <uf>/fontes/, com o nome padrão (shub_pipeline/layout.py):
   rd_<uf>.gpkg → rede_<uf>.gpkg, uc_<uf>.json → clientes_<uf>.json, e os de --rename;
 - cria <uf>/fontes/ em todas as UFs (estrutura pronta para os próximos estados);
-- grava README.md na raiz, em cada <uf>/ e em cada <uf>/fontes/.
+- grava README.md na raiz, em cada <uf>/ (com a lista de municípios) e em cada <uf>/fontes/; as pastas de
+  município (<uf>/<município>/) não são mexidas (o README delas é do build_area.py).
 Nunca apaga nada e não toca nos arquivos do manifesto (renomear/mover mantém o ID: links continuam valendo).
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ import json
 import re
 import sys
 
+import build_region
 from shub_pipeline import layout
 from shub_pipeline.drive import API, FOLDER_MIME, ROOT_FOLDER_ID, Drive, DriveFile
 
@@ -59,7 +61,7 @@ def main() -> int:
         manifest = read_json(d, man_file) if man_file else None
         regions[uf] = manifest["version"] if manifest else None
         delivered = {f["name"] for f in (manifest or {}).get("files", [])}
-        delivered |= {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, layout.FONTES}
+        delivered |= {f"manifest_{uf}.json", f"manifest_{uf}.json.sig", layout.README, layout.FONTES, f"areas_{uf}.json"}
         renames = {**layout.legacy_renames(uf), **extra_renames.get(uf, {})}
 
         fontes = next((f for f in files if f.mime == FOLDER_MIME and f.name == layout.FONTES), None)
@@ -96,7 +98,7 @@ def main() -> int:
         print(f"{act}{uf}/README.md e {uf}/fontes/README.md ({len([e for e in entries if e.name != layout.README])} fonte(s))")
         if a.apply:
             d.upload_text(layout.render_fontes(uf, entries), fontes_id, layout.README)
-            d.upload_text(layout.render_uf(uf, manifest, [], True), folder.id, layout.README)
+            build_region.publish_index_and_readme(d, uf, folder.id, manifest, {f["name"] for f in (manifest or {}).get("files", [])})
 
     am = next((f for f in top if f.name == "app_manifest.json"), None)
     app = read_json(d, am) if am else None

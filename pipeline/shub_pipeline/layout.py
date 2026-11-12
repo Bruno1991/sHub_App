@@ -7,7 +7,11 @@ Padrão de nomes da pasta de distribuição no Drive (energisa-data) e os README
       <uf>/                              sigla minúscula de 2 letras
         README.md                        gerado por render_uf() a cada publicação da região
         manifest_<uf>.json(.sig)         manifesto assinado (gravado por último)
-        <conteúdo>_<uf>.<ext>            arquivos entregues ao app (só os listados no manifesto)
+        <conteúdo>_<uf>.<ext>            pacote base entregue ao app (só os listados no manifesto)
+        <município>/                     um pacote por município, baixado só se o usuário escolher no app
+          README.md                      gerado por render_area()
+          manifest_<uf>_<município>.json(.sig)
+          satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles, enderecos_<uf>_<município>.sqlite
         fontes/                          entrada do pipeline; o Worker nunca entrega nada daqui
           README.md                      gerado por render_fontes()
           rede_<uf>.gpkg, clientes_<uf>.json, <conteúdo>-<origem>_<uf>_<recorte>_z<min>-<max>.<ext>
@@ -31,8 +35,18 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "municipalities": ("municipios_{uf}.sqlite", "Malha de municípios do IBGE; dá o \"Cidade-UF\" do carimbo do sFoto sem internet."),
     "basemap": ("padrao_{uf}.pmtiles", "Mapa padrão vetorial (ruas, bairros, nomes); também fornece os nomes das ruas sobre o satélite."),
     "satellite": ("satelite_{uf}.pmtiles", "Satélite da região inteira (fundo do modo Satélite)."),
+    # legados (até o pacote 2026.11.12): desde o 2.4.0 vêm por município (AREA_DELIVERED)
     "satellite_detail": ("detalhe_{uf}.pmtiles", "Satélite de alta resolução de parte da região, desenhado por cima do satélite da região."),
     "addresses": ("enderecos_{uf}.sqlite", "Endereço offline do carimbo do sFoto: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
+}
+BASE_KINDS = ("network", "clients", "municipalities", "basemap", "satellite")
+
+# arquivos da pasta de um município: kind → (nome, responsabilidade)
+AREA_DELIVERED: dict[str, tuple[str, str]] = {
+    "satellite_detail": ("satelite-<origem>_{uf}_{area}_z<min>-<max>.pmtiles",
+                         "Satélite de alta resolução do município (ex.: CBERS-4A 2 m, INPE), desenhado no sGis por cima do satélite da região."),
+    "addresses": ("enderecos_{uf}_{area}.sqlite",
+                  "Endereço offline do carimbo do sFoto no município: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
 }
 
 # fontes do pipeline: kind → (nome padrão, nomes antigos aceitos)
@@ -44,9 +58,10 @@ SOURCES: dict[str, tuple[str, tuple[str, ...]]] = {
 SOURCE_DESCRIPTIONS: list[tuple[str, str]] = [
     (r"^rede_[a-z]{2}\.gpkg$", "Rede elétrica exportada do sistema da distribuidora (GeoPackage). Vira rede_<uf>.sqlite."),
     (r"^clientes_[a-z]{2}\.json$", "Unidades consumidoras exportadas (JSON). Vira clientes_<uf>.sqlite."),
-    (r"^enderecos-cnefe_", "Endereços do Censo 2022 (CNEFE/IBGE) com coordenada. Vira enderecos_<uf>.sqlite."),
-    (r"^setores-ibge_", "Setores censitários 2022 (IBGE): bairro e situação urbana/rural. Vira enderecos_<uf>.sqlite."),
-    (r"^satelite-cbers4a_", "Mosaico CBERS-4A do INPE (CC BY 4.0) gerado pelo sMosaic. Vira detalhe_<uf>.pmtiles."),
+    (r"^enderecos-cnefe_", "Endereços do Censo 2022 (CNEFE/IBGE) com coordenada. Vira enderecos_<uf>_<município>.sqlite."),
+    (r"^setores-ibge_", "Setores censitários 2022 (IBGE): bairro e situação urbana/rural. Vira enderecos_<uf>_<município>.sqlite."),
+    (r"^enderecos_[a-z]{2}\.sqlite$", "Banco de endereços da UF inteira (intermediário). É recortado em enderecos_<uf>_<município>.sqlite."),
+    (r"^satelite-cbers4a_", "Mosaico CBERS-4A do INPE (CC BY 4.0) gerado pelo sMosaic. Vai para a pasta do município como .pmtiles."),
     (r"\.mbtiles$", "Mosaico de imagens (MBTiles)."),
 ]
 
@@ -112,6 +127,7 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "| `app_manifest.json.sig` | Assinatura (ECDSA P-256) do `app_manifest.json`. |",
         "| `README.md` | Este arquivo. |",
         "| `<uf>/` | Uma pasta por estado (sigla minúscula). Cada uma tem o próprio `README.md`. |",
+        "| `<uf>/<município>/` | Um pacote por município (satélite de alta resolução e endereços). O usuário escolhe no app quais baixar. |",
         "",
         "## Regiões",
         "",
@@ -122,8 +138,11 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "",
         "- Campos separados por `_` (conteúdo, UF, recorte, zooms); palavras dentro de um campo por `-`; tudo minúsculo,",
         "  sem acento nem espaço. Ex.: `rede_ro.sqlite`, `satelite-cbers4a_ro_cacoal_z12-16.mbtiles`.",
-        "- Entregues ao app (na pasta da UF): " + ", ".join(f"`{n.format(uf='<uf>')}`" for n, _ in DELIVERED.values())
-        + ", `manifest_<uf>.json` e `.sig`.",
+        "- Pacote base, entregue a todos (na pasta da UF): "
+        + ", ".join(f"`{DELIVERED[k][0].format(uf='<uf>')}`" for k in BASE_KINDS) + ", `manifest_<uf>.json` e `.sig`.",
+        "- Por município, entregue só a quem escolher (em `<uf>/<município>/`, nome do município sem acento, com `-`): "
+        + ", ".join(f"`{n.format(uf='<uf>', area='<município>')}`" for n, _ in AREA_DELIVERED.values())
+        + ", `manifest_<uf>_<município>.json` e `.sig`. Ex.: `ro/cacoal/enderecos_ro_cacoal.sqlite`.",
         "- Fontes do pipeline (em `<uf>/fontes/`): " + ", ".join(f"`{s.format(uf='<uf>')}`" for s, _ in SOURCES.values())
         + " e mosaicos `satelite-<origem>_<uf>_<recorte>_z<min>-<max>.mbtiles`.",
         "",
@@ -131,13 +150,24 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "",
         "- Dados de uma UF: `pipeline/build_region.py --uf <UF> --ibge <código> --name \"<Nome>\" --publish` (envia só o que",
         "  mudou e o manifesto por último; os celulares veem a versão nova na próxima verificação no Wi-Fi).",
+        "- Municípios: `pipeline/build_area.py --uf <UF> --ibge <código da UF> --areas <códigos IBGE> --publish`.",
         "- App: `tools/shub.py publish-app <apk>`.",
         "",
     ]
     return "\n".join(lines)
 
 
-def render_uf(uf: str, manifest: dict | None, extra: list[Entry], has_fontes: bool) -> str:
+@dataclass(frozen=True)
+class AreaEntry:
+    """Pasta de município na pasta da UF: slug, nome e versão publicada (None = pasta sem manifesto)."""
+    slug: str
+    name: str
+    version: str | None
+    size: int = 0
+
+
+def render_uf(uf: str, manifest: dict | None, extra: list[Entry], has_fontes: bool,
+              areas: list[AreaEntry] | tuple[AreaEntry, ...] = ()) -> str:
     """README da pasta da UF: o que é entregue (pelo manifesto) e o que fica fora da entrega."""
     U = uf.upper()
     lines = [f"# {uf}/ — {manifest['name'] if manifest else U}", ""]
@@ -161,7 +191,22 @@ def render_uf(uf: str, manifest: dict | None, extra: list[Entry], has_fontes: bo
             "Sem dados publicados. Para publicar esta UF, siga o padrão de nomes do `README.md` da raiz: coloque as fontes em",
             f"`{uf}/fontes/` (ex.: `rede_{uf}.gpkg`, `clientes_{uf}.json`) e rode o pipeline com `--uf {U} --publish`.",
         ]
+    if areas:
+        lines += [
+            "",
+            "## Municípios",
+            "",
+            "Um pacote por município, com satélite de alta resolução e endereços. **Não é baixado por todos**: o usuário",
+            "escolhe no app (Atualizações → Municípios) quais quer no aparelho. Cada pasta tem o próprio `README.md`.",
+            "",
+            "| Pasta | Município | Versão | Tamanho |",
+            "|---|---|---|---|",
+        ]
+        for e in sorted(areas, key=lambda e: e.name):
+            lines.append(f"| `{e.slug}/` | {e.name} | {e.version or 'sem dados publicados'} | {_mb(e.size) if e.size else '—'} |")
     lines += ["", f"| Também nesta pasta | Responsabilidade |", "|---|---|", "| `README.md` | Este arquivo (gerado pelo pipeline). |"]
+    if areas:
+        lines.append(f"| `areas_{uf}.json` | Índice dos municípios publicados (manifestos assinados e IDs dos arquivos), lido pelo servidor numa ida só. Gerado pelo pipeline. |")
     if has_fontes:
         lines.append("| `fontes/` | Arquivos de entrada do pipeline. **Não são entregues ao app.** Ver o README de lá. |")
     for e in extra:
@@ -185,4 +230,30 @@ def render_fontes(uf: str, entries: list[Entry]) -> str:
         lines.append(f"| `{e.name}` | {_mb(e.size)} | {describe_source(e.name)} |")
     lines.append(f"| `README.md` | — | Este arquivo (gerado pelo pipeline). |")
     lines.append("")
+    return "\n".join(lines)
+
+
+def render_area(uf: str, manifest: dict) -> str:
+    """README da pasta de um município (<uf>/<slug>/)."""
+    area, name = manifest["area"], manifest["name"]
+    lines = [
+        f"# {uf}/{area}/ — {name} ({uf.upper()}, IBGE {manifest.get('code', '?')})",
+        "",
+        f"Pacote do município, **versão {manifest['version']}** (gerado em {manifest.get('createdAt', '?')}). Só vai para",
+        "o aparelho de quem escolher este município no app. Os arquivos são conferidos pela assinatura do manifesto e pelo",
+        "SHA-256 de cada um. O pacote base da UF (rede, clientes, mapa padrão, satélite da região) fica na pasta de cima.",
+        "",
+        "| Arquivo | Tamanho | Responsabilidade |",
+        "|---|---|---|",
+    ]
+    for f in manifest.get("files", []):
+        lines.append(f"| `{f['name']}` | {_mb(int(f.get('size', 0)))} | {AREA_DELIVERED.get(f.get('kind', ''), ('', f.get('kind', '')))[1]} |")
+    lines += [
+        f"| `manifest_{uf}_{area}.json` | — | Lista assinada dos arquivos acima (nome, tipo, tamanho, SHA-256), versão e atribuições. Gravado por último na publicação. |",
+        f"| `manifest_{uf}_{area}.json.sig` | — | Assinatura ECDSA P-256 do manifesto. |",
+        "| `README.md` | — | Este arquivo (gerado pelo pipeline). |",
+        "",
+    ]
+    if manifest.get("attribution"):
+        lines += ["Fontes e atribuições: " + "; ".join(manifest["attribution"]) + ".", ""]
     return "\n".join(lines)

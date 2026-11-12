@@ -61,6 +61,18 @@ def build(region: dict, files: list[tuple[str, Path]], version: str | None = Non
     }
 
 
+def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
+    """Manifesto de um município (shub_pipeline/areas.py), mesma chave e mesmo formato canônico do da região.
+
+    area = {uf, id (slug), code (IBGE), name, bounds, center, attribution}. kinds: satellite_detail e addresses.
+    """
+    m = build({"uf": area["uf"], "name": area["name"], "bounds": area["bounds"], "center": area["center"],
+               "attribution": area.get("attribution", [])}, files, version)
+    m["area"] = area["id"]
+    m["code"] = str(area["code"])
+    return m
+
+
 def canonical(manifest: dict) -> bytes:
     return json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

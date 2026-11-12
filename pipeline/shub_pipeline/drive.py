@@ -91,6 +91,15 @@ class Drive:
         part.replace(dest)
         return dest
 
+    def read_bytes(self, file_id: str) -> bytes:
+        """Conteúdo de um arquivo pequeno (manifestos)."""
+        with self._req(f"{API}/files/{file_id}?alt=media&supportsAllDrives=true") as r:
+            return r.read()
+
+    def trash(self, file_id: str) -> dict:
+        """Manda para a lixeira do Drive (recuperável por 30 dias), nunca apaga de vez."""
+        return self._json(f"{API}/files/{file_id}?supportsAllDrives=true&fields=id,name,trashed", "PATCH", {"trashed": True})
+
     def update(self, file_id: str, name: str | None = None, add_parent: str | None = None, remove_parent: str | None = None) -> dict:
         """Renomeia e/ou move um arquivo (mesmo ID: links e permissões continuam valendo)."""
         q = {"supportsAllDrives": "true", "fields": "id,name,parents"}
