@@ -61,12 +61,10 @@ fun ShubNavHost(container: AppContainer) {
                     status = HomeStatus(
                         wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
                         message = sync.message, isError = sync.isError,
-                        updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
+                        updatesAvailable = sync.appUpdate != null || UpdateSummary.hasUpdates(sync.regions),
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
-                        // só versão realmente mais nova; arquivo faltando aparece como "Dados incompletos"
-                        newDataVersion = sync.regions.firstOrNull {
-                            it.uf.equals(region?.uf, ignoreCase = true) && UpdateSummary.isNewer(it)
-                        }?.remoteVersion,
+                        // só versão realmente mais nova (da região ou de município baixado); arquivo faltando não entra
+                        newDataVersion = UpdateSummary.newDataLabel(sync.regions.firstOrNull { it.uf.equals(region?.uf, ignoreCase = true) }),
                     ),
                     appVersion = version,
                     onOpen = {
@@ -82,9 +80,10 @@ fun ShubNavHost(container: AppContainer) {
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
                         val uf = region?.uf
-                        val data = sync.regions.firstOrNull { it.uf.equals(uf, ignoreCase = true) && it.installedVersion != null && it.pendingBytes > 0 }
+                        // dados da região ativa e municípios baixados primeiro; o app depois
+                        val data = sync.regions.firstOrNull { it.uf.equals(uf, ignoreCase = true) && UpdateSummary.hasUpdates(listOf(it)) }
                         when {
-                            data != null -> container.sync.installRegion(data.uf)
+                            data != null -> container.sync.installUpdates(data.uf)
                             sync.appUpdate != null -> container.sync.downloadApp()
                         }
                         nav.push(Screen.Sync)
@@ -102,15 +101,16 @@ fun ShubNavHost(container: AppContainer) {
                         onBack = { nav.pop() },
                     )
                 }
-                // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações)
+                // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações); rua e
+                // bairro pelo banco de endereços do município baixado (2.4.0) ou, em pacote antigo, o da região
                 Screen.Camera -> CameraScreen(
                     onBack = { nav.pop() },
                     place = { p ->
                         region?.let { r ->
-                            val city = r.municipalities?.name(p.lat, p.lon) ?: return@let null   // fora da região: nada
+                            val city = r.municipalities?.find(p.lat, p.lon) ?: return@let null   // fora da região: nada
                             // falha no banco de endereços não pode apagar a cidade já encontrada
-                            val a = runCatching { r.addresses?.lookup(p.lat, p.lon) }.getOrNull()
-                            OfflinePlace(city, r.uf, a?.street, a?.district, a?.urban)
+                            val a = runCatching { r.addressesFor(city.code, p.lat, p.lon)?.lookup(p.lat, p.lon) }.getOrNull()
+                            OfflinePlace(city.name, r.uf, a?.street, a?.district, a?.urban)
                         }
                     },
                 )

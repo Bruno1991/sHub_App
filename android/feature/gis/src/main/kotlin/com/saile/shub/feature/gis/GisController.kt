@@ -72,7 +72,7 @@ class GisController(
         GisUi(
             baseMode = runCatching { BaseMode.valueOf(prefs.getString("base", null) ?: "") }
                 .getOrNull()
-                ?: if (region.basemap == null && (region.satellite != null || region.satelliteDetail != null)) BaseMode.SATELLITE else BaseMode.STANDARD,
+                ?: if (region.basemap == null && (region.satellite != null || region.satelliteDetails.isNotEmpty())) BaseMode.SATELLITE else BaseMode.STANDARD,
             streetNames = prefs.getBoolean("satNames", true),
             layers = region.network?.layers ?: emptyList(),
             enabled = prefs.getString(layersKey, null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet() ?: layersById.keys,

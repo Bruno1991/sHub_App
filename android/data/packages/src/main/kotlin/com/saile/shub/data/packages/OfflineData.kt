@@ -5,6 +5,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+/** Área (município) instalada da região ativa: mosaico de alta resolução e endereços dela (2.4.0). */
+data class ActiveArea(
+    val manifest: RegionManifest,
+    val satelliteDetail: File?,
+    val addresses: AddressDb?,
+) {
+    val id: String get() = manifest.area.orEmpty()
+    val code: String? get() = manifest.code
+}
+
 /** Tudo o que a região ativa oferece offline. Campos nulos = pacote ainda não instalado. */
 data class ActiveRegion(
     val manifest: RegionManifest,
@@ -15,9 +25,21 @@ data class ActiveRegion(
     val network: NetworkDb?,
     val clients: ClientsDb?,
     val municipalities: MunicipalityDb?,
-    /** Endereço offline (rua, bairro) para o sFoto; null em pacotes antigos sem enderecos_<uf>.sqlite. */
+    /** Endereço offline do pacote base (legado, até o 2.3.x); desde o 2.4.0 os endereços vêm por área. */
     val addresses: AddressDb? = null,
+    /** Municípios baixados pelo usuário, em ordem de nome. */
+    val areas: List<ActiveArea> = emptyList(),
 ) {
+    /** Mosaicos de alta resolução a desenhar por cima do Sentinel-2: o do base (legado) e o de cada área. */
+    val satelliteDetails: List<File> get() = listOfNotNull(satelliteDetail) + areas.mapNotNull { it.satelliteDetail }
+
+    /**
+     * Banco de endereços para o ponto: o da área do município [code] (do MunicipalityDb); senão o da primeira área
+     * cujo retângulo contém o ponto; senão o do pacote base (legado).
+     */
+    fun addressesFor(code: String?, lat: Double, lon: Double): AddressDb? =
+        AreaChoice.pick(areas.filter { it.addresses != null }, code, lat, lon, { it.code }, { it.manifest.bounds })?.addresses ?: addresses
+
     val uf: String get() = manifest.region
     val missing: List<PackageKind> get() = PackageKind.entries.filter { k -> manifest.file(k) != null && !has(k) }
 
@@ -57,8 +79,19 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
             clients = store.installedFile(uf, PackageKind.CLIENTS)?.let { runCatching { ClientsDb(it) }.getOrNull() },
             municipalities = store.installedFile(uf, PackageKind.MUNICIPALITIES)?.let { runCatching { MunicipalityDb(it, uf) }.getOrNull() },
             addresses = store.installedFile(uf, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
+            areas = store.installedAreas(uf).mapNotNull { id ->
+                val am = store.installedArea(uf, id, verifier) ?: return@mapNotNull null
+                ActiveArea(  // um manifesto lido e verificado por área, reaproveitado para os arquivos
+                    manifest = am,
+                    satelliteDetail = store.areaFile(uf, id, am, PackageKind.SATELLITE_DETAIL),
+                    addresses = store.areaFile(uf, id, am, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
+                )
+            }.sortedBy { it.manifest.name.lowercase() },
         )
-        previous?.let { p -> listOfNotNull(p.network, p.clients, p.municipalities, p.addresses).forEach { runCatching { it.close() } } }
+        previous?.let { p ->
+            (listOfNotNull(p.network, p.clients, p.municipalities, p.addresses) + p.areas.mapNotNull { it.addresses })
+                .forEach { runCatching { it.close() } }
+        }
     }
 
     /** Regiões instaladas com assinatura válida, em ordem de UF. */
@@ -71,5 +104,18 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         if (store.activeRegion.equals(uf, ignoreCase = true) && _active.value?.uf.equals(uf, ignoreCase = true)) return
         store.activeRegion = uf
         reload()
+    }
+}
+
+/** Escolha da área para um ponto (função pura, testada na JVM). */
+object AreaChoice {
+    /**
+     * Pelo código IBGE do município. Com o código conhecido e o município não baixado: null (o banco do vizinho só
+     * cobre ~110 m além da divisa e esconderia o banco antigo da UF). Só sem código (fora da malha, banco de
+     * municípios ausente) vale a primeira área cujo [boundsOf] contém o ponto.
+     */
+    fun <T> pick(items: List<T>, code: String?, lat: Double, lon: Double, codeOf: (T) -> String?, boundsOf: (T) -> DoubleArray): T? {
+        if (code != null) return items.firstOrNull { codeOf(it) == code }
+        return items.firstOrNull { b -> boundsOf(b).let { it.size >= 4 && lon >= it[0] && lat >= it[1] && lon <= it[2] && lat <= it[3] } }
     }
 }

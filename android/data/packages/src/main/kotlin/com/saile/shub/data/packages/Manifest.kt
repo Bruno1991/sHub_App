@@ -24,7 +24,11 @@ enum class PackageKind(val code: String, val title: String) {
 
 data class PackageFile(val kind: PackageKind, val name: String, val size: Long, val sha256: String)
 
-/** Manifesto de região (já verificado). [raw] guarda os bytes exatos assinados. */
+/**
+ * Manifesto (já verificado) do pacote base de uma região ou de uma ÁREA (município) dela. [raw] guarda os bytes exatos
+ * assinados. Área (2.4.0): pasta `<uf>/<slug>/` no Drive com `manifest_<uf>_<slug>.json`; traz [area] (o slug) e
+ * [code] (código IBGE do município) e é instalada à parte, só se o usuário escolher.
+ */
 data class RegionManifest(
     val region: String,
     val name: String,
@@ -36,6 +40,10 @@ data class RegionManifest(
     val attribution: List<String>,
     val files: List<PackageFile>,
     val raw: ByteArray,
+    /** Slug da área (ex.: "cacoal", "porto-velho"); null = pacote base da região. */
+    val area: String? = null,
+    /** Código IBGE do município da área (ex.: "1100049"). */
+    val code: String? = null,
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
     fun file(kind: PackageKind) = files.firstOrNull { it.kind == kind }
@@ -44,7 +52,10 @@ data class RegionManifest(
     val createdAtMillis: Long? get() = createdAtMillis(createdAt, version)
 
     companion object {
-        private val NAME = Regex("^[a-z]+_[a-z]{2}\\.(sqlite|pmtiles)$")
+        /** Nome de arquivo seguro (sem barra nem ".."): ex. rede_ro.sqlite, satelite-cbers4a_ro_cacoal_z12-16.pmtiles. */
+        private val NAME = Regex("^[a-z0-9]+(?:[-_][a-z0-9]+)*\\.(sqlite|pmtiles)$")
+        /** Slug de área: vira nome de pasta no aparelho, então só minúsculas, dígitos e hífens. */
+        val AREA_ID = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
         fun parse(raw: ByteArray): RegionManifest {
             val o = JSONObject(String(raw, Charsets.UTF_8))
@@ -61,6 +72,7 @@ data class RegionManifest(
             }
             fun doubles(key: String) = o.getJSONArray(key).let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
             val attr = o.optJSONArray("attribution")
+            val area = o.optString("area").takeIf { it.isNotBlank() }?.also { require(AREA_ID.matches(it)) { "área inválida: $it" } }
             return RegionManifest(
                 region = o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
                 name = o.getString("name"),
@@ -71,6 +83,8 @@ data class RegionManifest(
                 attribution = (0 until (attr?.length() ?: 0)).map { attr!!.getString(it) },
                 files = files,
                 raw = raw,
+                area = area,
+                code = o.optString("code").takeIf { it.isNotBlank() },
             )
         }
 

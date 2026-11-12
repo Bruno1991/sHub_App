@@ -9,6 +9,7 @@ import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdate
 import com.saile.shub.data.packages.AppUpdater
+import com.saile.shub.data.packages.CatalogArea
 import com.saile.shub.data.packages.ManifestRejectedException
 import com.saile.shub.data.packages.OfflineData
 import com.saile.shub.data.packages.PackageFile
@@ -27,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** Uma região do servidor, com o que já está instalado no aparelho. */
 data class RegionRow(
@@ -37,6 +40,24 @@ data class RegionRow(
     /** Bytes a baixar para ficar em dia (0 = atualizado). */
     val pendingBytes: Long,
     val active: Boolean,
+    /** Municípios oferecidos para a região (e os baixados que saíram do servidor), em ordem de nome. */
+    val areas: List<AreaRow> = emptyList(),
+)
+
+/** Um município (área) da região: o que o servidor oferece e o que está baixado no aparelho. */
+data class AreaRow(
+    val uf: String,
+    val id: String,
+    val code: String?,
+    val name: String,
+    /** Versão no servidor; null = baixado, mas não está mais no servidor. */
+    val remoteVersion: String?,
+    /** Versão baixada; null = não baixado. */
+    val installedVersion: String?,
+    /** Tamanho total no servidor (ou o baixado, se saiu do servidor). */
+    val size: Long,
+    /** Bytes a baixar para ficar em dia (para não baixado = tudo). */
+    val pendingBytes: Long,
 )
 
 data class SyncState(
@@ -78,6 +99,9 @@ class SyncManager(
 
     private enum class Kind { CHECK, DOWNLOAD }
 
+    /** Últimas áreas conhecidas do servidor por UF (para recalcular as linhas depois de baixar/remover). */
+    private val remoteAreas = ConcurrentHashMap<String, List<CatalogArea>>()
+
     init {
         scope.launch {
             http.observeWifi().collect { wifi ->
@@ -96,9 +120,10 @@ class SyncManager(
         launchJob(Kind.CHECK, "Verificando atualizações", foreground = false, quiet = quiet) {
             val installedActive = store.activeRegion
             val catalog = packages.catalog(force = !quiet)
-            val rows = catalog.regions.map { (r, update) ->
+            val rows = catalog.regions.map { (r, update, areas) ->
                 val installed = store.installed(r.uf)
-                RegionRow(r.uf, r.name, r.version, installed?.version, update.pendingBytes, installedActive.equals(r.uf, ignoreCase = true))
+                remoteAreas[r.uf.lowercase()] = areas
+                RegionRow(r.uf, r.name, r.version, installed?.version, update.pendingBytes, installedActive.equals(r.uf, ignoreCase = true), areaRows(r.uf))
             }
             val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
             val app = appResult?.getOrNull()
@@ -127,13 +152,95 @@ class SyncManager(
         }
     }
 
+    /** Baixa (ou atualiza) um município escolhido pelo usuário: satélite detalhado e endereços dele. */
+    fun installArea(uf: String, id: String) {
+        val name = areaName(uf, id)
+        launchJob(Kind.DOWNLOAD, "Baixando $name", foreground = true) {
+            val region = packages.region(uf, force = true)
+            remoteAreas[uf.lowercase()] = region.areas
+            val area = region.areas.firstOrNull { it.id == id } ?: throw IOException("$name não está mais disponível no servidor")
+            val msg = applyArea(area)
+            offline.reload()
+            updateAreaRows(uf)
+            msg
+        }
+    }
+
+    /** Apaga um município do aparelho (o pacote base da região fica). */
+    fun removeArea(uf: String, id: String) {
+        val name = areaName(uf, id)
+        launchJob(Kind.DOWNLOAD, "Removendo $name", foreground = false) {
+            store.deleteArea(uf, id)
+            offline.reload()
+            updateAreaRows(uf)
+            "$name removido do aparelho."
+        }
+    }
+
+    /**
+     * "Baixar atualização" da Home: o pacote base da região (se instalado e com algo a baixar) e depois cada
+     * município BAIXADO que tiver versão nova ou arquivo faltando. Municípios não baixados ficam de fora.
+     */
+    fun installUpdates(uf: String) {
+        launchJob(Kind.DOWNLOAD, "Baixando atualizações de ${uf.uppercase()}", foreground = true) {
+            val region = packages.region(uf, force = true)
+            remoteAreas[uf.lowercase()] = region.areas
+            val done = mutableListOf<String>()
+            if (store.installed(uf) != null && !region.update.isUpToDate) {
+                packages.apply(region.update, fileProgress(region.update.pending))
+                done += "${region.update.manifest.name} ${region.update.manifest.version}"
+            }
+            val installed = store.installedAreas(uf).toSet()
+            region.areas.filter { it.id in installed && store.pending(it.update.manifest).isNotEmpty() }.forEach { a ->
+                applyArea(a)
+                done += "${a.name} ${a.version}"
+            }
+            offline.reload()
+            updateRow(uf)
+            updateAreaRows(uf)
+            if (done.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${done.joinToString()}."
+        }
+    }
+
+    private suspend fun applyArea(area: CatalogArea): String {
+        if (store.pending(area.update.manifest).isEmpty()) return "${area.name} já está atualizado."
+        packages.applyArea(area, fileProgress(area.update.pending, area.name))
+        return "${area.name} baixado (versão ${area.version})."
+    }
+
+    private fun areaName(uf: String, id: String): String =
+        _state.value.regions.firstOrNull { it.uf.equals(uf, true) }?.areas?.firstOrNull { it.id == id }?.name ?: id
+
+    /**
+     * Linhas de municípios da UF: os do servidor (com o estado no aparelho) e os baixados que saíram do servidor.
+     * Pendências recalculadas pelo que está em disco agora.
+     */
+    private fun areaRows(uf: String): List<AreaRow> {
+        val remote = remoteAreas[uf.lowercase()].orEmpty()
+        val rows = remote.map { a ->
+            val inst = store.installedArea(uf, a.id)
+            val pending = if (inst == null) a.size else store.pending(a.update.manifest).sumOf { it.size }
+            AreaRow(uf.uppercase(), a.id, a.code, a.name, a.version, inst?.version, a.size, pending)
+        }
+        val gone = store.installedAreas(uf).filter { id -> remote.none { it.id == id } }.mapNotNull { id ->
+            store.installedArea(uf, id)?.let { m -> AreaRow(uf.uppercase(), id, m.code, m.name, null, m.version, m.totalSize, 0) }
+        }
+        return (rows + gone).sortedBy { it.name.lowercase() }
+    }
+
+    private fun updateAreaRows(uf: String) {
+        val rows = areaRows(uf)
+        _state.update { s -> s.copy(regions = s.regions.map { if (it.uf.equals(uf, true)) it.copy(areas = rows) else it }) }
+    }
+
     fun setActiveRegion(uf: String) {
         _state.update { s -> s.copy(regions = s.regions.map { it.copy(active = it.uf.equals(uf, true)) }) }
         scope.launch(Dispatchers.IO) { offline.select(uf) }
     }
 
-    /** Progresso por arquivo e total. */
-    private fun fileProgress(pending: List<PackageFile>): (SyncProgress) -> Unit {
+    /** Progresso por arquivo e total; [label] = nome do município, quando é uma área. */
+    private fun fileProgress(pending: List<PackageFile>, label: String? = null): (SyncProgress) -> Unit {
+        val prefix = label?.let { "$it — " }.orEmpty()
         val total = pending.sumOf { it.size }.coerceAtLeast(1)
         var before = 0L
         var currentFile: String? = null
@@ -146,10 +253,10 @@ class SyncManager(
                     }
                     progress(
                         (before + p.done).toFloat() / total,
-                        "Arquivo ${p.index} de ${p.total}: ${p.file.kind.title} — ${Formats.bytes(p.done)} de ${Formats.bytes(p.size)}",
+                        "${prefix}Arquivo ${p.index} de ${p.total}: ${p.file.kind.title} — ${Formats.bytes(p.done)} de ${Formats.bytes(p.size)}",
                     )
                 }
-                is SyncProgress.Verifying -> progress((before + p.file.size).toFloat() / total, "Conferindo ${p.file.kind.title}…")
+                is SyncProgress.Verifying -> progress((before + p.file.size).toFloat() / total, "${prefix}Conferindo ${p.file.kind.title}…")
                 SyncProgress.WaitingWifi -> _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
                 else -> Unit
             }

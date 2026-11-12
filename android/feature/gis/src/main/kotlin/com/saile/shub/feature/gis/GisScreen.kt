@@ -174,7 +174,7 @@ fun GisScreen(
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
-        val json = MapStyle.build(ui.baseMode, region.basemap, region.satellite, region.satelliteDetail, ui.streetNames)
+        val json = MapStyle.build(ui.baseMode, region.basemap, region.satellite, region.satelliteDetails, ui.streetNames)
         val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->

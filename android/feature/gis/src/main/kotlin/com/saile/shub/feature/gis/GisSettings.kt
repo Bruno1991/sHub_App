@@ -56,7 +56,7 @@ internal fun GisSettingsScreen(
             if (!uf.equals(region.uf, ignoreCase = true)) onSelectRegion(uf)
         })
         val modes = BaseMode.entries.filter {
-            if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null || region.satelliteDetail != null
+            if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null || region.satelliteDetails.isNotEmpty()
         }
         SettingsChoice("Mapas", modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
         if (region.basemap != null && modes.contains(BaseMode.SATELLITE)) {
@@ -99,6 +99,40 @@ private fun RegionDataSection(region: ActiveRegion) {
         val missing = region.missing
         if (missing.isNotEmpty()) {
             Text("Não instalados: " + missing.joinToString { it.title }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        AreasDataSection(region)
+    }
+}
+
+/** Municípios baixados (2.4.0): versão e arquivos de cada um, com o mesmo submenu por banco. */
+@Composable
+private fun AreasDataSection(region: ActiveRegion) {
+    val areas = region.areas
+    val pmtiles by rememberLoaded(emptyMap<String, PmtilesInfo>(), region) {
+        withContext(Dispatchers.IO) {
+            areas.mapNotNull { a -> a.satelliteDetail?.let { PmtilesInfo.read(it) }?.let { a.id to it } }.toMap()
+        }
+    }
+    SettingsSection(
+        "Municípios baixados",
+        supporting = if (areas.isEmpty()) "Nenhum · escolha em Atualizações" else areas.joinToString { it.manifest.name },
+        nested = true,
+    ) {
+        if (areas.isEmpty()) {
+            Text(
+                "Satélite detalhado e endereços são baixados por município, em Atualizações.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        areas.forEach { a ->
+            val m = a.manifest
+            SettingsSection(m.name, supporting = "${Formats.bytes(m.totalSize)} · ${m.version}", nested = true) {
+                m.files.forEach { f ->
+                    Text(f.kind.title, style = MaterialTheme.typography.titleSmall)
+                    PackageDetails.rows(m, f, if (f.kind == PackageKind.SATELLITE_DETAIL) pmtiles[a.id] else null)
+                        .forEach { (k, v) -> KeyValueRow(k, v) }
+                }
+            }
         }
     }
 }

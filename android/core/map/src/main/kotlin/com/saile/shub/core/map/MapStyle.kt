@@ -30,17 +30,18 @@ object MapStyle {
     const val SRC_BASE = "base"
 
     /**
-     * Satélite: Sentinel-2 da região inteira ([satellite]) por baixo e, se existir, o mosaico de alta resolução
-     * ([satelliteDetail], ex.: CBERS-4A 2 m de um município) por cima. O MapLibre lê bounds/minzoom/maxzoom do
+     * Satélite: Sentinel-2 da região inteira ([satellite]) por baixo e, por cima, os mosaicos de alta resolução
+     * ([satelliteDetails], ex.: CBERS-4A 2 m de cada município baixado; cada um é uma fonte raster própria, recortada
+     * pelo limite do município, então não se sobrepõem). O MapLibre lê bounds/minzoom/maxzoom do
      * cabeçalho do PMTiles (`pmtiles_file_source`), então só pede tiles do detalhe dentro da área e dos zooms dele;
      * fora disso continua aparecendo o Sentinel-2. Com [streetNames] e o mapa padrão instalado, os rótulos de ruas,
      * rodovias e lugares do mapa padrão (mesmo esquema e fontes) vão por cima das imagens, em branco com halo escuro.
      * A rede elétrica e a seleção ficam sempre por cima de tudo.
      */
-    fun build(mode: BaseMode, basemap: File?, satellite: File?, satelliteDetail: File? = null, streetNames: Boolean = true): String {
+    fun build(mode: BaseMode, basemap: File?, satellite: File?, satelliteDetails: List<File> = emptyList(), streetNames: Boolean = true): String {
         val sources = JSONObject()
         val layers = JSONArray()
-        val useSat = mode == BaseMode.SATELLITE && (satellite != null || satelliteDetail != null)
+        val useSat = mode == BaseMode.SATELLITE && (satellite != null || satelliteDetails.isNotEmpty())
 
         layers.put(layer("fundo", "background", paint = obj("background-color", if (useSat) "#1b1f16" else "#efece6")))
         if (useSat) {
@@ -48,9 +49,11 @@ object MapStyle {
                 sources.put(SRC_SATELLITE, raster(it))
                 layers.put(layer("satelite", "raster", source = SRC_SATELLITE, paint = obj("raster-fade-duration", 0)))
             }
-            satelliteDetail?.let {
-                sources.put(SRC_SATELLITE_DETAIL, raster(it))
-                layers.put(layer("satelite-detalhe", "raster", source = SRC_SATELLITE_DETAIL, paint = obj("raster-fade-duration", 0)))
+            satelliteDetails.forEachIndexed { i, f ->
+                // o primeiro mantém os ids de antes (satdet / satelite-detalhe)
+                val src = if (i == 0) SRC_SATELLITE_DETAIL else "$SRC_SATELLITE_DETAIL$i"
+                sources.put(src, raster(f))
+                layers.put(layer(if (i == 0) "satelite-detalhe" else "satelite-detalhe-$i", "raster", source = src, paint = obj("raster-fade-duration", 0)))
             }
             if (streetNames && basemap != null) {
                 sources.put(SRC_BASE, vector(basemap))

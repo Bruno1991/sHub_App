@@ -13,7 +13,7 @@ class MapStyleTest {
     private val det = File("/dados/detalhe_ro.pmtiles")
 
     private fun style(mode: BaseMode, basemap: File? = base, satellite: File? = sat, detail: File? = det, names: Boolean = true) =
-        JSONObject(MapStyle.build(mode, basemap, satellite, detail, names))
+        JSONObject(MapStyle.build(mode, basemap, satellite, listOfNotNull(detail), names))
 
     private fun JSONObject.layerIds() = getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("id") } }
     private fun JSONObject.layer(id: String) = getJSONArray("layers").let { a -> (0 until a.length()).map { a.getJSONObject(it) }.first { it.getString("id") == id } }
@@ -47,6 +47,22 @@ class MapStyleTest {
         assertFalse(style(BaseMode.SATELLITE, names = false).getJSONObject("sources").has("base"))
         assertFalse(style(BaseMode.SATELLITE, basemap = null).getJSONObject("sources").has("base"))
         assertFalse(style(BaseMode.SATELLITE, names = false).layerIds().contains("nome-via"))
+    }
+
+    @Test
+    fun `one detail source per downloaded municipality, all between sentinel and labels`() {
+        val cacoal = File("/dados/areas/cacoal/satelite-cbers4a_ro_cacoal_z12-16.pmtiles")
+        val vilhena = File("/dados/areas/vilhena/satelite-cbers4a_ro_vilhena_z12-16.pmtiles")
+        val s = JSONObject(MapStyle.build(BaseMode.SATELLITE, base, sat, listOf(cacoal, vilhena), true))
+        val src = s.getJSONObject("sources")
+        assertEquals("pmtiles://file://" + cacoal.absolutePath, src.getJSONObject("satdet").getString("url"))
+        assertEquals("pmtiles://file://" + vilhena.absolutePath, src.getJSONObject("satdet1").getString("url"))
+        val ids = s.layerIds()
+        assertTrue(ids.indexOf("satelite") < ids.indexOf("satelite-detalhe"))
+        assertTrue(ids.indexOf("satelite-detalhe") < ids.indexOf("satelite-detalhe-1"))
+        assertTrue(ids.indexOf("satelite-detalhe-1") < ids.indexOf("nome-via"))
+        // só detalhes, sem Sentinel-2: ainda é satélite
+        assertTrue(JSONObject(MapStyle.build(BaseMode.SATELLITE, base, null, listOf(cacoal), true)).layerIds().contains("satelite-detalhe"))
     }
 
     @Test
