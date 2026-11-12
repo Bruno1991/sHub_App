@@ -143,14 +143,14 @@ private fun RegionItem(r: RegionRow, enabled: Boolean, onInstall: () -> Unit, on
         Text(
             when {
                 r.installedVersion == null -> "Não instalada · ${Formats.bytes(r.pendingBytes)}"
-                r.pendingBytes > 0 -> "Instalada ${r.installedVersion} · nova ${r.remoteVersion} (${Formats.bytes(r.pendingBytes)})"
+                UpdateSummary.hasPending(r) -> "Instalada ${r.installedVersion} · nova ${r.remoteVersion} (${Formats.bytes(r.pendingBytes)})"
                 else -> "Atualizada · versão ${r.installedVersion}"
             },
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         when {
             r.installedVersion == null -> FieldButton("Baixar", onInstall, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload, enabled = enabled)
-            r.pendingBytes > 0 -> FieldButton("Atualizar", onInstall, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload, enabled = enabled)
+            UpdateSummary.hasPending(r) -> FieldButton("Atualizar", onInstall, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload, enabled = enabled)
             !r.active -> FieldButton("Usar esta região", onActivate, Modifier.fillMaxWidth(), tonal = true)
         }
     }

@@ -25,7 +25,11 @@ data class RegionUpdate(
     val installed: RegionManifest? = null,
 ) {
     val pendingBytes: Long get() = pending.sumOf { it.size }
-    val isUpToDate: Boolean get() = pending.isEmpty()
+    /**
+     * Nada a fazer: nada a baixar E a versão instalada não é mais velha. Um manifesto novo que só RETIRA arquivos
+     * (nada a baixar) ainda precisa ser aplicado: grava o manifesto e limpa o que saiu.
+     */
+    val isUpToDate: Boolean get() = pending.isEmpty() && (installed == null || installed.version >= manifest.version)
 }
 
 sealed interface SyncProgress {

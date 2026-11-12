@@ -96,4 +96,16 @@ class UpdateSummaryTest {
         val roArea = ro.copy(areas = listOf(area("2026.11.12.1500", "2026.12.02.0900", 1)))
         assertEquals("município baixado da região ativa", "RO", data(listOf(roArea, mt), "RO")?.uf)
     }
+
+    @Test
+    fun `newer manifest that only removes files is an update with nothing to download`() {
+        val r = row(installed = "2026.11.12.1105", pending = 0, remote = "2026.11.12.1940")
+        assertTrue(UpdateSummary.isNewer(r))
+        assertTrue(UpdateSummary.hasUpdates(listOf(r)))
+        assertTrue(UpdateSummary.message(listOf(r), null).contains("nada a baixar"))
+        // mais velho que o instalado (catálogo antigo): nunca é atualização
+        val old = row(installed = "2026.11.12.1940", pending = 0, remote = "2026.11.12.1105")
+        assertFalse(UpdateSummary.isNewer(old))
+        assertFalse(UpdateSummary.hasUpdates(listOf(old)))
+    }
 }
