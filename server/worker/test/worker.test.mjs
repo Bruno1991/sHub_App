@@ -174,8 +174,9 @@ function withAreas(extra = []) {
     { id: "areaCacoal_1234", name: "cacoal", mimeType: "application/vnd.google-apps.folder" }
   );
   CONTENT.areasIdx_123456 = JSON.stringify({ schema: 1, areas: [
-    { id: "vilhena", code: "1100304", name: "Vilhena", version: "8", size: 5, manifest: b64("{}"), signature: "SIG-V",
-      links: { "enderecos_ro_vilhena.sqlite": "endVilhena_1234" } },
+    { id: "vilhena", code: "1100304", name: "Vilhena", version: "8", size: 5,
+      manifest: b64(JSON.stringify({ files: [{ name: "enderecos_ro_vilhena.sqlite" }] })), signature: "SIG-V",
+      links: { "enderecos_ro_vilhena.sqlite": "endVilhena_1234", "clientes_ro.json": "fonteClientes1" } },
     { id: "cacoal", code: "1100049", name: "Cacoal", version: "7", size: 3, manifest: b64(AREA_MANIFEST),
       signature: "SIG-CACOAL", links: { "enderecos_ro_cacoal.sqlite": "endCacoal_12345", "ruim": "../x" } },
     ...extra
@@ -194,6 +195,8 @@ test("municípios: /catalog e /regions/<uf> trazem as áreas do índice, em orde
   assert.equal(Buffer.from(areas[0].manifest, "base64").toString(), AREA_MANIFEST, "bytes exatos");
   assert.equal(areas[0].signature, "SIG-CACOAL");
   assert.deepEqual(areas[0].links, { "enderecos_ro_cacoal.sqlite": "/download/endCacoal_12345" }, "ID inválido descartado");
+  assert.deepEqual(areas[1].links, { "enderecos_ro_vilhena.sqlite": "/download/endVilhena_1234" },
+    "link de arquivo fora do manifesto assinado da área é descartado");
   const r = await (await call("/regions/ro")).json();
   assert.deepEqual(r.areas, areas);
   assert.deepEqual(c.regions[0].links, { "rede_ro.sqlite": "/download/redeRO_1234567" }, "pacote base inalterado");
@@ -205,6 +208,8 @@ test("municípios: só arquivos do índice são baixáveis", async () => {
   withAreas();
   assert.equal((await call("/download/endCacoal_12345")).status, 200);
   assert.equal((await call("/download/endVilhena_1234")).status, 200);
+  CONTENT.fonteClientes1 = "clientes";
+  assert.equal((await call("/download/fonteClientes1")).status, 404, "fonte citada no índice, mas fora do manifesto");
   FILES.areaCacoal_1234 = [{ id: "solto_123456789", name: "rascunho.mbtiles", size: "3", mimeType: "application/octet-stream" }];
   CONTENT.solto_123456789 = "x";
   assert.equal((await call("/download/solto_123456789")).status, 404);
@@ -212,7 +217,8 @@ test("municípios: só arquivos do índice são baixáveis", async () => {
 
 test("municípios: entrada malformada é descartada sozinha; o catálogo continua", async () => {
   withAreas([null, 7, { id: "Sem Slug", name: "x" }, { id: "ok-mas-sem-nome", version: "1", manifest: "", signature: "" },
-             { id: "porto-velho", name: "Porto Velho", version: 1, manifest: "", signature: "", links: {} }]);
+             { id: "porto-velho", name: "Porto Velho", version: 1, manifest: "", signature: "", links: {} },
+             { id: "ji-parana", name: "Ji-Paraná", version: "1", manifest: "!!não é base64!!", signature: "S", links: {} }]);
   const c = await (await call("/catalog")).json();
   assert.deepEqual(c.regions[0].areas.map((a) => a.id), ["cacoal", "vilhena"]);
   CONTENT.areasIdx_123456 = "não é json";
@@ -237,4 +243,42 @@ test("região sem índice de municípios: areas vazio", async () => {
   const c = await (await call("/catalog")).json();
   assert.deepEqual(c.regions[0].areas, []);
   assert.equal(stats.lists, 2);
+});
+
+async function withDriveDown(fn) {
+  const realFetch = globalThis.fetch;
+  const down = { calls: 0 };
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes("/drive/v3/files")) return realFetch(url, init);
+    down.calls++;
+    return new Response("x", { status: 500 });
+  };
+  try {
+    return await fn(down);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+test("Drive fora do ar: serve o último catálogo bom do KV (mesmo vencido) em vez de 502", async () => {
+  const kv = new KV();
+  await call("/catalog", {}, env(kv));
+  await Promise.all(waits);
+  const raw = JSON.parse(kv.m.get("catalog:v7"));
+  kv.m.set("catalog:v7", JSON.stringify({ ...raw, at: raw.at - 3_600_000 })); // vencido há 1 h
+  catalog._reset(); // outro isolate
+  await withDriveDown(async (down) => {
+    const r = await call("/catalog", {}, env(kv));
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).regions[0].uf, "RO");
+    const tries = down.calls;
+    assert.ok(tries >= 1, "tentou o Drive uma vez");
+    await call("/catalog?force=1", {}, env(kv));
+    await call("/download/desconhecido_1234", {}, env(kv));
+    assert.equal(down.calls, tries, "falha recente: não insiste no Drive (cache negativo)");
+  });
+});
+
+test("Drive fora do ar e sem reserva: 502", async () => {
+  await withDriveDown(async () => assert.equal((await call("/catalog", {}, env(new KV()))).status, 502));
 });
