@@ -49,9 +49,9 @@ SOURCE_DESCRIPTIONS: list[tuple[str, str]] = [
 ]
 
 GOOGLE_NOTE = (
-    "**Imagens Google:** o uso foi informado como autorizado pelo responsável em 12/11/2026, para base de testes. "
-    "Guarde nesta pasta o documento da autorização. Antes de colocar essas imagens no pacote entregue aos celulares, "
-    "confirme que a autorização cobre uso offline e cópia nos aparelhos da equipe; a atribuição \"Imagens © Google\" é obrigatória."
+    "**Imagens Google:** tiles baixados do Google Maps por requisições web. O termo AGY-AUT-MBTILES-2026-11-001 "
+    "(docs do sHub) é uma declaração interna do responsável, não uma licença do Google, que é o titular das imagens. "
+    "Sem licença do Google, este arquivo fica fora do pacote entregue aos celulares e não deve ser compartilhado."
 )
 
 NAME_RE = re.compile(r"^[a-z0-9-]+(_[a-z0-9-]+)*\.[a-z0-9.]+$")

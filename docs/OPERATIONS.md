@@ -61,8 +61,9 @@ cd pipeline
 
 Nunca apaga nada; renomear e mover mantêm o ID do arquivo (links continuam valendo). Reorganizado em 12/11/2026:
 `ro/rd_ro.gpkg` → `ro/fontes/rede_ro.gpkg`, `ro/uc_ro.json` → `ro/fontes/clientes_ro.json`, o MBTiles do Google
-(z10–18, Cacoal + 10 km, 6,9 GB) → `ro/fontes/satelite-google_ro_cacoal-10km_z10-18.mbtiles`. Uso das imagens Google
-informado como autorizado pelo usuário em 12/11/2026 (base de testes); ainda **fora do pacote entregue ao app**.
+(z10–18, Cacoal + 10 km, 6,9 GB) → `ro/fontes/satelite-google_ro_cacoal-10km_z10-18.mbtiles`. O termo
+`docs/AUTORIZACAO_USO_CAMADAS_SATELITE_MBTILES.md` é uma declaração interna, não uma licença do Google (titular das
+imagens): o arquivo fica **fora do pacote entregue ao app** e não deve ser compartilhado.
 
 ## 2. Worker
 

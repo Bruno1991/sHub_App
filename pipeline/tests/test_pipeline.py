@@ -169,6 +169,6 @@ def test_layout_readmes():
     vazio = layout.render_uf("mt", None, [], True)
     assert "Sem dados publicados" in vazio and "rede_mt.gpkg" in vazio
     f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("satelite-google_ro_cacoal-10km_z10-18.mbtiles", 5)])
-    assert "Vira rede_<uf>.sqlite" in f and "NÃO faz parte do pacote" in f and "Imagens © Google" in f
+    assert "Vira rede_<uf>.sqlite" in f and "NÃO faz parte do pacote" in f and "não uma licença do Google" in f
     root = layout.render_root({"ro": "2026.11.10.2100", "mt": None}, "2.2.1")
     assert "versão 2.2.1" in root and "`ro/` (versão 2026.11.10.2100)" in root and "`mt/`" in root
