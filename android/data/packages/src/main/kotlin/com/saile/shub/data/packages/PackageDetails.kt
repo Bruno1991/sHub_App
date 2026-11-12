@@ -51,6 +51,7 @@ object PackageDetails {
             PackageKind.BASEMAP -> find("OpenStreetMap", "Protomaps")
             PackageKind.SATELLITE -> find("Sentinel", "Copernicus")
             PackageKind.SATELLITE_DETAIL -> find("CBERS", "INPE")
+            PackageKind.ADDRESSES -> "Ruas do OpenStreetMap e setores censitários/endereços do IBGE (Censo 2022)"
         }
     }
 }

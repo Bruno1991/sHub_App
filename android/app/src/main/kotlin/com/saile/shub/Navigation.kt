@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import com.saile.shub.core.designsystem.rememberLoaded
 import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.feature.camera.CameraScreen
+import com.saile.shub.feature.camera.OfflinePlace
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.HomeScreen
@@ -104,7 +105,14 @@ fun ShubNavHost(container: AppContainer) {
                 // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações)
                 Screen.Camera -> CameraScreen(
                     onBack = { nav.pop() },
-                    municipality = { p -> region?.let { r -> r.municipalities?.name(p.lat, p.lon)?.let { it to r.uf } } },
+                    place = { p ->
+                        region?.let { r ->
+                            val city = r.municipalities?.name(p.lat, p.lon) ?: return@let null   // fora da região: nada
+                            // falha no banco de endereços não pode apagar a cidade já encontrada
+                            val a = runCatching { r.addresses?.lookup(p.lat, p.lon) }.getOrNull()
+                            OfflinePlace(city, r.uf, a?.street, a?.district, a?.urban)
+                        }
+                    },
                 )
             }
         }

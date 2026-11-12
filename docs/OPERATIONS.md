@@ -18,6 +18,10 @@ Guarde cópias fora do PC.
 Coloque as fontes em `.data/sources/<uf>/`: `rede_<uf>.gpkg`, `clientes_<uf>.json` (os nomes antigos `rd_`/`uc_` ainda
 são aceitos), `padrao_<uf>.pmtiles`, `satelite_<uf>.pmtiles`
 e, opcional, `detalhe_<uf>.pmtiles` (satélite detalhado: raster WebP, PMTiles v3, ex.: CBERS-4A 2 m de Cacoal, z12–16).
+O banco de endereço offline (`enderecos_<uf>.sqlite`, tipo `addresses`) usa o `padrao_<uf>.pmtiles` e as fontes do IBGE
+`enderecos-cnefe_<uf>.zip`, `setores-ibge_<uf>.gpkg` e `bairros-ibge_<uf>.gpkg`, que o pipeline baixa sozinho se faltarem
+(Censo 2022, dados públicos; atribuição no manifesto). RO: ~2–3 min.
+
 Com o detalhe presente, o manifesto ganha o tipo `satellite_detail` e a atribuição "Imagem CBERS-4A © INPE (CC BY 4.0)";
 no app ele é desenhado por cima do Sentinel-2 só dentro dos limites e zooms do arquivo.
 

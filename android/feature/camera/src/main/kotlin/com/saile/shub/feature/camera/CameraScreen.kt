@@ -120,7 +120,7 @@ private enum class SFotoPage { CAMERA, SETTINGS, GALLERY }
  * gravado na foto e no vídeo — porte fiel do sFoto original.
  */
 @Composable
-fun CameraScreen(onBack: () -> Unit, municipality: MunicipalityLookup = { null }) {
+fun CameraScreen(onBack: () -> Unit, place: PlaceLookup = { null }) {
     val context = LocalContext.current
     val store = remember { PhotoPrefsStore(context) }
     val repo = remember { MediaRepository(context) }
@@ -131,7 +131,7 @@ fun CameraScreen(onBack: () -> Unit, municipality: MunicipalityLookup = { null }
     LockPortrait()
     BackHandler(enabled = page != SFotoPage.CAMERA) { page = SFotoPage.CAMERA }
     when (page) {
-        SFotoPage.CAMERA -> CameraPage(prefs, repo, municipality, ::update, onBack, onSettings = { page = SFotoPage.SETTINGS }, onGallery = { page = SFotoPage.GALLERY })
+        SFotoPage.CAMERA -> CameraPage(prefs, repo, place, ::update, onBack, onSettings = { page = SFotoPage.SETTINGS }, onGallery = { page = SFotoPage.GALLERY })
         SFotoPage.SETTINGS -> PhotoSettingsScreen(prefs, ::update) { page = SFotoPage.CAMERA }
         SFotoPage.GALLERY -> GalleryScreen(repo) { page = SFotoPage.CAMERA }
     }
@@ -142,7 +142,7 @@ fun CameraScreen(onBack: () -> Unit, municipality: MunicipalityLookup = { null }
 private fun CameraPage(
     prefs: PhotoPrefs,
     repo: MediaRepository,
-    municipality: MunicipalityLookup,
+    place: PlaceLookup,
     onPrefs: (PhotoPrefs) -> Unit,
     onBack: () -> Unit,
     onSettings: () -> Unit,
@@ -152,7 +152,7 @@ private fun CameraPage(
     val lifecycleOwner = LocalLifecycleOwner.current
     val painter = remember { StampPainter(context) }
     val photoPainter = remember { StampPainter(context) }
-    val address = remember { AddressResolver(context, municipality) }
+    val address = remember { AddressResolver(context, place) }
     val tracker = remember { LocationTracker(context) }
     val sound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK); load(MediaActionSound.START_VIDEO_RECORDING); load(MediaActionSound.STOP_VIDEO_RECORDING) } }
 

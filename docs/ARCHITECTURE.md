@@ -95,9 +95,10 @@ lado do quadro) produzem o carimbo da prévia, da foto e do vídeo.
   `Pictures/sHub` com EXIF (data, GPS, altitude, direção magnética, operador, endereço).
 - Tela travada em retrato; a posição do aparelho (`DeviceOrientation`) gira os ícones e o carimbo e define a rotação
   da foto e do vídeo. Foco e exposição por toque.
-- Endereço híbrido (`AddressResolver`): município/UF offline pelo `MunicipalityDb` da região (o `:app` passa a consulta,
-  a câmera não depende de `:data:packages`); rua e bairro pelo Geocoder só no Wi-Fi sem cobrança (`UnmeteredWifi`, o
-  mesmo critério da sincronização). Uma consulta por vez; resultado de um ponto já deixado para trás é descartado.
+- Endereço offline primeiro (`AddressResolver`): o `:app` passa um `PlaceLookup` (a câmera não depende de
+  `:data:packages`) que junta `MunicipalityDb` (município/UF) e `AddressDb` (`enderecos_<uf>.sqlite`: rua, bairro,
+  urbano/rural; regra pura em `AddressRules`). O Geocoder só completa o que faltar no Wi-Fi sem cobrança
+  (`UnmeteredWifi`) e nunca na zona rural. Uma consulta por vez; resultado de um ponto já deixado para trás é descartado.
 - Salvamento em `CaptureSaver` (escopo do processo): sair da tela não cancela foto/vídeo em gravação; a saída espera
   o quadro da foto chegar, porque desligar a câmera antes aborta a captura no CameraX.
 - `sfoto_media.json` (dados da captura) e o índice da lixeira (Android 8–10) gravados com `AtomicFile`; arquivo

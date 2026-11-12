@@ -32,6 +32,7 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "basemap": ("padrao_{uf}.pmtiles", "Mapa padrão vetorial (ruas, bairros, nomes); também fornece os nomes das ruas sobre o satélite."),
     "satellite": ("satelite_{uf}.pmtiles", "Satélite da região inteira (fundo do modo Satélite)."),
     "satellite_detail": ("detalhe_{uf}.pmtiles", "Satélite de alta resolução de parte da região, desenhado por cima do satélite da região."),
+    "addresses": ("enderecos_{uf}.sqlite", "Endereço offline do carimbo do sFoto: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
 }
 
 # fontes do pipeline: kind → (nome padrão, nomes antigos aceitos)
@@ -43,6 +44,8 @@ SOURCES: dict[str, tuple[str, tuple[str, ...]]] = {
 SOURCE_DESCRIPTIONS: list[tuple[str, str]] = [
     (r"^rede_[a-z]{2}\.gpkg$", "Rede elétrica exportada do sistema da distribuidora (GeoPackage). Vira rede_<uf>.sqlite."),
     (r"^clientes_[a-z]{2}\.json$", "Unidades consumidoras exportadas (JSON). Vira clientes_<uf>.sqlite."),
+    (r"^enderecos-cnefe_", "Endereços do Censo 2022 (CNEFE/IBGE) com coordenada. Vira enderecos_<uf>.sqlite."),
+    (r"^setores-ibge_", "Setores censitários 2022 (IBGE): bairro e situação urbana/rural. Vira enderecos_<uf>.sqlite."),
     (r"^satelite-cbers4a_", "Mosaico CBERS-4A do INPE (CC BY 4.0) gerado pelo sMosaic. Vira detalhe_<uf>.pmtiles."),
     (r"\.mbtiles$", "Mosaico de imagens (MBTiles)."),
 ]

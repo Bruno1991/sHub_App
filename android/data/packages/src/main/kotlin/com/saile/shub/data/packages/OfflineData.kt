@@ -15,6 +15,8 @@ data class ActiveRegion(
     val network: NetworkDb?,
     val clients: ClientsDb?,
     val municipalities: MunicipalityDb?,
+    /** Endereço offline (rua, bairro) para o sFoto; null em pacotes antigos sem enderecos_<uf>.sqlite. */
+    val addresses: AddressDb? = null,
 ) {
     val uf: String get() = manifest.region
     val missing: List<PackageKind> get() = PackageKind.entries.filter { k -> manifest.file(k) != null && !has(k) }
@@ -26,6 +28,7 @@ data class ActiveRegion(
         PackageKind.NETWORK -> network != null
         PackageKind.CLIENTS -> clients != null
         PackageKind.MUNICIPALITIES -> municipalities != null
+        PackageKind.ADDRESSES -> addresses != null
     }
 }
 
@@ -53,8 +56,9 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
             network = store.installedFile(uf, PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
             clients = store.installedFile(uf, PackageKind.CLIENTS)?.let { runCatching { ClientsDb(it) }.getOrNull() },
             municipalities = store.installedFile(uf, PackageKind.MUNICIPALITIES)?.let { runCatching { MunicipalityDb(it, uf) }.getOrNull() },
+            addresses = store.installedFile(uf, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
         )
-        previous?.let { p -> listOfNotNull(p.network, p.clients, p.municipalities).forEach { runCatching { it.close() } } }
+        previous?.let { p -> listOfNotNull(p.network, p.clients, p.municipalities, p.addresses).forEach { runCatching { it.close() } } }
     }
 
     /** Regiões instaladas com assinatura válida, em ordem de UF. */

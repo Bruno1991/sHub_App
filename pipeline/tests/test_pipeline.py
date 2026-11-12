@@ -172,3 +172,39 @@ def test_layout_readmes():
     assert "Vira rede_<uf>.sqlite" in f and "Vira detalhe_<uf>.pmtiles" in f
     root = layout.render_root({"ro": "2026.11.10.2100", "mt": None}, "2.2.1")
     assert "versão 2.2.1" in root and "`ro/` (versão 2026.11.10.2100)" in root and "`mt/`" in root
+
+
+# ---------- banco de endereço offline ----------
+
+def test_enderecos_nome_e_banco(tmp_path):
+    import sqlite3
+    from shub_pipeline import addresses as A
+    from shub_pipeline.common import decode_parts
+    known = {"avenida parana": "Avenida Paraná"}
+    assert A.pretty("AVENIDA PARANA", known) == "Avenida Paraná"
+    assert A.pretty("RUA DOS PIONEIROS", known) == "Rua dos Pioneiros"
+    assert A.pretty("LINHA 184", known) == "Linha 184"
+    assert A.pretty("RODOVIA BR 364", known) == "Rodovia BR-364"
+    assert A.pretty("RODOVIA RO 010", known) == "Rodovia RO-010"
+    assert A.pretty("RUA DOM PEDRO II", known) == "Rua Dom Pedro II"
+    assert A.pretty("LINHA 10 KM 5", known) == "Linha 10 KM 5"
+    assert A.road_label({"name": None, "ref": "BR-364"}) == "BR-364"
+    assert A.road_label({"name": "Avenida Porto Velho", "ref": "BR-364"}) == "Avenida Porto Velho"
+    rows = [A.CnefeRow("RUA A", "CENTRO", -61.44, -11.43), A.CnefeRow("RUA A", "CENTRO", -61.44001, -11.43001),
+            A.CnefeRow("RUA A", "CENTRO", -61.43, -11.43)]
+    assert len(list(A.points_from_cnefe(rows, {}))) == 2, "um ponto por logradouro a cada ~25 m"
+    # tile → lon/lat: canto superior esquerdo do tile 0/0/0
+    lon, lat = A.tile_to_lonlat(0, 0, 0, 0, 0, 4096)
+    assert lon == -180 and abs(lat - 85.0511) < 1e-3
+    quadrado = [[(-61.45, -11.44), (-61.43, -11.44), (-61.43, -11.42), (-61.45, -11.42), (-61.45, -11.44)]]
+    out = tmp_path / "enderecos_xx.sqlite"
+    n = A.build(out, [("Avenida Porto Velho", [[(-61.4466, -11.44), (-61.4466, -11.42)]])],
+                [("Centro", True, quadrado)], [("Avenida Paraná", -61.4604, -11.4322)], meta={"fonte": "teste"})
+    assert n == {"via": 1, "area": 1, "ponto": 1}
+    db = sqlite3.connect(out)
+    assert db.execute("SELECT bairro, urbano FROM area").fetchone() == ("Centro", 1)
+    assert decode_parts(db.execute("SELECT geom FROM via").fetchone()[0])[0][0] == (-61.4466, -11.44)
+    hit = db.execute("SELECT p.nome FROM ponto_rtree r JOIN ponto p ON p.id = r.id WHERE r.min_lon <= -61.46 AND r.max_lon >= -61.461").fetchall()
+    assert hit == [("Avenida Paraná",)]
+    assert db.execute("SELECT value FROM meta WHERE key='count_ponto'").fetchone() == ("1",)
+    assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone() is not None

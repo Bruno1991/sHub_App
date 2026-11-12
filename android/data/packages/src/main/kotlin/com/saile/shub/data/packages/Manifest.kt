@@ -13,7 +13,9 @@ enum class PackageKind(val code: String, val title: String) {
     BASEMAP("basemap", "Mapa padrão"),
     SATELLITE("satellite", "Satélite"),
     /** Mosaico de alta resolução de parte da região (ex.: CBERS-4A 2 m de um município), por cima do satélite. */
-    SATELLITE_DETAIL("satellite_detail", "Satélite detalhado");
+    SATELLITE_DETAIL("satellite_detail", "Satélite detalhado"),
+    /** Endereço offline (rua, bairro, urbano/rural) para o carimbo do sFoto sem internet. */
+    ADDRESSES("addresses", "Endereços");
 
     companion object {
         fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code }

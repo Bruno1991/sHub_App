@@ -73,8 +73,10 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
 - Prévia em `FILL_CENTER` com proporção derivada de `StampPainter.EDGE_INSET`: o recorte lateral nunca corta o carimbo.
 - Salvamento em `CaptureSaver` (escopo do processo, não da tela); sair da câmera espera o quadro da foto chegar
   (desligar a câmera antes aborta a captura). Índices JSON via `JsonFiles` (`AtomicFile`).
-- Endereço híbrido: Cidade-UF offline pelo pacote (`MunicipalityLookup` vindo do `:app`); rua/bairro pelo Geocoder
-  só no Wi-Fi sem cobrança (`UnmeteredWifi`). Nunca usar rede móvel para isso.
+- Endereço offline primeiro (2.3.0): `PlaceLookup` vindo do `:app` junta `MunicipalityDb` e `AddressDb`
+  (`enderecos_<uf>.sqlite` do pipeline: CNEFE/IBGE ≤ 40 m, senão rua do OSM ≤ 30 m; bairro e urbano/rural pelos setores
+  do IBGE; zona rural só com dado perto). Geocoder só completa no Wi-Fi sem cobrança e nunca na zona rural. Nunca usar
+  rede móvel para isso.
 
 ### sGis (`:feature:gis`)
 

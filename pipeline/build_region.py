@@ -5,7 +5,10 @@
 
 Fontes esperadas em ../.data/sources/<uf>/ (padrão de nomes em shub_pipeline/layout.py): rede_<uf>.gpkg,
 clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles, satelite_<uf>.pmtiles e, opcional,
-detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal).
+detalhe_<uf>.pmtiles (mosaico de alta resolução de parte da região, ex.: CBERS-4A 2 m de Cacoal). As fontes do IBGE
+do banco de endereços (enderecos-cnefe_<uf>.zip, setores-ibge_<uf>.gpkg) são baixadas sozinhas se faltarem. Com
+--skip addresses, um enderecos_<uf>.sqlite já gerado continua no pacote; se a etapa falhar, o pacote segue sem ela
+(ou com o banco anterior) e o aviso aparece no log.
 Saída em ../.data/packages/<uf>/. Com --publish, envia ao Drive <uf>/ só o que mudou, o manifesto por último e
 atualiza o <uf>/README.md.
 """
@@ -21,7 +24,8 @@ from pathlib import Path
 from shapely.ops import unary_union
 from shapely.geometry import shape
 
-from shub_pipeline import clients, layout, manifest, municipalities, network
+from shub_pipeline import addresses, clients, layout, manifest, municipalities, network
+from shub_pipeline.common import normalize
 from shub_pipeline.drive import Drive
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -46,9 +50,9 @@ def copy_maps(uf: str, src: Path, out: Path) -> list[tuple[str, Path]]:
     return [(k, out / n) for k, n in map_files(uf) if (out / n).exists()]
 
 
-def attribution(map_kinds: set[str]) -> list[str]:
-    """Atribuições da região; a do CBERS-4A só quando o satélite detalhado faz parte do pacote."""
-    return BASE_ATTRIBUTION + ([DETAIL_ATTRIBUTION] if "satellite_detail" in map_kinds else [])
+def attribution(kinds: set[str]) -> list[str]:
+    """Atribuições da região; CBERS-4A e IBGE (endereços) só quando o arquivo faz parte do pacote."""
+    return BASE_ATTRIBUTION + ([DETAIL_ATTRIBUTION] if "satellite_detail" in kinds else [])         + ([addresses.IBGE_ATTRIBUTION] if "addresses" in kinds else [])
 
 
 def main() -> int:
@@ -57,7 +61,7 @@ def main() -> int:
     ap.add_argument("--ibge", required=True, type=int)
     ap.add_argument("--name", required=True)
     ap.add_argument("--publish", action="store_true")
-    ap.add_argument("--skip", nargs="*", default=[], help="network clients municipalities")
+    ap.add_argument("--skip", nargs="*", default=[], help="network clients municipalities addresses")
     a = ap.parse_args()
     uf = a.uf.lower()
     src = ROOT / "sources" / uf
@@ -65,7 +69,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
-    print("[1/5] municípios (IBGE)", flush=True)
+    print("[1/6] municípios (IBGE)", flush=True)
     mesh, names = municipalities.fetch(a.ibge)
     mun = out / f"municipios_{uf}.sqlite"
     if "municipalities" not in a.skip:
@@ -74,27 +78,51 @@ def main() -> int:
     minx, miny, maxx, maxy = state_geom.bounds
     c = state_geom.representative_point()
 
-    print("[2/5] rede elétrica", flush=True)
+    print("[2/6] rede elétrica", flush=True)
     net = out / f"rede_{uf}.sqlite"
     if "network" not in a.skip:
         print("  ", network.build(layout.source_path(src, uf, "network"), net), flush=True)
 
-    print("[3/5] clientes", flush=True)
+    print("[3/6] clientes", flush=True)
     cli = out / f"clientes_{uf}.sqlite"
     if "clients" not in a.skip:
         clients.build(layout.source_path(src, uf, "clients"), cli)
 
-    print("[4/5] mapas", flush=True)
+    print("[4/6] mapas", flush=True)
     maps = copy_maps(uf, src, out)
 
-    print("[5/5] manifesto assinado", flush=True)
+    print("[5/6] endereços (CNEFE/IBGE, setores, ruas do mapa padrão)", flush=True)
+    adr = out / f"enderecos_{uf}.sqlite"
+    if "addresses" in a.skip:
+        print("   (pulado; " + ("usa o banco existente)" if adr.exists() else "sem banco de endereços)"), flush=True)
+    elif not (src / f"padrao_{uf}.pmtiles").exists():
+        print(f"   sem padrao_{uf}.pmtiles: etapa pulada", flush=True)
+    else:
+        try:
+            ib = addresses.ibge_sources(uf, a.ibge, src)
+            roads = list(addresses.roads_parallel(src / f"padrao_{uf}.pmtiles", (minx, miny, maxx, maxy)))
+            known: dict[str, str] = {}
+            for name, _ in roads:
+                known.setdefault(normalize(name), name)
+            cnefe = addresses.read_cnefe(ib["cnefe"])
+            counts = addresses.build(
+                adr, roads, addresses.areas_from_ibge(ib["setores"], cnefe), addresses.points_from_cnefe(cnefe, known),
+                meta={"source": addresses.IBGE_ATTRIBUTION + " · ruas © OpenStreetMap"},
+            )
+            print(f"   {counts} · {adr.stat().st_size / 1e6:.1f} MB", flush=True)
+        except Exception as e:  # noqa: BLE001 — endereço é opcional: o resto do pacote não pode ser perdido
+            print(f"   AVISO: endereços não gerados ({e!r}); "
+                  + ("mantido o banco anterior" if adr.exists() else "pacote sem endereços"), flush=True)
+    extra = [("addresses", adr)] if adr.exists() else []
+
+    print("[6/6] manifesto assinado", flush=True)
     region = {
         "uf": a.uf.upper(), "name": a.name,
         "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
         "center": [round(c.x, 5), round(c.y, 5), 6.5],
-        "attribution": attribution({k for k, _ in maps}),
+        "attribution": attribution({k for k, _ in maps} | {k for k, _ in extra}),
     }
-    files = [("network", net), ("clients", cli), ("municipalities", mun)]
+    files = [("network", net), ("clients", cli), ("municipalities", mun)] + extra
     files += maps
     sk = manifest.load_or_create_key()
     m = manifest.build(region, files)

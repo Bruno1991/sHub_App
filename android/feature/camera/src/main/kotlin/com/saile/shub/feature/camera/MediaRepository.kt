@@ -230,37 +230,55 @@ class MediaRepository(private val context: Context) {
 /** Coluna "datetaken" (ms): mesmo nome nas tabelas de fotos e de vídeos, em todas as versões do Android. */
 private const val DATE_TAKEN = MediaStore.Images.ImageColumns.DATE_TAKEN
 
-/** Município e UF de uma coordenada, pelo pacote offline da região (null fora dela ou sem pacote). */
-typealias MunicipalityLookup = (LatLon) -> Pair<String, String>?
+/**
+ * O que o pacote offline da região sabe de uma coordenada: município/UF (malha IBGE) e, com o banco de endereços,
+ * rua, bairro e se é setor urbano. Null fora da região ou sem pacote.
+ */
+data class OfflinePlace(
+    val city: String?,
+    val uf: String?,
+    val street: String? = null,
+    val district: String? = null,
+    /** true = setor urbano, false = rural, null = sem banco de endereços. */
+    val urban: Boolean? = null,
+)
+
+typealias PlaceLookup = (LatLon) -> OfflinePlace?
 
 /**
- * Endereço do carimbo, híbrido ("Rua - Bairro - Cidade-UF"):
- * - Cidade-UF sempre offline, pelo pacote de municípios da região;
- * - rua e bairro pelo Geocoder do Android **somente no Wi-Fi sem cobrança** (nunca usa dados móveis).
+ * Endereço do carimbo ("Rua - Bairro - Cidade-UF"), **offline primeiro**:
+ * - cidade, UF, rua e bairro pelo pacote da região (banco de endereços: ruas com nome e setores do IBGE);
+ * - zona rural: só a rua quando há dado perto (ex.: "Linha 184"); senão fica "Cidade-UF";
+ * - o Geocoder do Android completa só o que faltar, **somente no Wi-Fi sem cobrança** e nunca na zona rural.
  * Sem pacote e sem Wi-Fi devolve null: o carimbo fica sem endereço em vez de repetir um endereço antigo.
  */
-class AddressResolver(context: Context, private val municipality: MunicipalityLookup) {
+class AddressResolver(context: Context, private val place: PlaceLookup) {
     private val context = context.applicationContext
     private val geocoder = Geocoder(this.context, Locale("pt", "BR"))
     private var last: Pair<LatLon, String?>? = null
     private var lastHadStreet = false
+    private var lastWasOnline = false
 
     @Synchronized
     @Suppress("DEPRECATION")
     fun resolve(p: LatLon): String? {
         val online = Geocoder.isPresent() && UnmeteredWifi.available(context)
-        // repete o último resultado perto do mesmo ponto, a não ser que agora dê para completar com rua e bairro
-        last?.let { (at, value) -> if (distanceM(at, p) < SAME_PLACE_M && (lastHadStreet || !online)) return value }
-        val offline = runCatching { municipality(p) }.getOrNull()
-        val geo = if (online) runCatching { geocoder.getFromLocation(p.lat, p.lon, 1)?.firstOrNull() }.getOrNull() else null
+        // repete o último resultado perto do mesmo ponto; só refaz se agora o Wi-Fi permite completar o que faltou
+        // (o Geocoder é consultado uma vez por lugar, não a cada leitura do GPS)
+        last?.let { (at, value) -> if (distanceM(at, p) < SAME_PLACE_M && (lastHadStreet || lastWasOnline || !online)) return value }
+        val offline = runCatching { place(p) }.getOrNull()
+        val askOnline = online && offline?.urban != false && (offline?.street == null || offline.district == null)
+        val geo = if (askOnline) runCatching { geocoder.getFromLocation(p.lat, p.lon, 1)?.firstOrNull() }.getOrNull() else null
+        val street = offline?.street ?: geo?.thoroughfare
         val value = StampText.addressLine(
-            street = geo?.thoroughfare,
-            district = geo?.subLocality,
-            city = offline?.first ?: geo?.locality ?: geo?.subAdminArea,
-            uf = offline?.second ?: geo?.adminArea,
+            street = street,
+            district = offline?.district ?: geo?.subLocality,
+            city = offline?.city ?: geo?.locality ?: geo?.subAdminArea,
+            uf = offline?.uf ?: geo?.adminArea,
         )
         last = p to value
-        lastHadStreet = geo != null
+        lastHadStreet = street != null
+        lastWasOnline = online
         return value
     }
 

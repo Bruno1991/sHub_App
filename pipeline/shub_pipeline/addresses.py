@@ -1,0 +1,317 @@
+"""
+Banco de endereço offline da região (enderecos_<uf>.sqlite) para o carimbo do sFoto sem internet.
+
+Contrato com o app (android/data/packages/.../AddressDb.kt):
+    area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL)   + area_rtree
+    via(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, geom BLOB NOT NULL)                      + via_rtree
+    ponto(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL)  + ponto_rtree
+    meta(key, value) como nos outros bancos (common.new_db)
+geom no formato de common.encode_parts; R-Tree: (id, min_lon, max_lon, min_lat, max_lat), como nos outros bancos.
+
+Fontes:
+- via: ruas do mapa padrão (padrao_<uf>.pmtiles, OpenStreetMap/Protomaps), camada "roads" no zoom 14, pelo nome ou,
+  sem nome, pelo código da rodovia (ex.: BR-364);
+- ponto: endereços do CNEFE 2022 (IBGE) com coordenada boa, um por logradouro a cada ~25 m;
+- area: setores censitários 2022 (IBGE): situação urbana/rural e bairro (NM_BAIRRO; setor urbano sem nome recebe a
+  localidade mais comum entre os endereços do CNEFE dentro dele).
+"""
+from __future__ import annotations
+
+import csv
+import gzip
+import io
+import math
+import re
+import zipfile
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from .common import encode_parts, finish_db, new_db, normalize
+
+ROAD_ZOOM = 14
+ROAD_KINDS = {"highway", "major_road", "minor_road", "other", "path"}
+
+IBGE_ATTRIBUTION = "Endereços: IBGE – CNEFE e Malha de Setores Censitários, Censo 2022 (dados derivados)"
+_FTP = "https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/Arquivos_CNEFE/CSV/UF"
+_GEOFTP = "https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022"
+URBAN_SIT = {"1", "2", "3"}       # CD_SIT: urbana de alta/baixa densidade, núcleo urbano
+GOOD_COORD = {"1", "2", "3"}      # NV_GEO_COORD: original, ajustada (apartamentos), estimada pelo questionário
+CELL_DEG = 0.00022                # ~25 m: um ponto por logradouro em cada célula
+
+_PARTICLES = {"de", "da", "do", "das", "dos", "e", "a", "o", "em", "na", "no"}
+_UPPER = {"br", "ac", "al", "am", "ap", "ba", "ce", "df", "es", "go", "ma", "mg", "ms", "mt", "pa", "pb", "pe", "pi",
+          "pr", "rj", "rn", "ro", "rr", "rs", "sc", "se", "sp", "to", "km"}
+_ROMAN = re.compile(r"^(?=[ivxl]+$)l?x{0,3}(ix|iv|v?i{0,3})$")
+
+
+# ---------- ruas do mapa padrão ----------
+
+def tile_range(bounds: tuple[float, float, float, float], z: int) -> Iterator[tuple[int, int]]:
+    """Tiles XYZ que cobrem bounds (oeste, sul, leste, norte)."""
+    def xy(lon: float, lat: float) -> tuple[int, int]:
+        n = 2 ** z
+        x = int((lon + 180) / 360 * n)
+        y = int((1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n)
+        return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+    w, s, e, n_ = bounds
+    x0, y0 = xy(w, n_)
+    x1, y1 = xy(e, s)
+    for x in range(x0, x1 + 1):
+        for y in range(y0, y1 + 1):
+            yield x, y
+
+
+def tile_to_lonlat(z: int, x: int, y: int, px: float, py: float, extent: int) -> tuple[float, float]:
+    """Coordenada interna do MVT (origem no canto superior esquerdo) → lon/lat."""
+    n = 2 ** z
+    lon = (x + px / extent) / n * 360 - 180
+    merc = math.pi * (1 - 2 * (y + py / extent) / n)
+    return lon, math.degrees(math.atan(math.sinh(merc)))
+
+
+def road_label(props: dict) -> str:
+    """Nome da rua; sem nome, o código da rodovia (ex.: "BR-364"); senão vazio."""
+    name = (props.get("name") or "").strip()
+    if name:
+        return name
+    ref = (props.get("ref") or "").strip()
+    return ref.split(";")[0].strip() if ref else ""
+
+
+def roads_from_pmtiles(path: Path, bounds: tuple[float, float, float, float], z: int = ROAD_ZOOM) -> Iterator[tuple[str, list[list[tuple[float, float]]]]]:
+    """(nome, partes) de cada rua com nome ou código nos tiles do zoom z dentro de bounds."""
+    import mapbox_vector_tile as mvt
+    from pmtiles.reader import MmapSource, Reader
+
+    with open(path, "rb") as f:
+        reader = Reader(MmapSource(f))
+        for x, y in tile_range(bounds, z):
+            data = reader.get(z, x, y)
+            if not data:
+                continue
+            if data[:2] == b"\x1f\x8b":
+                data = gzip.decompress(data)
+            layer = mvt.decode(data, default_options={"y_coord_down": True}).get("roads")
+            if not layer:
+                continue
+            extent = layer.get("extent", 4096)
+            for feat in layer["features"]:
+                p = feat["properties"]
+                label = road_label(p)
+                if not label or p.get("kind") not in ROAD_KINDS:
+                    continue
+                g = feat["geometry"]
+                lines = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"] if g["type"] == "MultiLineString" else []
+                parts = [[tile_to_lonlat(z, x, y, px, py, extent) for px, py in line] for line in lines if len(line) >= 2]
+                if parts:
+                    yield label, parts
+
+
+def _roads_chunk(args: tuple[str, tuple[float, float, float, float], int]) -> list[tuple[str, list[list[tuple[float, float]]]]]:
+    path, bounds, z = args
+    return list(roads_from_pmtiles(Path(path), bounds, z))
+
+
+def roads_parallel(path: Path, bounds: tuple[float, float, float, float], z: int = ROAD_ZOOM, workers: int = 8):
+    """roads_from_pmtiles em faixas de longitude processadas em paralelo (estado inteiro em poucos minutos)."""
+    from concurrent.futures import ProcessPoolExecutor
+    w, s, e, n = bounds
+    k = max(1, workers * 4)
+    step = (e - w) / k
+    # tiles da divisa entre faixas podem vir duas vezes: trechos repetidos não atrapalham a busca
+    chunks = [(str(path), (w + i * step, s, min(e, w + (i + 1) * step - 1e-9), n), z) for i in range(k)]
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        for part in ex.map(_roads_chunk, chunks):
+            yield from part
+
+
+# ---------- IBGE (Censo 2022): dados públicos, citar a fonte ----------
+
+def ibge_sources(uf: str, uf_code: int, src: Path) -> dict[str, Path]:
+    """Baixa (só o que falta) o CNEFE e a malha de setores da UF para src/, com os nomes do padrão."""
+    import urllib.request
+    U = uf.upper()
+    files = {
+        "cnefe": (src / f"enderecos-cnefe_{uf}.zip", f"{_FTP}/{uf_code}_{U}.zip"),
+        "setores": (src / f"setores-ibge_{uf}.gpkg", f"{_GEOFTP}/setores/gpkg/UF/{U}/{U}_setores_CD2022.gpkg"),
+    }
+    for path, url in files.values():
+        if not path.exists():
+            tmp = path.with_suffix(path.suffix + ".partial")
+            req = urllib.request.Request(url, headers={"User-Agent": "sHub-pipeline"})
+            with urllib.request.urlopen(req, timeout=600) as r, open(tmp, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+            tmp.replace(path)
+    return {k: p for k, (p, _) in files.items()}
+
+
+def pretty(raw: str, known: dict[str, str]) -> str:
+    """Texto do IBGE (MAIÚSCULO, sem acento) → grafia conhecida (OSM/malha) se existir, senão Título com siglas,
+    algarismos romanos e códigos de rodovia preservados ("RODOVIA BR 364" → "Rodovia BR-364")."""
+    hit = known.get(normalize(raw))
+    if hit:
+        return hit
+    words = raw.lower().split()
+    out: list[str] = []
+    for i, w in enumerate(words):
+        if w in _UPPER:
+            out.append(w.upper())
+        elif _ROMAN.match(w) and i > 0:
+            out.append(w.upper())
+        elif i > 0 and w in _PARTICLES:
+            out.append(w)
+        else:
+            out.append(w[:1].upper() + w[1:])
+    # "BR 364" → "BR-364" (rodovias federais e estaduais)
+    return re.sub(r"\b(?!KM\b)([A-Z]{2}) (\d{2,3})\b", r"\1-\2", " ".join(out))
+
+
+@dataclass(frozen=True)
+class CnefeRow:
+    logradouro: str
+    localidade: str
+    lon: float
+    lat: float
+
+
+def read_cnefe(zip_path: Path) -> list[CnefeRow]:
+    """Endereços do CNEFE com coordenada boa (NV_GEO_COORD 1–3). O arquivo é ASCII; latin-1 por segurança."""
+    rows: list[CnefeRow] = []
+    with zipfile.ZipFile(zip_path) as z:
+        name = next(n for n in z.namelist() if n.lower().endswith(".csv"))
+        with z.open(name) as raw:
+            for r in csv.DictReader(io.TextIOWrapper(raw, encoding="latin-1", newline=""), delimiter=";"):
+                if r.get("NV_GEO_COORD") not in GOOD_COORD:
+                    continue
+                full = " ".join(x.strip() for x in (r.get("NOM_TIPO_SEGLOGR"), r.get("NOM_TITULO_SEGLOGR"), r.get("NOM_SEGLOGR")) if x and x.strip())
+                if not full:
+                    continue
+                try:
+                    lat, lon = float(r["LATITUDE"]), float(r["LONGITUDE"])
+                except (TypeError, ValueError):
+                    continue
+                rows.append(CnefeRow(full, (r.get("DSC_LOCALIDADE") or "").strip(), lon, lat))
+    return rows
+
+
+def points_from_cnefe(rows: Iterable[CnefeRow], known: dict[str, str]) -> Iterator[tuple[str, float, float]]:
+    """(logradouro, lon, lat), um por logradouro a cada ~25 m."""
+    seen: set[tuple[str, int, int]] = set()
+    names: dict[str, str] = {}
+    for r in rows:
+        key = (r.logradouro, round(r.lat / CELL_DEG), round(r.lon / CELL_DEG))
+        if key in seen:
+            continue
+        seen.add(key)
+        name = names.get(r.logradouro) or names.setdefault(r.logradouro, pretty(r.logradouro, known))
+        yield name, r.lon, r.lat
+
+
+def gpkg_features(path: Path, fields: list[str]):
+    """(dicionário de campos, geometria shapely) de cada feição da primeira tabela do GPKG."""
+    import sqlite3
+    from shapely import wkb
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    table, geom = db.execute("SELECT table_name, column_name FROM gpkg_geometry_columns").fetchone()
+    cols = ", ".join(f'"{c}"' for c in fields)
+    for row in db.execute(f'SELECT "{geom}", {cols} FROM "{table}"'):
+        blob = row[0]
+        if not blob:
+            continue
+        # cabeçalho GeoPackage: 'GP', versão, flags (bits 1-3 = tipo de envelope), srs_id; depois WKB
+        env = (blob[3] >> 1) & 0b111
+        offset = 8 + {0: 0, 1: 32, 2: 48, 3: 48, 4: 64}[env]
+        yield dict(zip(fields, row[1:])), wkb.loads(bytes(blob[offset:]))
+    db.close()
+
+
+def _polygon_parts(g) -> list[list[tuple[float, float]]]:
+    polys = list(g.geoms) if g.geom_type == "MultiPolygon" else [g] if g.geom_type == "Polygon" else []
+    parts = []
+    for p in polys:
+        parts.append([(x, y) for x, y in p.exterior.coords])
+        parts += [[(x, y) for x, y in r.coords] for r in p.interiors]
+    return parts
+
+
+def areas_from_ibge(setores: Path, cnefe: list[CnefeRow]) -> list[tuple[str | None, bool, list[list[tuple[float, float]]]]]:
+    """(bairro, urbano, partes) de cada setor. Setor urbano sem NM_BAIRRO recebe a localidade mais comum entre os
+    endereços do CNEFE dentro dele (no CNEFE urbano a localidade é o bairro)."""
+    import numpy as np
+    import shapely
+    from shapely.strtree import STRtree
+
+    feats = [(str(p["CD_SIT"]) in URBAN_SIT, (p["NM_BAIRRO"] or "").strip() or None, g)
+             for p, g in gpkg_features(setores, ["CD_SIT", "NM_BAIRRO"])]
+    known = {normalize(b): b for _, b, _ in feats if b}
+    missing = [i for i, (urbano, bairro, _) in enumerate(feats) if urbano and not bairro]
+    fill: dict[int, str] = {}
+    if missing and cnefe:
+        tree = STRtree([feats[i][2] for i in missing])
+        pts = shapely.points(np.array([r.lon for r in cnefe]), np.array([r.lat for r in cnefe]))
+        pi, ti = tree.query(pts, predicate="within")
+        votes: dict[int, Counter] = {}
+        for p, t in zip(pi.tolist(), ti.tolist()):
+            loc = cnefe[p].localidade
+            if loc:
+                votes.setdefault(missing[t], Counter())[loc] += 1
+        for i, c in votes.items():
+            fill[i] = pretty(c.most_common(1)[0][0], known)
+    out = []
+    for i, (urbano, bairro, g) in enumerate(feats):
+        g = g.simplify(0.00001, preserve_topology=True)   # ~1 m
+        out.append(((bairro or fill.get(i)) if urbano else None, urbano, _polygon_parts(g)))
+    return out
+
+
+# ---------- banco ----------
+
+def _bbox(parts: Iterable[Iterable[tuple[float, float]]]) -> tuple[float, float, float, float]:
+    xs, ys = [], []
+    for part in parts:
+        for lon, lat in part:
+            xs.append(lon)
+            ys.append(lat)
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def build(out: Path,
+          roads: Iterable[tuple[str, list[list[tuple[float, float]]]]],
+          areas: Iterable[tuple[str | None, bool, list[list[tuple[float, float]]]]] = (),
+          points: Iterable[tuple[str, float, float]] = (),
+          meta: dict[str, str] | None = None) -> dict[str, int]:
+    """Grava o banco (gravação em .partial e troca no fim). Devolve as contagens de cada tabela."""
+    tmp = out.with_name(out.name + ".partial")
+    db = new_db(tmp)
+    db.executescript("""
+        CREATE TABLE area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL);
+        CREATE VIRTUAL TABLE area_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+        CREATE TABLE via(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, geom BLOB NOT NULL);
+        CREATE VIRTUAL TABLE via_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+        CREATE TABLE ponto(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL);
+        CREATE VIRTUAL TABLE ponto_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+    """)
+    counts = {"via": 0, "area": 0, "ponto": 0}
+    for name, parts in roads:
+        counts["via"] += 1
+        i = counts["via"]
+        db.execute("INSERT INTO via VALUES (?,?,?)", (i, name, encode_parts(parts)))
+        db.execute("INSERT INTO via_rtree VALUES (?,?,?,?,?)", (i, *_bbox(parts)))
+    for bairro, urbano, parts in areas:
+        counts["area"] += 1
+        i = counts["area"]
+        db.execute("INSERT INTO area VALUES (?,?,?,?)", (i, bairro, 1 if urbano else 0, encode_parts(parts)))
+        db.execute("INSERT INTO area_rtree VALUES (?,?,?,?,?)", (i, *_bbox(parts)))
+    for name, lon, lat in points:
+        counts["ponto"] += 1
+        i = counts["ponto"]
+        db.execute("INSERT INTO ponto VALUES (?,?,?,?)", (i, name, lon, lat))
+        db.execute("INSERT INTO ponto_rtree VALUES (?,?,?,?,?)", (i, lon, lon, lat, lat))
+    for k, v in {**(meta or {}), **{f"count_{k}": str(v) for k, v in counts.items()}}.items():
+        db.execute("INSERT INTO meta VALUES (?,?)", (k, v))
+    finish_db(db)
+    tmp.replace(out)
+    return counts
