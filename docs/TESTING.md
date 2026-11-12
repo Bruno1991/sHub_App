@@ -59,6 +59,18 @@ Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (ag
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
 
+## Versão 2.3.1 — endereço offline, atualização pelo Drive no A23 (12/11/2026)
+
+Automatizados verdes (60 testes Android, 9 do pipeline, 10 do Worker). Tudo instalado pelo próprio app, sem adb.
+
+| Verificação | Estado |
+|---|---|
+| 2.2.2 → "Há arquivos mais recentes: app 2.3.0" (o 2.2.x ignora o tipo `addresses`); APK baixado do Drive pelo Worker e instalado pelo instalador do Android | ✅ |
+| 2.3.0 → "app 2.3.1 e dados 2026.11.12.1056" com "54,1 MB a baixar" (só `enderecos_ro.sqlite`); dados e app atualizados pelo app | ✅ |
+| Home: "App 2.3.1 · Dados 2026.11.12.1056", atribuição do IBGE | ✅ |
+| sFoto no Wi-Fi: "Avenida Dois de Junho - Jardim Clodoaldo - Cacoal-RO" | ✅ endereço completo |
+| sFoto **sem Wi-Fi** (só o banco offline): rua e bairro em área urbana; zona rural só "Cidade-UF" ou a rua com dado perto | ⬜ falta testar em campo/Wi-Fi desligado (no Wi-Fi não dá para saber se a rua veio do banco ou do Geocoder) |
+
 ## Versão 2.2.1 — validação no A23 (12/11/2026)
 
 Correções da revisão de código do 2.2.0. Automatizados verdes (54 testes Android, 6 do pipeline, 10 do Worker v6;
