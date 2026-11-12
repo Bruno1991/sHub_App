@@ -1,10 +1,10 @@
 /**
- * sHub Sync Worker v6 — distribuição aberta (fase de testes, sem ativação de aparelho)
+ * sHub Sync Worker v7 — distribuição aberta (fase de testes, sem ativação de aparelho)
  *
  *   GET  /health                  status mínimo
- *   GET  /catalog                 tudo de uma vez: regiões (manifesto assinado + links) e app   (app 2.2.1+)
+ *   GET  /catalog                 tudo de uma vez: regiões (manifesto, links, municípios) e app   (app 2.2.1+)
  *   GET  /regions                 regiões publicadas (resumo)
- *   GET  /regions/<uf>            manifesto assinado + links de download
+ *   GET  /regions/<uf>            manifesto assinado + links de download + municípios (`areas`, app 2.4.0+)
  *   GET  /app                     manifesto assinado do APK + link
  *   GET  /download/<id>           arquivo (Range); só IDs dos manifestos
  *

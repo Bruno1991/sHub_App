@@ -1,4 +1,4 @@
-// Testes do Worker v6 (Node >= 18): npm test
+// Testes do Worker v7 (Node >= 18): npm test
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -127,7 +127,7 @@ test("cache compartilhado no KV: outro isolate não relê o Drive", async () => 
   const kv = new KV();
   await call("/regions", {}, env(kv));
   await Promise.all(waits);
-  assert.ok(kv.m.has("catalog:v6"));
+  assert.ok(kv.m.has("catalog:v7"));
   const before = stats.lists;
   catalog._reset(); // outro isolate: memória vazia
   const r = await (await call("/regions/ro", {}, env(kv))).json();
@@ -159,4 +159,82 @@ test("rotas removidas do v4 e métodos de escrita são recusados", async () => {
 
 test("sem pasta configurada responde 503", async () => {
   assert.equal((await call("/regions", {}, { ...env(), GDRIVE_FOLDER_ID: "" })).status, 503);
+});
+
+// ---------- municípios (áreas, v7 / app 2.4.0): índice <uf>/areas_<uf>.json ----------
+
+const AREA_MANIFEST = JSON.stringify({
+  region: "RO", area: "cacoal", code: "1100049", name: "Cacoal", version: "7",
+  files: [{ kind: "addresses", name: "enderecos_ro_cacoal.sqlite", size: 3, sha256: "z" }]
+});
+const b64 = (t) => Buffer.from(t).toString("base64");
+function withAreas(extra = []) {
+  FILES.folderRO_123456.push(
+    { id: "areasIdx_123456", name: "areas_ro.json", size: "100", mimeType: "application/json" },
+    { id: "areaCacoal_1234", name: "cacoal", mimeType: "application/vnd.google-apps.folder" }
+  );
+  CONTENT.areasIdx_123456 = JSON.stringify({ schema: 1, areas: [
+    { id: "vilhena", code: "1100304", name: "Vilhena", version: "8", size: 5, manifest: b64("{}"), signature: "SIG-V",
+      links: { "enderecos_ro_vilhena.sqlite": "endVilhena_1234" } },
+    { id: "cacoal", code: "1100049", name: "Cacoal", version: "7", size: 3, manifest: b64(AREA_MANIFEST),
+      signature: "SIG-CACOAL", links: { "enderecos_ro_cacoal.sqlite": "endCacoal_12345", "ruim": "../x" } },
+    ...extra
+  ] });
+  Object.assign(CONTENT, { endCacoal_12345: "end", endVilhena_1234: "vil" });
+}
+
+test("municípios: /catalog e /regions/<uf> trazem as áreas do índice, em ordem de nome", async () => {
+  withAreas();
+  const c = await (await call("/catalog")).json();
+  const areas = c.regions[0].areas;
+  assert.deepEqual(areas.map((a) => a.id), ["cacoal", "vilhena"]);
+  assert.equal(areas[0].code, "1100049");
+  assert.equal(areas[0].version, "7");
+  assert.equal(areas[0].size, 3);
+  assert.equal(Buffer.from(areas[0].manifest, "base64").toString(), AREA_MANIFEST, "bytes exatos");
+  assert.equal(areas[0].signature, "SIG-CACOAL");
+  assert.deepEqual(areas[0].links, { "enderecos_ro_cacoal.sqlite": "/download/endCacoal_12345" }, "ID inválido descartado");
+  const r = await (await call("/regions/ro")).json();
+  assert.deepEqual(r.areas, areas);
+  assert.deepEqual(c.regions[0].links, { "rede_ro.sqlite": "/download/redeRO_1234567" }, "pacote base inalterado");
+  assert.equal(stats.lists, 2, "nenhuma listagem a mais: as pastas de município não são lidas");
+  assert.equal(stats.reads, 5, "manifesto + assinatura da região, índice, app");
+});
+
+test("municípios: só arquivos do índice são baixáveis", async () => {
+  withAreas();
+  assert.equal((await call("/download/endCacoal_12345")).status, 200);
+  assert.equal((await call("/download/endVilhena_1234")).status, 200);
+  FILES.areaCacoal_1234 = [{ id: "solto_123456789", name: "rascunho.mbtiles", size: "3", mimeType: "application/octet-stream" }];
+  CONTENT.solto_123456789 = "x";
+  assert.equal((await call("/download/solto_123456789")).status, 404);
+});
+
+test("municípios: entrada malformada é descartada sozinha; o catálogo continua", async () => {
+  withAreas([null, 7, { id: "Sem Slug", name: "x" }, { id: "ok-mas-sem-nome", version: "1", manifest: "", signature: "" },
+             { id: "porto-velho", name: "Porto Velho", version: 1, manifest: "", signature: "", links: {} }]);
+  const c = await (await call("/catalog")).json();
+  assert.deepEqual(c.regions[0].areas.map((a) => a.id), ["cacoal", "vilhena"]);
+  CONTENT.areasIdx_123456 = "não é json";
+  catalog._reset();
+  const d = await (await call("/catalog")).json();
+  assert.deepEqual(d.regions[0].areas, [], "índice ilegível = sem municípios, região continua");
+  assert.equal(d.regions[0].uf, "RO");
+});
+
+test("manifesto da região malformado não derruba as outras", async () => {
+  CONTENT.manRO_12345678 = "null";
+  try {
+    const c = await (await call("/catalog")).json();
+    assert.deepEqual(c.regions, []);
+    assert.ok(c.app);
+  } finally {
+    CONTENT.manRO_12345678 = MANIFEST;
+  }
+});
+
+test("região sem índice de municípios: areas vazio", async () => {
+  const c = await (await call("/catalog")).json();
+  assert.deepEqual(c.regions[0].areas, []);
+  assert.equal(stats.lists, 2);
 });

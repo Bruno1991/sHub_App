@@ -73,8 +73,9 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
 - Prévia em `FILL_CENTER` com proporção derivada de `StampPainter.EDGE_INSET`: o recorte lateral nunca corta o carimbo.
 - Salvamento em `CaptureSaver` (escopo do processo, não da tela); sair da câmera espera o quadro da foto chegar
   (desligar a câmera antes aborta a captura). Índices JSON via `JsonFiles` (`AtomicFile`).
-- Endereço offline primeiro (2.3.0): `PlaceLookup` vindo do `:app` junta `MunicipalityDb` e `AddressDb`
-  (`enderecos_<uf>.sqlite` do pipeline: CNEFE/IBGE ≤ 40 m, senão rua do OSM ≤ 30 m; bairro e urbano/rural pelos setores
+- Endereço offline primeiro (2.3.0; por município desde o 2.4.0): `PlaceLookup` vindo do `:app` junta `MunicipalityDb`
+  (nome e código IBGE) e o `AddressDb` do município baixado com esse código (`AreaChoice`), senão o legado da UF
+  (`enderecos_<uf>_<município>.sqlite` do pipeline: CNEFE/IBGE ≤ 40 m, senão rua do OSM ≤ 30 m; bairro e urbano/rural pelos setores
   do IBGE; zona rural só com dado perto). Geocoder só completa no Wi-Fi sem cobrança e nunca na zona rural. Nunca usar
   rede móvel para isso.
 
@@ -83,10 +84,21 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
 `GisController` (estado + consultas por área visível) e `GisScreen` (MapLibre). Clientes não são desenhados no mapa:
 só o cliente pesquisado aparece. Configurações (Região, Mapas, Nomes das ruas no satélite, Elementos GPKG, Dados da
 região com um submenu de versão por banco) seguem o padrão do sFoto e abrem recolhidas.
-- Satélite: `satelite_<uf>.pmtiles` (Sentinel-2, região inteira) por baixo e `detalhe_<uf>.pmtiles` (ex.: CBERS-4A 2 m
-  de Cacoal, `PackageKind.SATELLITE_DETAIL`) por cima; o MapLibre 12.3 tira bounds/minzoom/maxzoom do cabeçalho do
-  PMTiles, então fora do detalhe aparece o Sentinel-2. Rótulos do `padrao_<uf>` por cima, rede elétrica sempre no topo.
+- Satélite (2.4.0): `satelite_<uf>.pmtiles` (Sentinel-2, região inteira) por baixo e, por cima, o
+  `satelite-cbers4a_<uf>_<município>_z12-16.pmtiles` de cada município baixado (`satdet`, `satdet1`…; CBERS-4A 2 m do
+  sMosaic). O MapLibre 12.3 tira bounds/minzoom/maxzoom do cabeçalho do PMTiles, então fora dos municípios aparece o
+  Sentinel-2. `detalhe_<uf>.pmtiles` no pacote base ainda é lido (legado). Rótulos do `padrao_<uf>` por cima, rede
+  elétrica sempre no topo.
 - Trocar a região (`OfflineData.select`) recria o `GisController`; os ouvintes do mapa usam `rememberUpdatedState`.
+
+### Municípios (2.4.0)
+
+Satélite de alta resolução e endereços vêm por município: Drive `<uf>/<município>/` (manifesto assinado próprio,
+`pipeline/build_area.py`), índice `<uf>/areas_<uf>.json` que o Worker v7 lê numa ida só e entrega em `areas` de
+`/catalog`. O usuário escolhe em Atualizações → Municípios; o app guarda em `files/regions/<uf>/areas/<município>/`
+(`RegionStore`), e só municípios baixados entram em "atualização disponível". O pacote base não tem mais endereços
+nem detalhe. Só entra satélite de origem com licença conferida (`SATELLITE_ORIGINS`, hoje `cbers4a`). Ver
+OPERATIONS.md §1.2.
 
 ### Atualizações (2.2.0)
 
