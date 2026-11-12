@@ -147,7 +147,7 @@ def test_satellite_detail_map_is_packaged_with_cbers_attribution(tmp_path):
 def test_layout_nomes_padrao_e_fontes_antigas(tmp_path):
     from shub_pipeline import layout
     assert layout.is_standard_name("rede_ro.sqlite")
-    assert layout.is_standard_name("satelite-google_ro_cacoal-10km_z10-18.mbtiles")
+    assert layout.is_standard_name("satelite-cbers4a_ro_cacoal_z12-16.mbtiles")
     assert not layout.is_standard_name("Cacoal Poligono.mbtiles")
     assert not layout.is_standard_name("rede_RO.sqlite")
     # nome antigo aceito enquanto o novo não existe; o novo tem prioridade
@@ -168,7 +168,7 @@ def test_layout_readmes():
     assert "`fontes/`" in uf and "`solto.bin`" in uf
     vazio = layout.render_uf("mt", None, [], True)
     assert "Sem dados publicados" in vazio and "rede_mt.gpkg" in vazio
-    f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("satelite-google_ro_cacoal-10km_z10-18.mbtiles", 5)])
-    assert "Vira rede_<uf>.sqlite" in f and "NÃO faz parte do pacote" in f and "não uma licença do Google" in f
+    f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("satelite-cbers4a_ro_cacoal_z12-16.mbtiles", 5)])
+    assert "Vira rede_<uf>.sqlite" in f and "Vira detalhe_<uf>.pmtiles" in f
     root = layout.render_root({"ro": "2026.11.10.2100", "mt": None}, "2.2.1")
     assert "versão 2.2.1" in root and "`ro/` (versão 2026.11.10.2100)" in root and "`mt/`" in root

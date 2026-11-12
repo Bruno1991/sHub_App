@@ -2,7 +2,7 @@
 
   .venv\\Scripts\\python.exe drive_layout.py                     # só mostra o plano
   .venv\\Scripts\\python.exe drive_layout.py --apply             # executa
-  .venv\\Scripts\\python.exe drive_layout.py --apply --rename "ro:antigo.mbtiles=satelite-google_ro_cacoal-10km_z10-18.mbtiles"
+  .venv\\Scripts\\python.exe drive_layout.py --apply --rename "ro:antigo.mbtiles=satelite-cbers4a_ro_cacoal_z12-16.mbtiles"
 
 O que faz, em cada pasta de UF:
 - arquivos fora do manifesto (fontes, testes) vão para <uf>/fontes/, com o nome padrão (shub_pipeline/layout.py):

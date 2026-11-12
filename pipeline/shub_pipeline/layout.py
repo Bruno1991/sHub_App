@@ -43,16 +43,9 @@ SOURCES: dict[str, tuple[str, tuple[str, ...]]] = {
 SOURCE_DESCRIPTIONS: list[tuple[str, str]] = [
     (r"^rede_[a-z]{2}\.gpkg$", "Rede elétrica exportada do sistema da distribuidora (GeoPackage). Vira rede_<uf>.sqlite."),
     (r"^clientes_[a-z]{2}\.json$", "Unidades consumidoras exportadas (JSON). Vira clientes_<uf>.sqlite."),
-    (r"^satelite-google_", "Mosaico de imagens Google (MBTiles JPEG). Base de testes; NÃO faz parte do pacote entregue ao app."),
     (r"^satelite-cbers4a_", "Mosaico CBERS-4A do INPE (CC BY 4.0) gerado pelo sMosaic. Vira detalhe_<uf>.pmtiles."),
     (r"\.mbtiles$", "Mosaico de imagens (MBTiles)."),
 ]
-
-GOOGLE_NOTE = (
-    "**Imagens Google:** tiles baixados do Google Maps por requisições web. O termo AGY-AUT-MBTILES-2026-11-001 "
-    "(docs do sHub) é uma declaração interna do responsável, não uma licença do Google, que é o titular das imagens. "
-    "Sem licença do Google, este arquivo fica fora do pacote entregue aos celulares e não deve ser compartilhado."
-)
 
 NAME_RE = re.compile(r"^[a-z0-9-]+(_[a-z0-9-]+)*\.[a-z0-9.]+$")
 
@@ -125,7 +118,7 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "## Padrão de nomes (vale para todas as UFs)",
         "",
         "- Campos separados por `_` (conteúdo, UF, recorte, zooms); palavras dentro de um campo por `-`; tudo minúsculo,",
-        "  sem acento nem espaço. Ex.: `rede_ro.sqlite`, `satelite-google_ro_cacoal-10km_z10-18.mbtiles`.",
+        "  sem acento nem espaço. Ex.: `rede_ro.sqlite`, `satelite-cbers4a_ro_cacoal_z12-16.mbtiles`.",
         "- Entregues ao app (na pasta da UF): " + ", ".join(f"`{n.format(uf='<uf>')}`" for n, _ in DELIVERED.values())
         + ", `manifest_<uf>.json` e `.sig`.",
         "- Fontes do pipeline (em `<uf>/fontes/`): " + ", ".join(f"`{s.format(uf='<uf>')}`" for s, _ in SOURCES.values())
@@ -188,7 +181,5 @@ def render_fontes(uf: str, entries: list[Entry]) -> str:
             continue
         lines.append(f"| `{e.name}` | {_mb(e.size)} | {describe_source(e.name)} |")
     lines.append(f"| `README.md` | — | Este arquivo (gerado pelo pipeline). |")
-    if any(e.name.startswith("satelite-google_") for e in entries):
-        lines += ["", GOOGLE_NOTE]
     lines.append("")
     return "\n".join(lines)

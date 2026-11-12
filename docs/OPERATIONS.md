@@ -56,14 +56,12 @@ assinado lista chega ao app; arquivos soltos na pasta da UF aparecem no README c
 cd pipeline
 .venv/Scripts/python drive_layout.py              # mostra o plano
 .venv/Scripts/python drive_layout.py --apply      # move soltos para fontes/, renomeia rd_/uc_, grava os README.md
-.venv/Scripts/python drive_layout.py --apply --rename "ro:nome_atual.mbtiles=satelite-google_ro_cacoal-10km_z10-18.mbtiles"
+.venv/Scripts/python drive_layout.py --apply --rename "ro:nome_atual.mbtiles=satelite-cbers4a_ro_cacoal_z12-16.mbtiles"
 ```
 
 Nunca apaga nada; renomear e mover mantêm o ID do arquivo (links continuam valendo). Reorganizado em 12/11/2026:
-`ro/rd_ro.gpkg` → `ro/fontes/rede_ro.gpkg`, `ro/uc_ro.json` → `ro/fontes/clientes_ro.json`, o MBTiles do Google
-(z10–18, Cacoal + 10 km, 6,9 GB) → `ro/fontes/satelite-google_ro_cacoal-10km_z10-18.mbtiles`. O termo
-`docs/AUTORIZACAO_USO_CAMADAS_SATELITE_MBTILES.md` é uma declaração interna, não uma licença do Google (titular das
-imagens): o arquivo fica **fora do pacote entregue ao app** e não deve ser compartilhado.
+`ro/rd_ro.gpkg` → `ro/fontes/rede_ro.gpkg` e `ro/uc_ro.json` → `ro/fontes/clientes_ro.json`. Camadas do Google não
+são usadas no sHub (decisão de 12/11/2026); o MBTiles do Google que estava em `ro/` foi enviado para a lixeira do Drive.
 
 ## 2. Worker
 
