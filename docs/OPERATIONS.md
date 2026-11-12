@@ -46,8 +46,14 @@ energisa-data/
   README.md                         o que há na pasta e o padrão de nomes (gerado)
   sHub_latest.apk, app_manifest.json(.sig)
   <uf>/                             sigla minúscula
-    README.md                       arquivos entregues, tamanhos e versão (gerado a cada --publish)
-    manifest_<uf>.json(.sig)        + rede_/clientes_/municipios_<uf>.sqlite, padrao_/satelite_/detalhe_<uf>.pmtiles
+    README.md                       pacote base, lista de municípios, versões (gerado a cada --publish)
+    manifest_<uf>.json(.sig)        pacote base, entregue a todos: rede_/clientes_/municipios_<uf>.sqlite,
+                                    padrao_/satelite_<uf>.pmtiles
+    <município>/                    um pacote por município (slug: sem acento, minúsculo, com "-"; ex.: porto-velho)
+      README.md                     o que há no pacote do município (gerado pelo build_area.py)
+      manifest_<uf>_<município>.json(.sig)
+      satelite-cbers4a_<uf>_<município>_z12-16.pmtiles   satélite de alta resolução (sMosaic, CBERS-4A 2 m)
+      enderecos_<uf>_<município>.sqlite                  endereço offline do sFoto (recorte do banco da UF)
     fontes/                         entrada do pipeline; o Worker NUNCA entrega nada daqui
       README.md
       rede_<uf>.gpkg  clientes_<uf>.json  satelite-<origem>_<uf>_<recorte>_z<min>-<max>.mbtiles
@@ -55,6 +61,37 @@ energisa-data/
 
 Nomes: campos separados por `_`, palavras dentro de um campo por `-`, minúsculo e sem acento. Só o que o manifesto
 assinado lista chega ao app; arquivos soltos na pasta da UF aparecem no README como "fora do padrão".
+
+O pacote base vai para todo aparelho. Os municípios só vão para quem escolher no app (Atualizações → Municípios),
+desde o 2.4.0 (Worker v7: `areas` em `/catalog` e `/regions/<uf>`). Apps 2.3.x ignoram as pastas de município.
+
+### 1.2 Pacotes por município
+
+```bash
+cd pipeline
+# 1) banco de endereços da UF inteira (intermediário em .data/work/<uf>/), junto com o pacote base:
+.venv/Scripts/python build_region.py --uf RO --ibge 11 --name "Rondônia"
+# 2) satélite de cada município (sMosaic, ver s_Mosaic_Sat/docs/discovery/CACOAL_CBERS4A.md) em
+#    .data/sources/<uf>/areas/<slug>/satelite-cbers4a_<uf>_<slug>_z12-16.pmtiles
+# 3) recorta os endereços, junta o satélite, assina e publica (códigos IBGE dos municípios):
+.venv/Scripts/python build_area.py --uf RO --ibge 11 --areas 1100205 1100122 1100023 1100304 1100049 --publish
+```
+
+O recorte de endereços leva ~110 m de margem além do limite do município (a consulta perto da divisa acha a rua do
+vizinho) e é refeito a cada execução; como é determinístico, sem mudança real o SHA-256 é o mesmo e o manifesto
+anterior é mantido (o app não acusa atualização à toa). O banco da UF inteira não é mais entregue.
+
+Satélite: só entra imagem de origem com licença conferida (`SATELLITE_ORIGINS` em `build_area.py`, hoje só
+`cbers4a`); a atribuição do manifesto sai da origem no nome do arquivo. Outra origem é recusada.
+
+Índice: no fim do `--publish`, o pipeline regrava `<uf>/areas_<uf>.json` com o manifesto assinado (Base64), a
+assinatura e o ID do Drive de cada arquivo de cada município completo. O Worker lê só esse índice (uma leitura por
+UF), então o catálogo cabe no limite de subrequisições do Worker com qualquer número de municípios. Município fora do
+índice não aparece no app. `drive_layout.py --apply` também regrava o índice.
+
+Ordem na troca para o 2.4.0: publique os municípios e o app 2.4.0 **antes** do pacote base sem endereços. Um app
+2.3.x que baixar o base novo perde `enderecos_<uf>.sqlite` e `detalhe_<uf>.pmtiles` (o `cleanup` apaga o que saiu
+do manifesto) e só os recupera atualizando para o 2.4.0 e baixando os municípios.
 
 ```bash
 cd pipeline

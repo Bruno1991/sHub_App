@@ -29,8 +29,20 @@ Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brut
 | `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
 | `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 | — |
 | `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP), região inteira | — |
-| `detalhe_<uf>.pmtiles` | opcional: mosaico de alta resolução de parte da região (CBERS-4A 2 m de Cacoal, WebP, z12–16) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
+
+### Pacotes por município (2.4.0)
+
+Gerados por `pipeline/build_area.py`, publicados em `<uf>/<município>/` e baixados só pelos municípios que o usuário
+escolhe (Atualizações → Municípios). O Worker v7 lista cada um em `areas` de `/catalog` e `/regions/<uf>`, lendo o índice `<uf>/areas_<uf>.json`
+(gravado pelo pipeline; uma leitura por UF); o app guarda
+em `files/regions/<uf>/areas/<município>/` com a mesma troca atômica do pacote base (manifesto por último).
+
+| Arquivo | Conteúdo | Índices |
+|---|---|---|
+| `satelite-cbers4a_<uf>_<município>_z12-16.pmtiles` | mosaico CBERS-4A 2 m do município inteiro (sMosaic), WebP | — |
+| `enderecos_<uf>_<município>.sqlite` | recorte do banco de endereços da UF pelo limite do município (+~110 m) | R*Tree |
+| `manifest_<uf>_<município>.json` + `.sig` | como o da região, com `area` (slug) e `code` (IBGE); mesma chave | assinatura ECDSA P-256 |
 
 Contratos compartilhados entre Python e Kotlin (cobertos por testes dos dois lados):
 - **Geometria**: `u16 nParts`; por parte `u32 nPoints` + pontos `(i32 lon×1e6, i32 lat×1e6)`, little-endian.
@@ -74,7 +86,7 @@ que ainda exige a mesma assinatura de release.
 
 - Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
   nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
-- Satélite em camadas: Sentinel-2 (`sat`) → detalhe (`satdet`, se instalado) → rótulos do mapa padrão (texto branco,
+- Satélite em camadas: Sentinel-2 (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos do mapa padrão (texto branco,
   halo escuro; ajuste "Nomes das ruas no satélite") → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
   12.3 monta o TileJSON com bounds/minzoom/maxzoom do cabeçalho e responde "sem conteúdo" fora deles, por isso o
   estilo não declara esses campos. `PmtilesHeader` lê o mesmo cabeçalho só para mostrar zoom e descrição nas
@@ -96,7 +108,8 @@ lado do quadro) produzem o carimbo da prévia, da foto e do vídeo.
 - Tela travada em retrato; a posição do aparelho (`DeviceOrientation`) gira os ícones e o carimbo e define a rotação
   da foto e do vídeo. Foco e exposição por toque.
 - Endereço offline primeiro (`AddressResolver`): o `:app` passa um `PlaceLookup` (a câmera não depende de
-  `:data:packages`) que junta `MunicipalityDb` (município/UF) e `AddressDb` (`enderecos_<uf>.sqlite`: rua, bairro,
+  `:data:packages`) que junta `MunicipalityDb` (município/UF e código IBGE) e o `AddressDb` do município baixado com esse código
+  (`enderecos_<uf>_<município>.sqlite`: rua, bairro,
   urbano/rural; regra pura em `AddressRules`). O Geocoder só completa o que faltar no Wi-Fi sem cobrança
   (`UnmeteredWifi`) e nunca na zona rural. Uma consulta por vez; resultado de um ponto já deixado para trás é descartado.
 - Salvamento em `CaptureSaver` (escopo do processo): sair da tela não cancela foto/vídeo em gravação; a saída espera

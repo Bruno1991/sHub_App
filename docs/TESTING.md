@@ -59,6 +59,28 @@ Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (ag
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
 
+## Versão 2.4.0 — municípios escolhidos pelo usuário (roteiro)
+
+Satélite detalhado (CBERS-4A 2 m) e endereços passam a vir **por município** (áreas: `<uf>/<slug>/` no Drive, manifesto
+`manifest_<uf>_<slug>.json` assinado com a mesma chave). O pacote base da região não traz mais `enderecos_<uf>` nem
+`detalhe_<uf>` (o app ainda aceita os dois, se vierem). No aparelho: `files/regions/<uf>/areas/<slug>/`.
+
+Automatizados verdes: 82 testes Android (novos: `AreasTest` com manifesto de área, nomes/slug inseguros recusados,
+instalar/atualizar/remover área, limpeza do base preservando `areas/`, escolha do banco de endereços por código IBGE;
+`UpdateSummaryTest` com municípios; `MapStyleTest` com um detalhe por município); lint sem erros; debug e release
+2.4.0 (20400) compilados. Teste no A23 **pela atualização vinda do Drive** (sem adb install):
+
+| Verificação | Estado |
+|---|---|
+| 2.3.1 → Home "Há arquivos mais recentes: app 2.4.0 e dados …" → Baixar atualização → instalador do Android | ⬜ |
+| Atualizações: seção "Municípios — Rondônia" com nome, tamanho e "Não baixado"; busca aparece com mais de 8 municípios | ⬜ |
+| Baixar Cacoal: progresso "Cacoal — Arquivo 1 de 2: Satélite detalhado — …"; sem Wi-Fi pausa e continua | ⬜ |
+| sGis em Satélite: Cacoal em 2 m por cima do Sentinel-2; fora de Cacoal, Sentinel-2; com 2 municípios, os dois aparecem | ⬜ |
+| Configurações do sGis → Dados da região → Municípios baixados: versão, tamanho, zoom e fonte de cada arquivo | ⬜ |
+| sFoto em Cacoal, **Wi-Fi desligado**: rua e bairro do `enderecos_ro_cacoal.sqlite`; em município não baixado só "Cidade-UF" | ⬜ |
+| Remover Cacoal (confirmação) → some do sGis e do sFoto; o pacote base continua | ⬜ |
+| Nova versão de Cacoal no Drive → "Verificar atualizações" avisa "Cacoal mais recente…"; município não baixado nunca aparece como atualização; "Baixar atualização" atualiza base e municípios baixados | ⬜ |
+
 ## Versão 2.3.1 — endereço offline, atualização pelo Drive no A23 (12/11/2026)
 
 Automatizados verdes (60 testes Android, 9 do pipeline, 10 do Worker). Tudo instalado pelo próprio app, sem adb.
