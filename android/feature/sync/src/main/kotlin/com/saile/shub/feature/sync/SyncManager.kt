@@ -72,6 +72,11 @@ class SyncManager(
 
     private val lock = Mutex()
     private var job: Job? = null
+    /** Tipo e identidade do trabalho atual: o fim de um trabalho substituído não mexe no estado do seguinte. */
+    private var jobKind: Kind? = null
+    private var jobToken: Any? = null
+
+    private enum class Kind { CHECK, DOWNLOAD }
 
     init {
         scope.launch {
@@ -83,26 +88,31 @@ class SyncManager(
         }
     }
 
-    /** Consulta o catálogo de regiões e a atualização do app. Rápido; não baixa pacotes. */
+    /**
+     * Consulta regiões e app num pedido só (`/catalog`). Rápido; não baixa pacotes. Não faz nada se outro trabalho
+     * estiver rodando (uma verificação não interrompe um download).
+     */
     fun refresh(quiet: Boolean = false) {
-        if (_state.value.busy) return
-        launchJob("Verificando atualizações", foreground = false, quiet = quiet) {
+        launchJob(Kind.CHECK, "Verificando atualizações", foreground = false, quiet = quiet) {
             val installedActive = store.activeRegion
-            val rows = packages.regions(force = !quiet).map { r ->
+            val catalog = packages.catalog(force = !quiet)
+            val rows = catalog.regions.map { (r, update) ->
                 val installed = store.installed(r.uf)
-                val pending = if (installed == null) r.size else packages.check(r.uf).pendingBytes
-                RegionRow(r.uf, r.name, r.version, installed?.version, pending, installedActive.equals(r.uf, ignoreCase = true))
+                RegionRow(r.uf, r.name, r.version, installed?.version, update.pendingBytes, installedActive.equals(r.uf, ignoreCase = true))
             }
-            val app = runCatching { updater.check(force = !quiet) }.getOrNull()
+            val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
+            val app = appResult?.getOrNull()
             _state.update { it.copy(regions = rows, appUpdate = app, lastCheck = System.currentTimeMillis()) }
-            UpdateSummary.message(rows, app?.manifest?.versionName)
+            UpdateSummary.message(rows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
         }
     }
 
-    /** Baixa/atualiza uma região (pode levar muito tempo: roda com notificação, pausa sem Wi-Fi). */
+    /**
+     * Baixa/atualiza uma região (pode levar muito tempo: roda com notificação, pausa sem Wi-Fi). Uma verificação em
+     * andamento é interrompida para o download começar na hora; outro download em andamento é avisado.
+     */
     fun installRegion(uf: String) {
-        if (_state.value.busy) return
-        launchJob("Baixando dados de $uf", foreground = true) {
+        launchJob(Kind.DOWNLOAD, "Baixando dados de $uf", foreground = true) {
             val update = packages.check(uf, force = true)
             if (update.isUpToDate) {
                 if (store.activeRegion == null) store.activeRegion = uf
@@ -148,8 +158,7 @@ class SyncManager(
 
     fun downloadApp() {
         val update = _state.value.appUpdate ?: return
-        if (_state.value.busy) return
-        launchJob("Baixando sHub ${update.manifest.versionName}", foreground = true) {
+        launchJob(Kind.DOWNLOAD, "Baixando sHub ${update.manifest.versionName}", foreground = true) {
             val apk = updater.download(update, onWaitingWifi = {
                 _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
             }) { done ->
@@ -180,15 +189,31 @@ class SyncManager(
     }
 
     private fun launchJob(
+        kind: Kind,
         task: String,
         foreground: Boolean,
         quiet: Boolean = false,
         cancelMessage: String = "Interrompido. O que já foi baixado é aproveitado na próxima vez.",
         block: suspend () -> String,
     ) {
+        val token = Any()
+        synchronized(this) {
+            val current = _state.value
+            if (current.busy) {
+                if (kind == Kind.DOWNLOAD && jobKind == Kind.CHECK) {
+                    job?.cancel()   // o download tem prioridade sobre a verificação
+                } else {
+                    if (kind == Kind.DOWNLOAD) _state.update { it.copy(message = "Aguarde: ${current.task ?: "outra tarefa"} em andamento.", isError = false) }
+                    return
+                }
+            }
+            // ocupado marcado já, antes da corrotina começar: dois toques seguidos não criam dois trabalhos
+            _state.update { it.copy(busy = true, task = task, progress = null, detail = null, waitingWifi = false, message = null, isError = false) }
+            jobKind = kind
+            jobToken = token
+        }
         job = scope.launch {
             lock.withLock {
-                _state.update { it.copy(busy = true, task = task, progress = null, detail = null, waitingWifi = false, message = null, isError = false) }
                 if (foreground) ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))
                 val (msg, err) = try {
                     block() to false
@@ -201,13 +226,18 @@ class SyncManager(
                 } catch (e: ManifestRejectedException) {
                     "Dados recusados: assinatura inválida." to true
                 } catch (e: Exception) {
-                    (e.message ?: "Falha inesperada") to true
+                    ("Não foi possível concluir: " + (e.message ?: "falha inesperada") + ".") to true
                 }
-                _state.update {
-                    it.copy(
-                        busy = false, task = null, progress = null, detail = null, waitingWifi = false,
-                        message = if (quiet && !err) null else msg, isError = err && !quiet,
-                    )
+                synchronized(this@SyncManager) {
+                    if (jobToken !== token) return@withLock   // substituído por um download: não apaga o estado dele
+                    jobKind = null
+                    jobToken = null
+                    _state.update {
+                        it.copy(
+                            busy = false, task = null, progress = null, detail = null, waitingWifi = false,
+                            message = if (quiet) null else msg, isError = err && !quiet,   // verificação automática não incomoda
+                        )
+                    }
                 }
             }
         }

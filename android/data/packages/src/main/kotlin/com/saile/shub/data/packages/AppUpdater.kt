@@ -2,6 +2,7 @@ package com.saile.shub.data.packages
 
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncHttp
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -19,8 +20,10 @@ class AppUpdater(private val http: SyncHttp, private val verifier: ManifestVerif
     private val downloader = ResumableDownloader(http)
 
     /** null = já está na versão mais recente. */
-    suspend fun check(force: Boolean = false): AppUpdate? {
-        val o = http.json("GET", "/app" + if (force) "?force=1" else "")
+    suspend fun check(force: Boolean = false): AppUpdate? = parse(http.json("GET", "/app" + if (force) "?force=1" else ""))
+
+    /** Manifesto do app vindo do servidor ({manifest, signature, link}) → atualização, ou null se já está em dia. */
+    fun parse(o: JSONObject): AppUpdate? {
         val raw = Base64.getDecoder().decode(o.getString("manifest"))
         if (!verifier.verify(raw, o.getString("signature"))) throw ManifestRejectedException()
         val m = AppManifest.parse(raw)

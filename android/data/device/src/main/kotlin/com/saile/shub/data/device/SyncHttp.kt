@@ -19,8 +19,11 @@ import java.net.URL
 /** Wi-Fi indisponível: a sincronização nunca usa dados móveis. */
 class NoWifiException : IOException("Sem Wi-Fi")
 
+/** Resposta HTTP de erro do servidor, com o código (ex.: 404 = rota que o Worker não tem). */
+open class HttpStatusException(val status: Int, message: String) : IOException(message)
+
 /** Servidor recusou o pedido (401/403). */
-class DeniedException(val status: Int, message: String) : IOException(message)
+class DeniedException(status: Int, message: String) : HttpStatusException(status, message)
 
 /**
  * HTTP da sincronização: SOMENTE por Wi-Fi sem cobrança (a conexão é aberta direto na rede Wi-Fi,
@@ -72,7 +75,7 @@ class SyncHttp(context: Context, private val config: ServerConfig) {
             when {
                 code in 200..299 -> obj
                 code == 401 || code == 403 -> throw DeniedException(code, obj.optString("error", "Acesso negado"))
-                else -> throw IOException(obj.optString("error", "HTTP $code"))
+                else -> throw HttpStatusException(code, obj.optString("error", "HTTP $code"))
             }
         } finally {
             conn.disconnect()

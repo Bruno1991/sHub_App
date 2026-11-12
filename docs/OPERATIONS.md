@@ -29,7 +29,8 @@ cd pipeline
 ```
 
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
-na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s; "Verificar atualizações" no app força a releitura).
+na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s na memória e 5 min no KV; "Verificar atualizações" no app força a
+releitura, no máximo uma vez a cada 20 s).
 
 ## 2. Worker
 

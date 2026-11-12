@@ -53,6 +53,33 @@ export async function listFolder(env, folderId) {
   }));
 }
 
+/**
+ * Arquivos de várias pastas numa consulta só ('a' in parents or 'b' in parents …), com paginação.
+ * Devolve Map<idDaPasta, arquivos[]>. Pastas vazias não custam nada a mais.
+ */
+export async function listChildren(env, folderIds) {
+  const out = new Map(folderIds.map((id) => [id, []]));
+  if (folderIds.length === 0) return out;
+  const q = `(${folderIds.map((id) => `'${id}' in parents`).join(" or ")}) and trashed = false`;
+  let pageToken = "";
+  do {
+    const params = new URLSearchParams({
+      q, fields: "nextPageToken,files(id,name,size,mimeType,parents)",
+      pageSize: "1000", supportsAllDrives: "true", includeItemsFromAllDrives: "true"
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const r = await fetch(`${API}/files?${params}`, { headers: { Authorization: `Bearer ${await accessToken(env)}` } });
+    if (!r.ok) throw new HttpError(502, "Falha ao listar o Drive");
+    const data = await r.json();
+    for (const f of data.files || []) {
+      const item = { id: f.id, name: f.name, size: Number(f.size || 0), folder: f.mimeType === "application/vnd.google-apps.folder" };
+      for (const p of f.parents || []) if (out.has(p)) out.get(p).push(item);
+    }
+    pageToken = data.nextPageToken || "";
+  } while (pageToken);
+  return out;
+}
+
 /** Conteúdo de arquivo pequeno (manifestos) como bytes. */
 export async function readSmall(env, fileId, maxBytes = 256 * 1024) {
   const r = await fetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, {

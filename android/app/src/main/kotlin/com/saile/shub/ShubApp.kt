@@ -1,6 +1,7 @@
 package com.saile.shub
 
 import android.app.Application
+import com.saile.shub.data.device.LegacyIdentity
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdater
@@ -43,6 +44,7 @@ class AppContainer(app: Application) {
 
     init {
         scope.launch(Dispatchers.IO) { offline.reload() }   // abre os bancos da região fora da thread principal
+        scope.launch(Dispatchers.IO) { LegacyIdentity.cleanup(app) }   // restos da ativação do 2.1.0
     }
 }
 

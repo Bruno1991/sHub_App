@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,9 @@ data class HomeStatus(
     val busyTask: String?,
     /** Hora da última verificação de atualizações (ms), ou null se ainda não verificou. */
     val lastCheck: Long? = null,
+    /** Resultado ou erro do último trabalho de atualização (some ao tocar em OK). */
+    val message: String? = null,
+    val isError: Boolean = false,
     val updatesAvailable: Boolean,
     /** Versão nova do app conhecida pela última verificação no Wi-Fi. */
     val newAppVersion: String? = null,
@@ -71,6 +75,7 @@ fun HomeScreen(
     onSync: () -> Unit,
     onCheck: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    onDismissMessage: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -97,6 +102,13 @@ fun HomeScreen(
 
         val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
         notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
+
+        status.message?.let { msg ->
+            SectionCard {
+                Text(msg, color = if (status.isError) ShubColors.Danger else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+                TextButton(onClick = onDismissMessage) { Text("OK") }
+            }
+        }
 
         if (region == null) {
             SectionCard(title = "Primeiro uso") {

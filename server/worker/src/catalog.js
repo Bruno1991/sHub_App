@@ -4,23 +4,34 @@
  *
  * Drive:  <raiz>/sHub_latest.apk, app_manifest.json(.sig)
  *         <raiz>/<uf>/manifest_<uf>.json(.sig) + arquivos listados no manifesto
+ * Qualquer outro arquivo do Drive (fontes brutas, mosaicos soltos) nunca é servido.
+ *
+ * Leitura do Drive em 3 idas: raiz → arquivos de TODAS as pastas de região numa consulta só → manifestos e
+ * assinaturas em paralelo. Cache em dois níveis: memória do isolate (60 s) e KV (compartilhado entre isolates
+ * e data centers, 5 min). `force` só relê o Drive se o catálogo tiver mais de FORCE_MIN_AGE_MS (protege a cota
+ * do Drive: as rotas são abertas desde o v5).
  */
 import { HttpError, bytesToB64 } from "./http.js";
-import { listFolder, readSmall } from "./drive.js";
+import { listChildren, listFolder, readSmall } from "./drive.js";
 
-const TTL_MS = 60_000;
-const CACHE_KEY = "https://shub-cache.internal/catalog-v5";
+const MEMORY_TTL_MS = 60_000;
+const KV_TTL_S = 300;
+const FORCE_MIN_AGE_MS = 20_000;
+const KV_KEY = "catalog:v6";
 let cache = null; // { at, regions: Map<uf, {...}>, app, downloads: Map<id, name> }
+let inflight = null; // uma leitura do Drive por vez no isolate
 
-/** Lê o Drive (chamadas em paralelo): pastas de região com manifesto + assinatura, e o APK da raiz. */
+/** Lê o Drive e devolve o catálogo serializável { at, regions: {uf: {...}}, app }. */
 async function fromDrive(env) {
   const root = (env.GDRIVE_FOLDER_ID || "").trim();
   if (!root) throw new HttpError(503, "Pasta de distribuição não configurada");
   const top = await listFolder(env, root);
+  const folders = top.filter((f) => f.folder && /^[a-z]{2}$/.test(f.name));
+  const byParent = await listChildren(env, folders.map((f) => f.id));
   const text = async (id, max) => new TextDecoder().decode(await readSmall(env, id, max)).trim();
 
-  const regionEntries = await Promise.all(top.filter((f) => f.folder && /^[a-z]{2}$/.test(f.name)).map(async (folder) => {
-    const files = await listFolder(env, folder.id);
+  const regionEntries = await Promise.all(folders.map(async (folder) => {
+    const files = byParent.get(folder.id) || [];
     const man = files.find((f) => f.name === `manifest_${folder.name}.json`);
     const sig = files.find((f) => f.name === `manifest_${folder.name}.json.sig`);
     if (!man || !sig) return null;
@@ -45,10 +56,10 @@ async function fromDrive(env) {
     const [manifest, signature] = await Promise.all([readSmall(env, am.id).then(bytesToB64), text(as.id, 4096)]);
     app = { manifest, signature, id: apk.id, name: apk.name };
   }
-  return { regions: Object.fromEntries(regionEntries.filter(Boolean)), app };
+  return { at: Date.now(), regions: Object.fromEntries(regionEntries.filter(Boolean)), app };
 }
 
-/** Catálogo serializável → estrutura usada pelas rotas (links /download/<id> e lista de IDs permitidos). */
+/** Catálogo serializável → estrutura usada pelas rotas (links /download/<id> e IDs permitidos). */
 function hydrate(raw) {
   const regions = new Map();
   const downloads = new Map();
@@ -65,53 +76,80 @@ function hydrate(raw) {
     app = { manifest: raw.app.manifest, signature: raw.app.signature, link: `/download/${raw.app.id}` };
     downloads.set(raw.app.id, raw.app.name);
   }
-  return { at: Date.now(), regions, app, downloads };
+  // `at` é a idade real do conteúdo (vinda do KV), não a hora em que este isolate o leu
+  return { at: raw.at || Date.now(), loadedAt: Date.now(), regions, app, downloads };
 }
 
-/**
- * Catálogo com dois níveis de cache de 60 s: memória do isolate e Cache API do data center (compartilhado entre
- * isolates; sem ele cada pedido novo relia o Drive, ~10 s). `force` ignora os dois e regrava.
- */
-async function load(env, force = false) {
-  if (!force && cache && Date.now() - cache.at < TTL_MS) return cache;
-  const edge = typeof caches !== "undefined" ? caches.default : null;
-  if (!force && edge) {
-    const hit = await edge.match(CACHE_KEY).catch(() => null);
-    if (hit) {
-      cache = hydrate(await hit.json());
+async function reloadFromDrive(env, ctx) {
+  if (!inflight) {
+    inflight = fromDrive(env).then((raw) => {
+      cache = hydrate(raw);
+      if (env.SHUB_KV) {
+        const put = env.SHUB_KV.put(KV_KEY, JSON.stringify(raw), { expirationTtl: KV_TTL_S }).catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(put);
+      }
+      return cache;
+    }).finally(() => { inflight = null; });
+  }
+  return inflight;
+}
+
+/** force: relê o Drive (com proteção); fresh: ignora a memória e consulta o KV (barato) antes do Drive. */
+async function load(env, { force = false, fresh = false, ctx } = {}) {
+  const now = Date.now();
+  if (force) {
+    if (cache && now - cache.at < FORCE_MIN_AGE_MS) return cache;
+    return reloadFromDrive(env, ctx);
+  }
+  if (!fresh && cache && now - cache.loadedAt < MEMORY_TTL_MS) return cache;
+  if (env.SHUB_KV) {
+    const raw = await env.SHUB_KV.get(KV_KEY, "json").catch(() => null);
+    if (raw && (!cache || raw.at >= cache.at)) {
+      cache = hydrate(raw);
       return cache;
     }
   }
-  const raw = await fromDrive(env);
-  cache = hydrate(raw);
-  if (edge) {
-    const res = new Response(JSON.stringify(raw), { headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${TTL_MS / 1000}` } });
-    await edge.put(CACHE_KEY, res).catch(() => {});
-  }
-  return cache;
+  return reloadFromDrive(env, ctx);
 }
 
-export async function regions(env, force) {
-  const c = await load(env, force);
-  return [...c.regions.values()].map(({ uf, name, version, size }) => ({ uf, name, version, size }));
+const summary = ({ uf, name, version, size }) => ({ uf, name, version, size });
+const full = (r) => ({ uf: r.uf, name: r.name, version: r.version, size: r.size, manifest: r.manifest, signature: r.signature, links: r.links });
+
+export async function regions(env, opts) {
+  return [...(await load(env, opts)).regions.values()].map(summary);
 }
 
-export async function region(env, uf, force) {
-  const r = (await load(env, force)).regions.get(String(uf).toLowerCase());
+export async function region(env, uf, opts) {
+  const r = (await load(env, opts)).regions.get(String(uf).toLowerCase());
   if (!r) throw new HttpError(404, "Região não encontrada");
   return { manifest: r.manifest, signature: r.signature, links: r.links };
 }
 
-export async function app(env, force) {
-  const a = (await load(env, force)).app;
+export async function app(env, opts) {
+  const a = (await load(env, opts)).app;
   if (!a) throw new HttpError(404, "Nenhuma versão publicada");
   return a;
 }
 
-export async function downloadName(env, fileId) {
-  return (await load(env)).downloads.get(fileId) || null;
+/** Tudo de uma vez (app 2.2.1+): regiões com manifesto assinado e links, e o app. Uma verificação = um pedido. */
+export async function all(env, opts) {
+  const c = await load(env, opts);
+  return { regions: [...c.regions.values()].map(full), app: c.app, generatedAt: c.at };
+}
+
+/**
+ * Nome do arquivo permitido para o ID, ou null. ID desconhecido pode ser publicação nova que este isolate ainda
+ * não viu: tenta o KV e depois o Drive (com a mesma proteção do `force`) antes de recusar.
+ */
+export async function downloadName(env, fileId, ctx) {
+  for (const opts of [{ ctx }, { fresh: true, ctx }, { force: true, ctx }]) {
+    const name = (await load(env, opts)).downloads.get(fileId);
+    if (name) return name;
+  }
+  return null;
 }
 
 export function _reset() {
   cache = null;
+  inflight = null;
 }

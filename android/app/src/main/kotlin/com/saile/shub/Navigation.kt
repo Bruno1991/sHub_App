@@ -26,6 +26,7 @@ import com.saile.shub.feature.home.HomeScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
 import com.saile.shub.feature.sync.SyncScreen
+import com.saile.shub.feature.sync.UpdateSummary
 
 sealed interface Screen {
     data object Home : Screen
@@ -58,10 +59,12 @@ fun ShubNavHost(container: AppContainer) {
                     region = region,
                     status = HomeStatus(
                         wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
+                        message = sync.message, isError = sync.isError,
                         updatesAvailable = sync.appUpdate != null || sync.regions.any { it.installedVersion != null && it.pendingBytes > 0 },
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
+                        // só versão realmente mais nova; arquivo faltando aparece como "Dados incompletos"
                         newDataVersion = sync.regions.firstOrNull {
-                            it.uf.equals(region?.uf, ignoreCase = true) && it.installedVersion != null && it.pendingBytes > 0
+                            it.uf.equals(region?.uf, ignoreCase = true) && UpdateSummary.isNewer(it)
                         }?.remoteVersion,
                     ),
                     appVersion = version,
@@ -75,6 +78,7 @@ fun ShubNavHost(container: AppContainer) {
                     },
                     onSync = { nav.push(Screen.Sync) },
                     onCheck = { container.sync.refresh() },
+                    onDismissMessage = { container.sync.dismissMessage() },
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
                         val uf = region?.uf

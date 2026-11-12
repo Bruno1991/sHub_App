@@ -1,6 +1,8 @@
 package com.saile.shub.data.packages
 
+import com.saile.shub.data.device.HttpStatusException
 import com.saile.shub.data.device.SyncHttp
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -31,6 +33,12 @@ sealed interface SyncProgress {
 
 class ManifestRejectedException : IOException("Manifesto com assinatura inválida")
 
+/** Uma região do catálogo, já com o manifesto conferido e o que falta baixar. */
+data class CatalogRegion(val remote: RemoteRegion, val update: RegionUpdate)
+
+/** Resultado de uma verificação: regiões e o JSON do app (`null` se não há app publicado). */
+data class Catalog(val regions: List<CatalogRegion>, val app: JSONObject?)
+
 /**
  * Sincronização de regiões: manifesto assinado → diferenças → download com retomada SÓ no Wi-Fi
  * (pausa e espera o Wi-Fi voltar) → SHA-256 → troca atômica → manifesto gravado por último.
@@ -49,8 +57,33 @@ class PackageSync(
         }
     }
 
-    suspend fun check(uf: String, force: Boolean = false): RegionUpdate {
-        val o = http.json("GET", "/regions/${uf.lowercase()}" + if (force) "?force=1" else "")
+    /**
+     * Uma verificação = um pedido (`/catalog`, Worker v6): regiões e app vêm da mesma leitura do Drive, então nunca
+     * se contradizem. Worker antigo (sem `/catalog`) → cai para `/regions` + `/regions/<uf>` + `/app`.
+     */
+    suspend fun catalog(force: Boolean = false): Catalog {
+        val q = if (force) "?force=1" else ""
+        val o = try {
+            http.json("GET", "/catalog$q")
+        } catch (e: HttpStatusException) {
+            if (e.status != 404) throw e
+            val regions = regions(force).map { CatalogRegion(it, check(it.uf)) }
+            val app = runCatching { http.json("GET", "/app$q") }.getOrNull()
+            return Catalog(regions, app)
+        }
+        val arr = o.getJSONArray("regions")
+        val regions = (0 until arr.length()).map { arr.getJSONObject(it) }.map { r ->
+            val remote = RemoteRegion(r.getString("uf").uppercase(), r.getString("name"), r.getString("version"), r.getLong("size"))
+            CatalogRegion(remote, parseRegion(remote.uf, r))
+        }
+        return Catalog(regions, o.optJSONObject("app"))
+    }
+
+    suspend fun check(uf: String, force: Boolean = false): RegionUpdate =
+        parseRegion(uf, http.json("GET", "/regions/${uf.lowercase()}" + if (force) "?force=1" else ""))
+
+    /** {manifest, signature, links} → manifesto conferido (assinatura e região) e diferenças para o instalado. */
+    fun parseRegion(uf: String, o: JSONObject): RegionUpdate {
         val raw = Base64.getDecoder().decode(o.getString("manifest"))
         val sig = o.getString("signature")
         if (!verifier.verify(raw, sig)) throw ManifestRejectedException()

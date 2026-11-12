@@ -58,7 +58,8 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
 
 Sem ativação desde o 2.2.0 / Worker v5 (fase de testes): as rotas de leitura do Worker são abertas e o app não assina
-as requisições. "Verificar atualizações" (Home e Atualizações) consulta `/regions` e `/app` com `force=1`; se o
+as requisições. "Verificar atualizações" (Home e Atualizações) faz um pedido só, `/catalog?force=1` (Worker v6; com o v5 cai
+para `/regions` + `/regions/<uf>` + `/app`); se o
 servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Baixar atualização**, que já inicia o
 download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
 removida: dados só chegam pelo download.

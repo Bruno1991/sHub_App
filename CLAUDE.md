@@ -57,7 +57,7 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
   (`NetworkSymbols`, via AndroidSVG);
 - `:data:packages` — manifesto, download com retomada, leitores dos bancos; usa `sqlite-bundled` porque o SQLite do
   A23 não tem R*Tree;
-- `:data:device` — identidade no Keystore, HTTP só no Wi-Fi, GPS/bússola, `ExternalApps.openRoute` (Google Maps).
+- `:data:device` — HTTP só no Wi-Fi (sem ativação; `LegacyIdentity` apaga a chave/preferências do 2.1.0), GPS/bússola, `ExternalApps.openRoute` (Google Maps).
 
 ### sFoto (`:feature:camera`)
 
@@ -88,8 +88,9 @@ região com um submenu de versão por banco) seguem o padrão do sFoto e abrem r
 
 ### Atualizações (2.2.0)
 
-Sem ativação nem importação por pasta (removidas a pedido em 11/11/2026; não reintroduzir sem pedido). O Worker v5
-só tem rotas de leitura abertas; a integridade continua no manifesto assinado. "Verificar atualizações" (Home e
+Sem ativação nem importação por pasta (removidas a pedido em 11/11/2026; não reintroduzir sem pedido). O Worker (v5 no ar,
+v6 com `/catalog` e cache no KV pronto) só tem rotas de leitura abertas; a integridade continua no manifesto
+assinado. Desempenho medido e plano em `docs/PERFORMANCE.md`. "Verificar atualizações" (Home e
 Atualizações) força a releitura do catálogo; a Home avisa quando há arquivos mais recentes que os instalados
 (`VersionNotices`, `UpdateSummary`) e "Baixar atualização" já inicia o download. `RegionStore(root, Pref)` roda em
 teste JVM.

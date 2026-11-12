@@ -6,7 +6,7 @@
 |---|---|---|
 | Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, texto do resultado de "Verificar atualizações", estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
 | Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura, satélite detalhado no pacote com atribuição CBERS-4A |
-| Worker | `cd server/worker && npm test` | rotas abertas sem ativação, manifesto repassado sem alteração, download só de arquivos dos manifestos (com Range), cache compartilhado do catálogo, rotas antigas do v4 recusadas |
+| Worker | `cd server/worker && npm test` | rotas abertas sem ativação, `/catalog` completo, catálogo em 2 listagens do Drive, `force` limitado, cache no KV entre isolates, ID novo relido antes de 404, download só de arquivos dos manifestos (com Range), rotas antigas do v4 recusadas |
 
 O CI (`.github/workflows/ci.yml`) roda os três a cada push/PR.
 
@@ -58,6 +58,17 @@ seletor de fotos remove a localização do EXIF (agora pergunta); cópia carimba
 Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (agora SQLite embutido); UCs
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
+
+## Versão 2.2.1 — validação no A23 (12/11/2026)
+
+Correções da revisão de código do 2.2.0. Automatizados verdes (54 testes Android, 6 do pipeline, 10 do Worker v6;
+lint sem erros; debug e release compilados). Worker v6 ainda não publicado.
+
+| Verificação | Estado |
+|---|---|
+| Release 2.2.1 por cima do 2.2.0: dados mantidos; Home "Em dia" usando o Worker v5 (sem `/catalog`, cai para as rotas antigas) | ✅ |
+| Desempenho (partida, memória, arrasto no sGis) | ✅ medido; ver [PERFORMANCE.md](PERFORMANCE.md) |
+| Verificação pelo `/catalog` (Worker v6) | ⬜ depende de publicar o Worker v6 |
 
 ## Versão 2.2.0 — validação no A23 (11/11/2026)
 

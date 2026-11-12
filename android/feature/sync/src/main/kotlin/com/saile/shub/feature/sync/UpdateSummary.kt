@@ -4,15 +4,26 @@ import com.saile.shub.core.common.Formats
 
 /** Texto do resultado de "Verificar atualizações" (função pura, testada). */
 object UpdateSummary {
-    fun message(rows: List<RegionRow>, newAppVersion: String?): String {
+    /** Versão do servidor diferente da instalada (não basta faltar arquivo: isso é dado incompleto). */
+    fun isNewer(row: RegionRow): Boolean =
+        row.installedVersion != null && row.pendingBytes > 0 && row.remoteVersion != row.installedVersion
+
+    fun message(rows: List<RegionRow>, newAppVersion: String?, appCheckFailed: Boolean = false): String {
         val parts = buildList {
+            if (rows.isEmpty()) add("Nenhuma região publicada no servidor.")
             rows.filter { it.installedVersion != null && it.pendingBytes > 0 }.forEach {
-                add("Dados de ${it.name} mais recentes: versão ${it.remoteVersion} (você tem ${it.installedVersion}, ${Formats.bytes(it.pendingBytes)} a baixar).")
+                add(
+                    if (isNewer(it)) "Dados de ${it.name} mais recentes: versão ${it.remoteVersion} (você tem ${it.installedVersion}, ${Formats.bytes(it.pendingBytes)} a baixar)."
+                    else "Dados de ${it.name} incompletos: faltam ${Formats.bytes(it.pendingBytes)} da versão ${it.installedVersion}."
+                )
             }
-            if (rows.none { it.installedVersion != null } && rows.isNotEmpty()) {
+            if (rows.isNotEmpty() && rows.none { it.installedVersion != null }) {
                 add("Nenhuma região instalada: ${rows.joinToString { "${it.name} ${it.remoteVersion}" }} disponível para baixar.")
             }
-            newAppVersion?.let { add("Nova versão do app: $it.") }
+            when {
+                newAppVersion != null -> add("Nova versão do app: $newAppVersion.")
+                appCheckFailed -> add("Não foi possível conferir a versão do app.")
+            }
         }
         return if (parts.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else parts.joinToString(" ")
     }
