@@ -4,6 +4,8 @@ import com.saile.shub.core.common.Formats
 
 /** Texto do resultado de "Verificar atualizações" (função pura, testada). */
 object UpdateSummary {
+    const val UP_TO_DATE = "Tudo em dia: você já tem os arquivos mais recentes."
+
     /** Versão AAAA.MM.DD.HHMM: ordem de texto = ordem de data. Só "mais nova" é atualização (nunca voltar). */
     private fun newer(remote: String?, installed: String?): Boolean = installed != null && remote != null && remote > installed
 
@@ -63,6 +65,6 @@ object UpdateSummary {
                 appCheckFailed -> add("Não foi possível conferir a versão do app.")
             }
         }
-        return if (parts.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else parts.joinToString(" ")
+        return if (parts.isEmpty()) UP_TO_DATE else parts.joinToString(" ")
     }
 }

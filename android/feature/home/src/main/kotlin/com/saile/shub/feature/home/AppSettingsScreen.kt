@@ -3,10 +3,7 @@ package com.saile.shub.feature.home
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Info
@@ -18,7 +15,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.ShubColors
-import com.saile.shub.core.designsystem.ShubTopBar
+import com.saile.shub.core.designsystem.SettingsScreen
 
 /** O que a tela de Configurações mostra (vem do :app, sem acoplar features). */
 data class AppSettingsInfo(
@@ -69,8 +65,8 @@ fun AppSettingsScreen(
 ) {
     val context = LocalContext.current
     var taps by rememberSaveable { mutableIntStateOf(0) }
-    Scaffold(topBar = { ShubTopBar("Configurações", onBack) }, containerColor = MaterialTheme.colorScheme.background) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+    SettingsScreen(onBack) {
+        Column(Modifier.padding(horizontal = 8.dp)) {
             Section("Dados e atualizações")
             Item(
                 Icons.Filled.Sync, "Atualizações",

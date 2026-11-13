@@ -65,8 +65,12 @@ class NetworkDb(file: File) : Closeable {
         val row = { r: ReadOnlyDb.Row -> NetworkFeature(r.long(0), r.int(1), r.text(2), r.textOrNull(3), r.text(4), r.double(5), r.double(6), null) }
         val cols = "f.id, f.layer_id, f.kind, f.code, f.label, f.lon, f.lat"
         // o código exatamente como digitado vem primeiro: com milhares de prefixos ("t12*"), a janela do FTS podia cortá-lo
-        val exact = text.trim().takeIf { it.isNotEmpty() }?.let {
-            db.query("SELECT $cols FROM feature f WHERE f.code = ? COLLATE NOCASE OR f.label = ? COLLATE NOCASE LIMIT 10", it, it, row = row)
+        // pelo índice FTS com os termos exatos (sem *), depois só o que bate com o digitado — sem varrer a tabela
+        val typed = text.trim()
+        val exactTerms = Codec.normalize(typed).takeIf { it.isNotEmpty() }
+        val exact = exactTerms?.let {
+            db.query("SELECT $cols FROM feature_fts JOIN feature f ON f.id = feature_fts.docid WHERE feature_fts MATCH ? LIMIT 50", it, row = row)
+                .filter { f -> f.code.equals(typed, ignoreCase = true) || f.label.equals(typed, ignoreCase = true) }
         }.orEmpty()
         val fts = db.query("SELECT $cols FROM feature_fts JOIN feature f ON f.id = feature_fts.docid WHERE feature_fts MATCH ? LIMIT ${limit * 8}", q, row = row)
             // mais curtos (mais parecidos com o digitado) primeiro, depois em ordem alfabética

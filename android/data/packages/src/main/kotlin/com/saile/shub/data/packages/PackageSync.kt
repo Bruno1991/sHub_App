@@ -275,18 +275,18 @@ class PackageSync(
      * Com `transport` gzip, baixa o `.gz` (retomável), confere o SHA dele, descomprime conferindo o SHA final.
      * Link que sumiu (404, publicação nova) é trocado pelo do catálogo atual se o arquivo ainda for o mesmo.
      */
-    suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit, maxWifiWaitMs: Long? = null): Int = withContext(Dispatchers.IO) {
+    suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit): Int = withContext(Dispatchers.IO) {
         checkSpace(update)
         val m = update.manifest
         val total = update.pending.size
         var links = update.links
         suspend fun fetch(name: String, part: File, size: Long, onBytes: (Long) -> Unit): String = try {
             downloader.download(links[name] ?: throw IOException("Arquivo ausente no servidor: $name"), part, size,
-                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, maxWifiWaitMs = maxWifiWaitMs, onBytes = onBytes)
+                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, onBytes = onBytes)
         } catch (e: LinkGoneException) {
             links = freshLinks(m) ?: throw e
             downloader.download(links[name] ?: throw e, part, size,
-                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, maxWifiWaitMs = maxWifiWaitMs, onBytes = onBytes)
+                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, onBytes = onBytes)
         }
         val staged = update.pending.mapIndexed { i, f ->
             val out = store.partialFile(m, f)

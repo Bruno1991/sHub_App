@@ -132,24 +132,22 @@ class SyncManager(
 
     /** Lê o catálogo (ETag), recalcula as linhas e devolve o resumo para o usuário. */
     private suspend fun checkCatalog(force: Boolean): String {
-        run {
-            val installedActive = store.activeRegion
-            val catalog = packages.catalog(force = force)
-            val rows = catalog.regions.map { (r, update, areas) ->
-                remoteAreas[r.uf.lowercase()] = areas
-                // restos de downloads abandonados; os parciais ainda pendentes ficam para retomar
-                withContext(Dispatchers.IO) {
-                    runCatching { store.cleanupPartials(r.uf, update.pending + areas.flatMap { it.update.pending }) }
-                }
-                val known = areas.associate { it.id to it.update.installed }  // lidos agora pelo catálogo
-                RegionRow(r.uf, r.name, r.version, update.installed?.version, update.pendingBytes,
-                    installedActive.equals(r.uf, ignoreCase = true), areaRows(r.uf, known))
+        val installedActive = store.activeRegion
+        val catalog = packages.catalog(force = force)
+        val rows = catalog.regions.map { (r, update, areas) ->
+            remoteAreas[r.uf.lowercase()] = areas
+            // restos de downloads abandonados; os parciais ainda pendentes ficam para retomar
+            withContext(Dispatchers.IO) {
+                runCatching { store.cleanupPartials(r.uf, update.pending + areas.flatMap { it.update.pending }) }
             }
-            val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
-            val app = appResult?.getOrNull()
-            _state.update { it.copy(regions = rows, appUpdate = app, lastCheck = System.currentTimeMillis()) }
-            return UpdateSummary.message(rows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
+            val known = areas.associate { it.id to it.update.installed }  // lidos agora pelo catálogo
+            RegionRow(r.uf, r.name, r.version, update.installed?.version, update.pendingBytes,
+                installedActive.equals(r.uf, ignoreCase = true), areaRows(r.uf, known))
         }
+        val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
+        val app = appResult?.getOrNull()
+        _state.update { it.copy(regions = rows, appUpdate = app, lastCheck = System.currentTimeMillis()) }
+        return UpdateSummary.message(rows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
     }
 
     /**
@@ -167,12 +165,7 @@ class SyncManager(
         return try {
             lock.withLock {
                 checkCatalog(force = false)
-                if (!auto) return@withLock BackgroundOutcome(emptyList(), null)
-                val uf = store.activeRegion
-                val done = if (uf != null && store.installed(uf) != null) applyDataUpdates(uf) else emptyList()
-                val app = _state.value.appUpdate
-                val ready = if (app != null && _state.value.apkReady == null) { fetchApp(app); app } else null
-                BackgroundOutcome(done, ready)
+                if (auto) updateOwned(store.activeRegion) else BackgroundOutcome(emptyList(), null)
             }
         } finally {
             withContext(NonCancellable) {
@@ -224,17 +217,6 @@ class SyncManager(
             offline.reload()
             updateAreaRows(uf)
             "$name removido do aparelho."
-        }
-    }
-
-    /**
-     * "Baixar atualização" da Home: o pacote base da região (se instalado e com algo a baixar) e depois cada
-     * município BAIXADO que tiver versão nova ou arquivo faltando. Municípios não baixados ficam de fora.
-     */
-    fun installUpdates(uf: String) {
-        launchJob(Kind.DOWNLOAD, "Baixando atualizações de ${uf.uppercase()}", foreground = true) {
-            val done = applyDataUpdates(uf)
-            if (done.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${done.joinToString()}."
         }
     }
 
@@ -321,12 +303,18 @@ class SyncManager(
      */
     fun updateAll(uf: String?) {
         launchJob(Kind.DOWNLOAD, "Atualizando tudo", foreground = true) {
-            val done = if (uf != null) applyDataUpdates(uf) else emptyList()
-            val app = _state.value.appUpdate
-            val apkMsg = if (app != null && _state.value.apkReady == null) { fetchApp(app); "app ${app.manifest.versionName} pronto para instalar" } else null
-            val parts = done + listOfNotNull(apkMsg)
-            if (parts.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${parts.joinToString()}."
+            val (done, app) = updateOwned(uf)
+            val parts = done + listOfNotNull(app?.let { "app ${it.manifest.versionName} pronto para instalar" })
+            if (parts.isEmpty()) UpdateSummary.UP_TO_DATE else "Atualizado: ${parts.joinToString()}."
         }
+    }
+
+    /** Dados da região [uf] (base e municípios baixados) e o APK novo, se ainda não baixado: o "tudo" do usuário. */
+    private suspend fun updateOwned(uf: String?): BackgroundOutcome {
+        val done = if (uf != null && store.installed(uf) != null) applyDataUpdates(uf) else emptyList()
+        val app = _state.value.appUpdate?.takeIf { _state.value.apkReady == null }
+        app?.let { fetchApp(it) }
+        return BackgroundOutcome(done, app)
     }
 
     /** Mede o espaço usado pelos dados e o livre no aparelho (fora da thread principal). */
@@ -361,6 +349,8 @@ class SyncManager(
                 }
                 is SyncProgress.Verifying -> progress((before + p.file.size).toFloat() / total, "${prefix}Conferindo ${p.file.kind.title}…")
                 SyncProgress.WaitingWifi -> _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
+                is SyncProgress.Decompressing -> progress((before + p.file.size).toFloat() / total, "${prefix}Descompactando ${p.file.kind.title}…")
+                SyncProgress.Installing -> progress(1f, "${prefix}Instalando…")
                 else -> Unit
             }
         }
@@ -443,8 +433,8 @@ class SyncManager(
                 } catch (e: Exception) {
                     UserMessages.of(e) to true
                 }
-                runCatching { measureStorage() }
-            synchronized(this@SyncManager) {
+                if (kind == Kind.DOWNLOAD || _state.value.storageUsed == null) runCatching { measureStorage() }
+                synchronized(this@SyncManager) {
                     if (jobToken !== token) return@withLock   // substituído por um download: não apaga o estado dele
                     jobKind = null
                     jobToken = null

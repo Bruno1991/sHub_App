@@ -59,7 +59,10 @@ fun ShubNavHost(container: AppContainer) {
     val version = BuildConfig.VERSION_NAME
     // o aviso e o botão "Baixar atualização" da Home tratam só da região ativa (e do app): uma regra, um lugar
     val activeRow = UpdateSummary.activeRow(sync.regions, region?.uf)
-    val activeData = UpdateSummary.downloadableData(activeRow)
+    // uma regra só para "há atualização" (ponto na engrenagem, aviso da Home e Configurações): o modelo da tela
+    val updates = remember(sync.regions, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
+        UpdatesModel.from(sync, region?.uf, version)
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         AnimatedContent(nav.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { screen ->
@@ -69,7 +72,7 @@ fun ShubNavHost(container: AppContainer) {
                     status = HomeStatus(
                         wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
                         message = sync.message, isError = sync.isError,
-                        updatesAvailable = activeData != null || sync.appUpdate != null,
+                        updatesAvailable = updates.hasUpdates,
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
                         // só versão realmente mais nova (da região ou de município baixado); arquivo faltando não entra
                         newDataVersion = UpdateSummary.newDataLabel(activeRow),
@@ -88,20 +91,19 @@ fun ShubNavHost(container: AppContainer) {
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
                         // dados da região ativa e municípios baixados e, na mesma tarefa, o app
-                        container.sync.updateAll(activeData?.uf)
+                        container.sync.updateAll(updates.activeRegion?.takeIf { it.installedVersion != null }?.uf)
                         nav.push(Screen.Sync)
                     },
                 )
                 Screen.Sync -> SyncScreen(container.sync, version, activeUf = region?.uf) { nav.pop() }
                 Screen.Settings -> {
-                    val model = UpdatesModel.from(sync, region?.uf, version)
                     AppSettingsScreen(
                         info = AppSettingsInfo(
                             appVersion = version,
                             regionName = region?.manifest?.name,
                             dataVersion = region?.manifest?.version,
-                            updatesStatus = if (sync.busy) (sync.task ?: "Trabalhando…") else model.headline,
-                            updatesAvailable = model.hasUpdates,
+                            updatesStatus = if (sync.busy) (sync.task ?: "Trabalhando…") else updates.headline,
+                            updatesAvailable = updates.hasUpdates,
                             storageUsed = sync.storageUsed,
                             storageFree = sync.storageFree,
                             attribution = region?.manifest?.attribution.orEmpty() +

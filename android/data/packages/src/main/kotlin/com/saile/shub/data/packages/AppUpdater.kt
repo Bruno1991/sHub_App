@@ -23,15 +23,8 @@ class AppUpdater(
     private val verifier: ManifestVerifier,
     private val config: ServerConfig,
     private val dir: File,
-    private val channel: () -> String? = { null },
 ) {
     private val downloader = ResumableDownloader(http)
-
-    /** null = já está na versão mais recente. */
-    suspend fun check(force: Boolean = false): AppUpdate? {
-        val params = listOfNotNull("force=1".takeIf { force }, channel()?.let { "canal=$it" })
-        return parse(http.json("GET", "/app" + if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")))
-    }
 
     /** Manifesto do app vindo do servidor ({manifest, signature, link}) → atualização, ou null se já está em dia. */
     fun parse(o: JSONObject): AppUpdate? {
@@ -53,13 +46,13 @@ class AppUpdater(
         dir.listFiles()?.forEach { if (prefix == null || !it.name.startsWith("$prefix.")) it.delete() }
     }
 
-    suspend fun download(update: AppUpdate, onWaitingWifi: () -> Unit, maxWifiWaitMs: Long? = null, onBytes: (Long) -> Unit): File =
+    suspend fun download(update: AppUpdate, onWaitingWifi: () -> Unit, onBytes: (Long) -> Unit): File =
         withContext(Dispatchers.IO) {
             dir.mkdirs()
             cleanup(keep = update)
             ready(update)?.let { apk -> if (PackageSync.sha256(apk) == update.manifest.sha256) return@withContext apk else apk.delete() }
             val part = File(dir, baseName(update.manifest) + ".partial")
-            val sha = downloader.download(update.link, part, update.manifest.size, onWaitingWifi, maxWifiWaitMs, onBytes)
+            val sha = downloader.download(update.link, part, update.manifest.size, onWaitingWifi, onBytes)
             if (sha != update.manifest.sha256) {
                 part.delete()
                 throw CorruptDownloadException("APK ${update.manifest.versionName}")

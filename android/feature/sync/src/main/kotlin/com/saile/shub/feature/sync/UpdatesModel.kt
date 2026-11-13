@@ -1,6 +1,7 @@
 package com.saile.shub.feature.sync
 
 import com.saile.shub.core.common.Formats
+import com.saile.shub.data.packages.Codec
 
 /** Item da lista "Atualizações disponíveis" (padrão loja de apps: o que muda, de qual versão para qual, quanto baixa). */
 data class UpdateItem(
@@ -60,7 +61,8 @@ data class UpdatesModel(
                     add(UpdateItem(UpdateItem.Kind.APP, "sHub (aplicativo)", appVersion, up.manifest.versionName,
                         if (s.apkReady != null) 0 else up.manifest.size, readyToInstall = s.apkReady != null))
                 }
-                s.regions.sortedByDescending { it == active }.forEach { r ->
+                // só a região em uso: é o que "Atualizar tudo" (e a atualização automática) atualiza
+                listOfNotNull(active).forEach { r ->
                     if (UpdateSummary.hasPending(r)) {
                         add(UpdateItem(UpdateItem.Kind.REGION, "Dados de ${r.name}", r.installedVersion, r.remoteVersion, r.pendingBytes, uf = r.uf))
                     }
@@ -93,13 +95,10 @@ data class UpdatesModel(
             )
         }
 
-        /** Filtro da busca de municípios: sem acento e sem diferenciar maiúsculas. */
+        /** Filtro da busca de municípios: a mesma normalização da busca do app (sem acento, sem pontuação). */
         fun matches(name: String, query: String): Boolean {
-            val q = fold(query.trim())
-            return q.isEmpty() || fold(name).contains(q)
+            val q = Codec.normalize(query)
+            return q.isEmpty() || Codec.normalize(name).contains(q)
         }
-
-        private fun fold(s: String) =
-            java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
     }
 }

@@ -67,22 +67,14 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     /** Parcial do `.gz` de [f] (transporte comprimido): nome do `.gz` + início do SHA-256 dele. */
     fun transportPartialFile(m: RegionManifest, f: PackageFile): File {
         val t = requireNotNull(f.transport) { "${f.name} não tem transporte comprimido" }
-        return File(partialDirFor(m), t.name + "." + t.sha256.take(12))
+        return File(partialDirFor(m), transportPartialName(t))
     }
 
     /** Bytes livres no volume dos pacotes (o app usa o `StorageManager`, que também conta o cache liberável). */
     fun freeSpace(): Long = root.usableSpace
 
-    /** Espaço ocupado no aparelho pelo pacote base da região (sem as áreas). */
-    fun baseSizeOnDisk(uf: String): Long =
-        dir(uf).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-
-    /** Espaço ocupado por uma área instalada (arquivos e parciais). */
-    fun areaSizeOnDisk(uf: String, id: String): Long =
-        areaDir(uf, id).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
-
-    /** Espaço total do sHub em pacotes (todas as regiões, áreas e parciais). */
-    fun totalSizeOnDisk(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+    /** Bytes ocupados por todas as regiões e municípios no aparelho (inclui parciais). */
+    fun usedBytes(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     /** Região ativa no app (a primeira instalada, se nenhuma foi escolhida). */
     var activeRegion: String?
@@ -210,7 +202,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
      * Devolve os bytes liberados.
      */
     fun cleanupPartials(uf: String, pending: Collection<PackageFile> = emptyList(), now: Long = System.currentTimeMillis()): Long {
-        val keep = pending.flatMapTo(HashSet()) { f -> listOfNotNull(partialName(f), f.transport?.let { it.name + "." + it.sha256.take(12) }) }
+        val keep = pending.flatMapTo(HashSet()) { f -> listOfNotNull(partialName(f), f.transport?.let(::transportPartialName)) }
         var freed = 0L
         fun drop(f: File) = f.walkBottomUp().forEach { if (it.isFile) freed += it.length(); it.delete() }
         val areaDirs = areasDir(uf).listFiles()?.filter { it.isDirectory } ?: emptyList()
@@ -251,6 +243,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
 
     private companion object {
         fun partialName(f: PackageFile): String = f.name + "." + f.sha256.take(12)
+        fun transportPartialName(t: Transport): String = t.name + "." + t.sha256.take(12)
 
         const val MANIFEST = "manifest.json"
         const val M_NEW = "manifest.json.new"
@@ -261,6 +254,4 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         const val ORPHAN_MIN_AGE_MS = 2L * 24 * 60 * 60 * 1000
     }
 
-    /** Bytes ocupados por todas as regiões e municípios no aparelho (inclui parciais). */
-    fun usedBytes(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 }

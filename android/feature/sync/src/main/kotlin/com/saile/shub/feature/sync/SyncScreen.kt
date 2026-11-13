@@ -72,7 +72,8 @@ import com.saile.shub.core.designsystem.ShubTopBar
 fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = null, onBack: () -> Unit) {
     val s by manager.state.collectAsStateWithLifecycle()
     val settings by manager.settings.collectAsStateWithLifecycle()
-    val model = remember(s, activeUf, appVersion) { UpdatesModel.from(s, activeUf, appVersion) }
+    // só o que o modelo lê: o progresso (a cada 300 ms) não refaz as listas
+    val model = remember(s.regions, s.appUpdate, s.apkReady, s.lastCheck, activeUf, appVersion) { UpdatesModel.from(s, activeUf, appVersion) }
     val context = LocalContext.current
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }   // id do município a remover (confirmação)
@@ -204,7 +205,8 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                         )
                     }
                 }
-                items(model.availableAreas.filter { UpdatesModel.matches(it.name, query) }, key = { "avail-${it.id}" }) { a ->
+                val shown = model.availableAreas.filter { UpdatesModel.matches(it.name, query) }
+                items(shown, key = { "avail-${it.id}" }) { a ->
                     Row(Icons.Filled.Place, a.name, Formats.bytes(a.size)) {
                         OutlinedButton(onClick = { manager.installArea(a.uf, a.id) }, enabled = canDownload) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -354,11 +356,6 @@ private fun AutoUpdateCard(s: SyncSettings, onChange: ((SyncSettings) -> SyncSet
             if (s.autoUpdate) {
                 SwitchRow("Só quando estiver carregando", "Recomendado: atualiza com o celular na tomada.", s.onlyCharging) { v ->
                     onChange { it.copy(onlyCharging = v) }
-                }
-            }
-            if (s.testerMode) {
-                SwitchRow("Canal de teste", "Recebe versões em teste antes da equipe.", s.testChannel) { v ->
-                    onChange { it.copy(testChannel = v) }
                 }
             }
         }

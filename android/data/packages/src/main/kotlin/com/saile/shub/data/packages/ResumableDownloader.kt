@@ -8,7 +8,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -25,15 +24,13 @@ class LinkGoneException(status: Int) : HttpStatusException(status, "Arquivo não
 class NoSpaceException(val needed: Long, val free: Long) :
     IOException("Espaço insuficiente: precisa de $needed bytes livres, há $free")
 
-/** O Wi-Fi não voltou no tempo de espera de um download em primeiro plano (ele continua depois, em segundo plano). */
-class WifiWaitTimeoutException : IOException("Wi-Fi não voltou a tempo")
 
 /** O arquivo baixado não confere com o SHA-256 do manifesto (o parcial é descartado). */
 class CorruptDownloadException(name: String) : IOException("Arquivo corrompido: $name")
 
 /**
  * Download com retomada (HTTP Range) apenas no Wi-Fi: sem Wi-Fi, pausa e espera ele voltar (no máximo
- * [maxWifiWaitMs], se informado), continuando do mesmo byte.
+ * do mesmo byte).
  * - Falhas transitórias têm até [MAX_FAILURES] novas tentativas SEGUIDAS com espera crescente; uma rodada que avançou
  *   bytes zera a contagem, mesmo que tenha caído no meio (Wi-Fi instável não esgota as tentativas).
  * - Erros permanentes não se repetem: 404/410 ([LinkGoneException]), outros 4xx, 401/403, falta de espaço.
@@ -54,7 +51,6 @@ internal class ResumableDownloader(
         part: File,
         size: Long,
         onWaitingWifi: () -> Unit,
-        maxWifiWaitMs: Long? = null,
         onBytes: (Long) -> Unit,
     ): String {
         DownloadRules.checkLink(link)
@@ -103,14 +99,14 @@ internal class ResumableDownloader(
                 if (after <= have) throw IOException("Download parado: o servidor não envia dados")
                 failures = 0
             } catch (e: NoWifiException) {
-                waitWifi(onWaitingWifi, maxWifiWaitMs)
+                waitWifi(onWaitingWifi)
             } catch (e: HttpStatusException) {
                 throw e   // 401/403, 404/410 e outros 4xx: permanentes
             } catch (e: IOException) {
                 if (DownloadRules.isNoSpace(e)) throw NoSpaceException(size - (if (part.exists()) part.length() else 0L), part.parentFile?.usableSpace ?: 0L)
                 val progressed = (if (part.exists()) part.length() else 0L) > have
                 if (progressed) failures = 0 else if (++failures > MAX_FAILURES) throw e
-                if (!http.wifiAvailable()) waitWifi(onWaitingWifi, maxWifiWaitMs)
+                if (!http.wifiAvailable()) waitWifi(onWaitingWifi)
                 else if (!progressed) delay(backoffMs(failures))
             } finally {
                 conn?.disconnect()
@@ -118,11 +114,9 @@ internal class ResumableDownloader(
         }
     }
 
-    private suspend fun waitWifi(onWaitingWifi: () -> Unit, maxWaitMs: Long?) {
+    private suspend fun waitWifi(onWaitingWifi: () -> Unit) {
         onWaitingWifi()
-        val back = if (maxWaitMs == null) http.observeWifi().first { it }
-        else withTimeoutOrNull(maxWaitMs) { http.observeWifi().first { it } }
-        if (back == null) throw WifiWaitTimeoutException()
+        http.observeWifi().first { it }
     }
 
     private fun hashPrefix(md: MessageDigest, part: File, length: Long) {
@@ -234,3 +228,6 @@ internal object DownloadRules {
         return ResumableDownloader.hex(md)
     }
 }
+
+/** Erro de disco cheio do sistema (ENOSPC), em qualquer camada: a mesma regra do downloader. */
+fun isNoSpaceError(e: Throwable): Boolean = DownloadRules.isNoSpace(e)
