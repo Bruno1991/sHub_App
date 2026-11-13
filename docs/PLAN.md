@@ -25,6 +25,10 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   app nem o formato dos pacotes.
 - Adiado para a fase oficial: armazenamento de objetos, catálogo por UF com cache (ETag), limite de requisições e
   controle de acesso por aparelho.
+- **Crescimento por configuração (13/11/2026):** as regiões estão em `config/regioes.toml` e `pipeline/build_uf.py`
+  gera uma UF do zero a partir dele (OPERATIONS.md §1.3). Primeiro uso: **MT só com Comodoro e Rondolândia**
+  (municípios da divisa pedidos pelo usuário): municípios + mapa padrão no pacote base, endereços por município, sem
+  rede/clientes/satélite. Gerado localmente; publicação aguardando o OK do usuário.
 
 - **Travas de origem retiradas pelo usuário para testes (13/11/2026):** o usuário decidiu retirar, por conta própria,
   a verificação de origem/licença das imagens de satélite (`SATELLITE_ORIGINS` em `pipeline/shub_pipeline/areas.py`,

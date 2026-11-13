@@ -30,11 +30,15 @@ no app ele é desenhado por cima do Sentinel-2 só dentro dos limites e zooms do
 
 ```bash
 cd pipeline
-.venv/Scripts/python build_region.py --uf RO --ibge 11 --name "Rondônia"            # gera e assina
-.venv/Scripts/python build_region.py --uf RO --ibge 11 --name "Rondônia" --publish  # gera, assina e publica
+.venv/Scripts/python build_uf.py --uf RO                 # tudo da UF (base + municípios do config/regioes.toml)
+.venv/Scripts/python build_region.py --uf RO             # só o pacote base (nome e código vêm do regioes.toml)
+.venv/Scripts/python build_region.py --uf RO --publish   # gera, assina e publica
 # só a base de clientes mudou:
-.venv/Scripts/python build_region.py --uf RO --ibge 11 --name "Rondônia" --skip network municipalities --publish
+.venv/Scripts/python build_region.py --uf RO --skip network municipalities --publish
 ```
+
+Rede, clientes e satélite da região são opcionais: sem a fonte, o arquivo fica fora do pacote (o app trata os três
+como opcionais) ou, se já foi gerado antes, é mantido. Uma UF só com municípios + mapa padrão é válida (ex.: MT).
 
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
 na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s na memória e 5 min no KV; "Verificar atualizações" no app força a
@@ -143,6 +147,33 @@ cd pipeline
 Nunca apaga nada; renomear e mover mantêm o ID do arquivo (links continuam valendo). Reorganizado em 12/11/2026:
 `ro/rd_ro.gpkg` → `ro/fontes/rede_ro.gpkg` e `ro/uc_ro.json` → `ro/fontes/clientes_ro.json`. Camadas do Google não
 são usadas no sHub (decisão de 12/11/2026); o MBTiles do Google que estava em `ro/` foi enviado para a lixeira do Drive.
+
+### 1.3 Abrir uma UF nova (crescimento por configuração)
+
+`config/regioes.toml` é a fonte única das regiões: nome, código IBGE, **cobertura** (`"uf"` ou lista de municípios)
+e **áreas** (municípios com pacote próprio). Abrir uma UF = acrescentar um bloco `[regiao.<uf>]` e rodar
+`build_uf.py --uf <UF>`; nenhum código muda por UF. O comando obtém sozinho o que falta:
+
+- malha de municípios, CNEFE e setores do IBGE (`municipios_<uf>.sqlite` e o banco de endereços intermediário, só
+  dentro da cobertura);
+- `padrao_<uf>.pmtiles`: recorte do build diário do Protomaps (basemap v4, o esquema do `MapStyle` do app) pelo
+  polígono da cobertura com ~5 km de margem, até z15, com a ferramenta oficial `pmtiles` (go-pmtiles), que lê só os
+  tiles da área por HTTP range (MT, Comodoro + Rondolândia: 8,7 MB em ~30 s). `--refazer-padrao` recorta de novo do
+  build mais recente; o build usado fica na descrição do arquivo;
+- os pacotes das áreas (`build_area.py`), depois do pacote base.
+
+Ferramenta `pmtiles` (fora do git, em `.data/bin/pmtiles.exe`, ou no PATH). Instalada em 13/11/2026: go-pmtiles
+1.31.2, Windows x86_64, SHA-256 `a658baa4…e785a1` igual ao digest do asset no GitHub
+(`gh api repos/protomaps/go-pmtiles/releases/tags/v1.31.2`). Para reinstalar:
+
+```bash
+gh release download v1.31.2 -R protomaps/go-pmtiles -p "go-pmtiles_1.31.2_Windows_x86_64.zip" -D .data/bin/dl
+sha256sum .data/bin/dl/*.zip          # comparar com o "digest" do asset
+unzip -o .data/bin/dl/*.zip pmtiles.exe -d .data/bin
+```
+
+Publicar uma UF nova continua exigindo autorização explícita (`build_uf.py --uf <UF> --publish --canal teste`, validar
+no A23, depois sem `--canal`). Na fase de laboratório, abrir UF só a pedido do usuário (docs/PLAN.md).
 
 ## 2. Worker
 
