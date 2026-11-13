@@ -70,6 +70,23 @@ desde o 2.4.0 (Worker v7: `areas` em `/catalog` e `/regions/<uf>`). Apps 2.3.x i
 
 ### 1.2 Pacotes por município
 
+**Ingestão automática (recomendada):** jogue os `.pmtiles` de satélite, com qualquer nome, em `.data/entrada/` e rode
+`pipeline/ingest.py`. Ele lê o cabeçalho e os metadados (tipo de tile, zooms, limites, origem), descobre os municípios
+que o arquivo cobre em pelo menos metade (malha do IBGE), recorta um PMTiles por município com o nome padrão e chama o
+`build_area.py`. Um arquivo com vários municípios vira vários pacotes. Só entra origem com licença conferida
+(`SATELLITE_ORIGINS` em `shub_pipeline/areas.py`; o sMosaic grava a licença nos metadados, então o CBERS-4A é
+reconhecido sozinho); o resto é recusado com o motivo.
+
+```bash
+cd pipeline
+.venv/Scripts/python ingest.py                                       # plano: o que faria com cada arquivo
+.venv/Scripts/python ingest.py --apply --publish --canal teste       # recorta, empacota e publica no canal de teste
+.venv/Scripts/python ingest.py --apply --publish                     # produção
+```
+Os arquivos processados vão para `.data/entrada/processados/<data-hora>/`.
+
+#### Passo a passo manual
+
 ```bash
 cd pipeline
 # 1) banco de endereços da UF inteira (intermediário em .data/work/<uf>/), junto com o pacote base:
