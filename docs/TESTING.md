@@ -59,6 +59,26 @@ Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (ag
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
 
+## Versão 2.5.0 — Home hub, Atualizações estilo loja, atualização automática (13/11/2026, emulador)
+
+Validado no emulador Pixel 6 / Android 14 (`C:\devndroid_emulator`, app debug), contra o Worker de PRODUÇÃO
+(somente leitura; nada publicado):
+
+| Teste | Resultado |
+|---|---|
+| Home: engrenagem, "Ferramentas", linha de Atualizações sem região ("Dados da região disponíveis para baixar") | ✅ |
+| Configurações: Atualizações, Armazenamento (0 MB / 2,26 GB livre), Sobre; 7 toques na versão → modo de testes e Canal de teste; desligar | ✅ |
+| Atualizações: resumo, "Disponível para baixar", permissão de notificações pedida no primeiro acesso | ✅ |
+| Baixar RO pela tela nova: 5 arquivos (763 MB), conferidos e instalados — "Rondônia atualizado (versão 2026.11.12.1940)" | ✅ |
+| Baixar município (Cacoal, 101 MB) pela tela nova; vai para "No aparelho" com Remover | ✅ |
+| WorkManager: trabalho agendado no JobScheduler; rodada executada → `Worker result SUCCESS` | ✅ |
+| sGis: busca por coordenada, município (Cacoal - RO), modo Satélite com o CBERS-4A de Cacoal baixado, rede por cima | ✅ |
+| Testes JVM: downloader contra servidor HTTP real (9), UserMessages, UpdatesModel, GisRules, Worker v8 (24), pipeline (24) | ✅ |
+
+Falta no A23 (depois de publicar no canal de teste): atualização 2.4.1 → 2.5.0 pelo Drive; gzip de verdade (o Drive
+ainda não tem os `.gz`); 304 do catálogo (Worker v8 não publicado); Remover e Atualizar tudo; notificação da
+atualização automática com o celular carregando.
+
 ## Versão 2.4.0 — municípios escolhidos pelo usuário (roteiro)
 
 Satélite detalhado (CBERS-4A 2 m) e endereços passam a vir **por município** (áreas: `<uf>/<slug>/` no Drive, manifesto

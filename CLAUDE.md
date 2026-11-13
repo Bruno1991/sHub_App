@@ -105,6 +105,15 @@ Satélite de alta resolução e endereços vêm por município: Drive `<uf>/<mun
 nem detalhe. Só entra satélite de origem com licença conferida (`SATELLITE_ORIGINS`, hoje `cbers4a`). Ver
 OPERATIONS.md §1.2.
 
+### Atualizações (2.5.0)
+
+Contrato em `docs/UPDATES.md` (gzip no transporte, ETag no `/catalog`, canal de teste `teste/`, atualização automática).
+App: Home é o hub de ferramentas com a engrenagem de Configurações (`feature/home/AppSettingsScreen`); Atualizações no
+padrão de loja (`SyncScreen` + `UpdatesModel`, função pura); ajustes em `SyncPrefs`; `UpdateWorker`/`UpdateScheduler`
+(WorkManager) fazem a atualização automática; `UserMessages` traduz todo erro para pt-BR; o motor (`PackageSync`,
+`ResumableDownloader`) é testado contra um servidor HTTP real (`DownloaderHttpTest`). Worker v8: ETag/304, canal de
+teste, links do `transport`.
+
 ### Atualizações (2.2.0)
 
 Sem ativação nem importação por pasta (removidas a pedido em 11/11/2026; não reintroduzir sem pedido). O Worker (v5 no ar,
