@@ -38,9 +38,9 @@ def same_files(previous: dict | None, files: list[tuple[str, Path]]) -> bool:
     """O manifesto anterior descreve exatamente estes arquivos (nome, tipo, tamanho, SHA-256)?"""
     if not previous:
         return False
-    old = {(f["kind"], f["name"], f["size"], f["sha256"]) for f in previous.get("files", [])}
-    new = {(k, p.name, p.stat().st_size, manifest.sha256(p)) for k, p in files}
-    return old == new
+    old = {(f["kind"], f["name"], f["size"], f["sha256"], "transport" in f) for f in previous.get("files", [])}
+    new = {(k, p.name, p.stat().st_size, manifest.sha256(p), p.suffix in manifest.GZIP_SUFFIXES) for k, p in files}
+    return old == new  # manifesto sem o transporte gzip (anterior ao 2.5.0) é refeito
 
 
 def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Path, state_db: Path, sk) -> dict | None:
@@ -115,6 +115,8 @@ def main() -> int:
     ap.add_argument("--ibge", required=True, type=int, help="código IBGE da UF (RO = 11)")
     ap.add_argument("--areas", required=True, nargs="+", help="códigos IBGE dos municípios (7 dígitos)")
     ap.add_argument("--publish", action="store_true")
+    ap.add_argument("--canal", choices=["prod", "teste"], default="prod",
+                    help="teste publica em energisa-data/teste/ (canal de teste, docs/UPDATES.md §3)")
     a = ap.parse_args()
     uf = a.uf.lower()
     t0 = time.time()
@@ -134,7 +136,7 @@ def main() -> int:
     if a.publish and built:
         print("[publicar] Drive", flush=True)
         d = Drive()
-        uf_folder = d.folder(uf, create=True)
+        uf_folder = d.folder(uf, parent=publish.channel_root(d, a.canal), create=True)
         entries = {e["id"]: e for e in publish.published_areas(d, uf, uf_folder)}
         for m in built:
             # índice regravado a cada município: uma publicação interrompida deixa o índice coerente com o Drive

@@ -60,11 +60,12 @@ def get(path: str) -> dict:
         sys.exit(f"HTTP {err.code}: {err.read().decode(errors='replace')}")
 
 
-def publish_app(apk: Path) -> None:
+def publish_app(apk: Path, canal: str = "prod") -> None:
     import zipfile
     from shub_pipeline import manifest
     from shub_pipeline.common import DATA_ROOT
-    from shub_pipeline.drive import ROOT_FOLDER_ID, Drive, sha256
+    from shub_pipeline import publish
+    from shub_pipeline.drive import Drive, sha256
     # versionCode/versionName via aapt (build-tools do SDK)
     sdk = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "build-tools"
     aapt = sorted(sdk.glob("*/aapt.exe"))[-1]
@@ -81,10 +82,12 @@ def publish_app(apk: Path) -> None:
     (out / "app_manifest.json").write_bytes(body)
     (out / "app_manifest.json.sig").write_text(sig)
     d = Drive()
-    d.upload(apk, ROOT_FOLDER_ID, "sHub_latest.apk")
-    d.upload(out / "app_manifest.json", ROOT_FOLDER_ID)
-    d.upload(out / "app_manifest.json.sig", ROOT_FOLDER_ID)
-    print(f"Publicado sHub {body_obj['versionName']} (versionCode {body_obj['versionCode']})")
+    root = publish.channel_root(d, canal)  # teste: energisa-data/teste/ (docs/UPDATES.md §3)
+    # o APK fica no mesmo ID de propósito: o link do sHub_latest.apk é o que se compartilha para instalar
+    d.upload(apk, root, "sHub_latest.apk")
+    d.upload(out / "app_manifest.json", root)
+    d.upload(out / "app_manifest.json.sig", root)
+    print(f"Publicado sHub {body_obj['versionName']} (versionCode {body_obj['versionCode']}) no canal {canal}")
 
 
 def main() -> int:
@@ -92,7 +95,9 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("deploy")
-    sub.add_parser("publish-app").add_argument("apk")
+    pa = sub.add_parser("publish-app")
+    pa.add_argument("apk")
+    pa.add_argument("--canal", choices=["prod", "teste"], default="prod")
     a = ap.parse_args()
 
     if a.cmd == "status":
@@ -106,7 +111,7 @@ def main() -> int:
             sys.exit("Testes do Worker falharam; deploy cancelado.")
         return wrangler(["deploy"])
     elif a.cmd == "publish-app":
-        publish_app(Path(a.apk))
+        publish_app(Path(a.apk), a.canal)
     return 0
 
 

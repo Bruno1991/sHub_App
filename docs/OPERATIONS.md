@@ -105,6 +105,12 @@ Upload resumível com retomada em falha de rede. A chave de assinatura precisa e
 `config/manifest_public_key.txt` (`load_signing_key`); senão a publicação é abortada (nunca se gera chave nova).
 O Worker guarda o último catálogo bom no KV (`catalog:v7:last-good`) e o serve se o Drive falhar.
 
+Desde o 2.5.0 (docs/UPDATES.md): cada `.sqlite` sobe também como `<nome>.sqlite.gz` (gzip determinístico, declarado em
+`transport` no manifesto; os apps 2.4.x continuam baixando o cru). Canal de teste: acrescente `--canal teste` ao
+`build_region.py`, `build_area.py` ou `tools/shub.py publish-app` para publicar em `energisa-data/teste/` (só os
+aparelhos com o canal de teste ligado veem; o resto continua na produção). Fluxo recomendado: publicar no teste,
+validar no A23, publicar de novo sem `--canal`.
+
 Ordem na troca para o 2.4.0: publique os municípios e o app 2.4.0 **antes** do pacote base sem endereços. Um app
 2.3.x que baixar o base novo perde `enderecos_<uf>.sqlite` e `detalhe_<uf>.pmtiles` (o `cleanup` apaga o que saiu
 do manifesto) e só os recupera atualizando para o 2.4.0 e baixando os municípios.

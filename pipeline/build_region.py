@@ -63,6 +63,8 @@ def main() -> int:
     ap.add_argument("--ibge", required=True, type=int)
     ap.add_argument("--name", required=True)
     ap.add_argument("--publish", action="store_true")
+    ap.add_argument("--canal", choices=["prod", "teste"], default="prod",
+                    help="teste publica em energisa-data/teste/ (canal de teste, docs/UPDATES.md §3)")
     ap.add_argument("--skip", nargs="*", default=[], help="network clients municipalities addresses")
     a = ap.parse_args()
     uf = a.uf.lower()
@@ -140,7 +142,9 @@ def main() -> int:
 
     if a.publish:
         print("[publicar] Drive", flush=True)
-        publish.publish_region(Drive(), uf, out, [p for _, p in files])
+        d = Drive()
+        paths = [p for _, p in files] + manifest.transport_paths(m, out)
+        publish.publish_region(d, uf, out, paths, root=publish.channel_root(d, a.canal))
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
 

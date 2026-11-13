@@ -509,3 +509,61 @@ def test_satelite_empacotado_de_origem_sem_licenca_tambem_e_recusado(tmp_path):
     with pytest.raises(SystemExit, match="sem licença conferida"):
         build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
                              manifest.load_or_create_key(tmp_path / "k.pem"))
+
+
+# ---------- 2.5.0: transporte gzip e canal ----------
+
+def test_gzip_transporte_deterministico_e_declarado(tmp_path):
+    import gzip
+    f = tmp_path / "rede_xx.sqlite"
+    f.write_bytes(b"SQLite format 3\x00" + bytes(range(256)) * 400)
+    pm = tmp_path / "padrao_xx.pmtiles"
+    pm.write_bytes(b"PMTiles\x03")
+    m = manifest.build({"uf": "XX", "name": "X", "bounds": [0, 0, 1, 1], "center": [0, 0, 6]},
+                       [("network", f), ("basemap", pm)], "1")
+    manifest.validate(m)
+    t = m["files"][0]["transport"]
+    gz = tmp_path / "rede_xx.sqlite.gz"
+    assert t["encoding"] == "gzip" and t["name"] == gz.name and t["size"] == gz.stat().st_size < f.stat().st_size
+    assert gzip.decompress(gz.read_bytes()) == f.read_bytes()
+    assert "transport" not in m["files"][1], "PMTiles vai cru"
+    first = gz.read_bytes()
+    gz.unlink()
+    manifest.gzip_transport(f)
+    assert gz.read_bytes() == first, "mesma entrada, mesmos bytes (sem nome nem data no cabeçalho)"
+    assert manifest.transport_paths(m, tmp_path) == [gz]
+    bad = json.loads(json.dumps(m))
+    bad["files"][0]["transport"]["name"] = "outro.gz"
+    with pytest.raises(ValueError, match="transporte inválido"):
+        manifest.validate(bad)
+
+
+def test_indice_tem_link_do_transporte_e_publicacao_sobe_o_gz(tmp_path):
+    import base64
+    from shub_pipeline import areas, publish
+    d = FakeDrive()
+    uf_folder = d.folder("ro", create=True)
+    out = tmp_path / "cacoal"
+    out.mkdir()
+    db = out / "enderecos_ro_cacoal.sqlite"
+    db.write_bytes(b"SQLite format 3\x00" * 100)
+    area = {"uf": "RO", "id": "cacoal", "code": "1100049", "name": "Cacoal", "bounds": [0, 0, 1, 1], "center": [0, 0, 11]}
+    m = manifest.build_area(area, [("addresses", db)], "1")
+    (out / "manifest_ro_cacoal.json").write_bytes(manifest.canonical(m))
+    (out / "manifest_ro_cacoal.json.sig").write_text("SIG")
+    e = publish.publish_area(d, "ro", uf_folder, m, out, log=lambda t: None)
+    assert set(e["links"]) == {"enderecos_ro_cacoal.sqlite", "enderecos_ro_cacoal.sqlite.gz"}
+    assert json.loads(base64.b64decode(e["manifest"]))["files"][0]["transport"]["name"] == "enderecos_ro_cacoal.sqlite.gz"
+    assert areas.index_entry("cacoal", manifest.canonical(m), "S", {"x": "y"})["links"] == {}
+
+
+def test_canal_de_teste_publica_na_pasta_teste():
+    from shub_pipeline import publish
+    from shub_pipeline.drive import ROOT_FOLDER_ID
+    d = FakeDrive()
+    assert publish.channel_root(d, "prod") == ROOT_FOLDER_ID
+    teste = publish.channel_root(d, "teste")
+    assert d.files[teste]["name"] == "teste" and d.files[teste]["parent"] == ROOT_FOLDER_ID
+    assert publish.channel_root(d, "teste") == teste, "reaproveita a pasta"
+    with pytest.raises(ValueError):
+        publish.channel_root(d, "beta")

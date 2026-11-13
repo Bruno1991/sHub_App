@@ -24,12 +24,22 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import areas, layout
-from .drive import FOLDER_MIME, Drive, md5
+from .manifest import transport_paths
+from .drive import FOLDER_MIME, ROOT_FOLDER_ID, Drive, md5
 
 STAGED = ".novo"
 PREVIOUS = ".old"
 Log = Callable[[str], None]
 _print: Log = functools.partial(print, flush=True)
+
+
+def channel_root(d: Drive, canal: str | None) -> str:
+    """Raiz de publicação: produção (energisa-data) ou a pasta do canal (ex.: energisa-data/teste/). Ver UPDATES.md §3."""
+    if not canal or canal == "prod":
+        return ROOT_FOLDER_ID
+    if canal != "teste":
+        raise ValueError(f"canal desconhecido: {canal}")
+    return d.folder("teste", parent=ROOT_FOLDER_ID, create=True)
 
 
 def is_transient(name: str) -> bool:
@@ -92,9 +102,9 @@ def published_areas(d: Drive, uf: str, uf_folder: str) -> list[dict]:
     return areas.collect(d, uf, uf_folder)
 
 
-def publish_region(d: Drive, uf: str, out: Path, files: list[Path], log: Log = _print) -> str:
-    """Pacote base: arquivos, manifesto por último e README. Devolve o ID da pasta da UF."""
-    folder = d.folder(uf, create=True)
+def publish_region(d: Drive, uf: str, out: Path, files: list[Path], log: Log = _print, root: str = ROOT_FOLDER_ID) -> str:
+    """Pacote base: arquivos (crus e comprimidos), manifesto por último e README. Devolve o ID da pasta da UF."""
+    folder = d.folder(uf, parent=root, create=True)
     publish_files(d, folder, files, log)
     publish_manifest(d, folder, out, f"manifest_{uf}.json")
     log(f"   ↑ manifest_{uf}.json(.sig)")
@@ -105,7 +115,7 @@ def publish_region(d: Drive, uf: str, out: Path, files: list[Path], log: Log = _
 def publish_area(d: Drive, uf: str, uf_folder: str, m: dict, out: Path, log: Log = _print) -> dict:
     """Pacote de um município. Devolve a entrada do índice com os IDs publicados (montada dos arquivos locais)."""
     folder = d.folder(m["area"], parent=uf_folder, create=True)
-    ids = publish_files(d, folder, [out / f["name"] for f in m["files"]], log)
+    ids = publish_files(d, folder, [out / f["name"] for f in m["files"]] + transport_paths(m, out), log)
     name = areas.manifest_name(uf, m["area"])
     publish_manifest(d, folder, out, name)
     d.upload_text(layout.render_area(uf, m), folder, layout.README)

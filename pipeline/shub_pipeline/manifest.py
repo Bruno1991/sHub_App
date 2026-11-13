@@ -57,6 +57,41 @@ def public_key_b64(sk: SigningKey) -> str:
     return base64.b64encode(sk.get_verifying_key().to_der()).decode()
 
 
+GZIP_SUFFIXES = (".sqlite",)  # PMTiles já vêm comprimidos por tile: gzip não ganha nada (medido 12/11/2026)
+
+
+def gzip_transport(p: Path) -> Path:
+    """<arquivo>.gz ao lado do arquivo, determinístico (sem nome nem data no cabeçalho): mesma entrada, mesmos bytes.
+
+    Regravado só se faltar ou estiver mais velho que o arquivo. Ver docs/UPDATES.md §1.
+    """
+    import gzip
+    import shutil
+
+    gz = p.with_name(p.name + ".gz")
+    if gz.exists() and gz.stat().st_mtime >= p.stat().st_mtime:
+        return gz
+    part = gz.with_name(gz.name + ".partial")
+    with open(p, "rb") as src, open(part, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw,
+                                                                         compresslevel=6, mtime=0) as out:
+        shutil.copyfileobj(src, out, 8 << 20)
+    part.replace(gz)
+    return gz
+
+
+def _entry(kind: str, p: Path) -> dict:
+    e = {"kind": kind, "name": p.name, "size": p.stat().st_size, "sha256": sha256(p)}
+    if p.suffix in GZIP_SUFFIXES:
+        gz = gzip_transport(p)
+        e["transport"] = {"encoding": "gzip", "name": gz.name, "size": gz.stat().st_size, "sha256": sha256(gz)}
+    return e
+
+
+def transport_paths(m: dict, folder: Path) -> list[Path]:
+    """Arquivos comprimidos declarados no manifesto (sobem para o Drive junto com os crus)."""
+    return [folder / f["transport"]["name"] for f in m["files"] if "transport" in f]
+
+
 def build(region: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
     """[files] = [(kind, caminho)].
 
@@ -74,10 +109,7 @@ def build(region: dict, files: list[tuple[str, Path]], version: str | None = Non
         "bounds": region["bounds"],
         "center": region["center"],
         "attribution": region.get("attribution", []),
-        "files": [
-            {"kind": kind, "name": p.name, "size": p.stat().st_size, "sha256": sha256(p)}
-            for kind, p in files
-        ],
+        "files": [_entry(kind, p) for kind, p in files],
     }
 
 
@@ -93,6 +125,11 @@ def validate(m: dict) -> dict:
     # mesma regex do Manifest.kt (NAME): contrato Python ↔ Kotlin
     problems += [f"nome inválido: {n}" for n in names if not re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*\.(sqlite|pmtiles)", n)]
     problems += [f"tamanho negativo: {f['name']}" for f in m["files"] if f["size"] < 0]
+    for f in m["files"]:
+        t = f.get("transport")
+        if t and (t.get("encoding") != "gzip" or t.get("name") != f["name"] + ".gz" or t.get("size", -1) < 0
+                  or not re.fullmatch(r"[0-9a-f]{64}", t.get("sha256", ""))):
+            problems.append(f"transporte inválido: {f['name']}")
     if len(m["bounds"]) != 4 or len(m["center"]) < 2:
         problems.append("bounds/center malformados")
     if "area" in m and (not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", m["area"]) or not re.fullmatch(r"\d{7}", m.get("code", ""))):

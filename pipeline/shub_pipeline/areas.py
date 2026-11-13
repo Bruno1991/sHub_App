@@ -137,7 +137,7 @@ def index_entry(area: str, raw: bytes, signature: str, ids: dict[str, str]) -> d
         "id": area, "code": str(m.get("code", "")), "name": m["name"], "version": m["version"],
         "size": sum(int(x["size"]) for x in m["files"]),
         "manifest": base64.b64encode(raw).decode(), "signature": signature.strip(),
-        "links": {x["name"]: ids[x["name"]] for x in m["files"] if x["name"] in ids},
+        "links": {n: ids[n] for x in m["files"] for n in (x["name"], x.get("transport", {}).get("name")) if n in ids},
     }
 
 
