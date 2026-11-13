@@ -61,7 +61,7 @@ vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás 
 
 ## Versão 2.5.0 — Home hub, Atualizações estilo loja, atualização automática (13/11/2026, emulador)
 
-Validado no emulador Pixel 6 / Android 14 (`C:\devndroid_emulator`, app debug), contra o Worker de PRODUÇÃO
+Validado no emulador Pixel 6 / Android 14 (`C:\dev\android_emulator`, app debug), contra o Worker de PRODUÇÃO
 (somente leitura; nada publicado):
 
 | Teste | Resultado |
