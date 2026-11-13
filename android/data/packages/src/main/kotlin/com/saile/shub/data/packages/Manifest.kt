@@ -22,7 +22,20 @@ enum class PackageKind(val code: String, val title: String) {
     }
 }
 
-data class PackageFile(val kind: PackageKind, val name: String, val size: Long, val sha256: String)
+/**
+ * Arquivo do pacote. [size]/[sha256] são do arquivo INSTALADO. [transport] (2.5.0, docs/UPDATES.md §1): versão
+ * comprimida para a viagem (gzip), com tamanho e SHA-256 próprios; null = baixa o arquivo cru.
+ */
+data class PackageFile(
+    val kind: PackageKind,
+    val name: String,
+    val size: Long,
+    val sha256: String,
+    val transport: Transport? = null,
+)
+
+/** Arquivo comprimido para a viagem: [name] = nome do arquivo + ".gz". */
+data class Transport(val encoding: String, val name: String, val size: Long, val sha256: String)
 
 /**
  * Manifesto (já verificado) do pacote base de uma região ou de uma ÁREA (município) dela. [raw] guarda os bytes exatos
@@ -58,6 +71,20 @@ data class RegionManifest(
         val AREA_ID = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
         /** Código IBGE de município: 7 dígitos. */
         private val IBGE_CODE = Regex("^[0-9]{7}$")
+        private val SHA256 = Regex("^[0-9a-f]{64}$")
+
+        /** `transport` do arquivo: só gzip com o nome `<arquivo>.gz`; encoding desconhecido = ignorado (baixa o cru). */
+        private fun transport(f: JSONObject, name: String): Transport? {
+            val t = f.optJSONObject("transport") ?: return null
+            if (t.optString("encoding") != "gzip") return null
+            val tName = t.getString("name")
+            require(tName == "$name.gz") { "transporte inválido: $tName" }
+            val tSha = t.getString("sha256").lowercase()
+            require(SHA256.matches(tSha)) { "sha256 do transporte inválido" }
+            val tSize = t.getLong("size")
+            require(tSize >= 0) { "tamanho do transporte inválido: $tName" }
+            return Transport("gzip", tName, tSize, tSha)
+        }
 
         fun parse(raw: ByteArray): RegionManifest {
             val o = JSONObject(String(raw, Charsets.UTF_8))
@@ -69,10 +96,10 @@ data class RegionManifest(
                 val name = f.getString("name")
                 require(NAME.matches(name)) { "nome de arquivo inválido: $name" }
                 val sha = f.getString("sha256").lowercase()
-                require(Regex("^[0-9a-f]{64}$").matches(sha)) { "sha256 inválido" }
+                require(SHA256.matches(sha)) { "sha256 inválido" }
                 val size = f.getLong("size")
                 require(size >= 0) { "tamanho inválido: $name" }
-                PackageFile(kind, name, size, sha)
+                PackageFile(kind, name, size, sha, transport(f, name))
             }
             require(files.map { it.name }.toSet().size == files.size) { "arquivo repetido no manifesto" }
             fun doubles(key: String) = o.getJSONArray(key).let { a -> DoubleArray(a.length()) { a.getDouble(it) } }

@@ -1,7 +1,9 @@
 package com.saile.shub.data.packages
 
 import com.saile.shub.data.device.HttpStatusException
-import com.saile.shub.data.device.SyncHttp
+import com.saile.shub.data.device.SyncTransport
+import com.saile.shub.data.device.json
+import com.saile.shub.data.device.text
 import org.json.JSONException
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +26,15 @@ data class RegionUpdate(
     val pending: List<PackageFile>,
     val installed: RegionManifest? = null,
 ) {
+    /** Tamanho final do que falta (espaço ocupado depois de instalado). */
     val pendingBytes: Long get() = pending.sumOf { it.size }
+
+    /** Bytes que vão pela rede: o `.gz` quando o servidor oferece, senão o arquivo cru. */
+    val transferBytes: Long get() = pending.sumOf { transportFor(it)?.size ?: it.size }
+
+    /** Transporte comprimido de [f] usável agora (declarado no manifesto e com link no servidor). */
+    fun transportFor(f: PackageFile): Transport? = f.transport?.takeIf { links.containsKey(it.name) }
+
     /**
      * Nada a fazer: nada a baixar E a versão instalada não é mais velha. Um manifesto novo que só RETIRA arquivos
      * (nada a baixar) ainda precisa ser aplicado: grava o manifesto e limpa o que saiu.
@@ -34,8 +44,11 @@ data class RegionUpdate(
 
 sealed interface SyncProgress {
     data object Idle : SyncProgress
+    /** Baixando o arquivo [index] de [total]: [done] de [size] bytes (do que vai pela rede, comprimido ou não). */
     data class Downloading(val file: PackageFile, val index: Int, val total: Int, val done: Long, val size: Long) : SyncProgress
+    data class Decompressing(val file: PackageFile, val index: Int, val total: Int, val done: Long, val size: Long) : SyncProgress
     data class Verifying(val file: PackageFile, val index: Int, val total: Int) : SyncProgress
+    data object Installing : SyncProgress
     data object WaitingWifi : SyncProgress
     data class Finished(val installed: Int, val error: String? = null) : SyncProgress
 }
@@ -84,38 +97,104 @@ data class CatalogRegion(val remote: RemoteRegion, val update: RegionUpdate, val
 /** Resultado de uma verificação: regiões e o JSON do app (`null` se não há app publicado). */
 data class Catalog(val regions: List<CatalogRegion>, val app: JSONObject?)
 
+/** Regra de espaço livre antes de baixar (docs/UPDATES.md §4), pura e testada. */
+object SpaceRule {
+    /** Margem fixa além dos 10 %. */
+    const val MARGIN_BYTES = 200L * 1024 * 1024
+
+    /**
+     * Bytes livres necessários para baixar e instalar [pending]: o que ainda falta chegar pela rede (descontado o que
+     * já está nos parciais, [alreadyHave] por arquivo) + o arquivo final quando vem comprimido + 10 % + 200 MB.
+     */
+    fun required(pending: List<PackageFile>, transportOf: (PackageFile) -> Transport?, alreadyHave: (PackageFile) -> Long = { 0L }): Long {
+        if (pending.isEmpty()) return 0L
+        val raw = pending.sumOf { f ->
+            val t = transportOf(f)
+            val transfer = ((t?.size ?: f.size) - alreadyHave(f)).coerceAtLeast(0)
+            transfer + (if (t != null) f.size else 0L)
+        }
+        return raw + raw / 10 + MARGIN_BYTES
+    }
+}
+
+/**
+ * Cache do último `/catalog` por canal (`files/catalog/<canal>.json` + `.etag`), para o 304 do Worker v8. É só cache:
+ * as assinaturas são conferidas a cada uso.
+ */
+internal class CatalogCache(private val dir: File) {
+    private fun body(channel: String) = File(dir, "$channel.json")
+    private fun etag(channel: String) = File(dir, "$channel.etag")
+
+    fun etagOf(channel: String): String? = etag(channel).takeIf { it.exists() && body(channel).exists() }?.readText()?.trim()?.ifBlank { null }
+    fun bodyOf(channel: String): String? = body(channel).takeIf { it.exists() }?.readText()
+
+    fun save(channel: String, text: String, tag: String?) {
+        dir.mkdirs()
+        val tmp = File(dir, "$channel.json.tmp")
+        tmp.writeText(text)
+        tmp.renameTo(body(channel)) || run { body(channel).delete(); tmp.renameTo(body(channel)) }
+        if (tag != null) etag(channel).writeText(tag) else etag(channel).delete()
+    }
+
+    fun clear() { dir.listFiles()?.forEach { it.delete() } }
+}
+
 /**
  * Sincronização de regiões: manifesto assinado → diferenças → download com retomada SÓ no Wi-Fi
  * (pausa e espera o Wi-Fi voltar) → SHA-256 → troca atômica → manifesto gravado por último.
+ *
+ * [channel]: "teste" liga o canal de teste (`?canal=teste`, docs/UPDATES.md §3); null = produção.
+ * [freeSpace]: bytes livres no volume dos pacotes (no app, o `StorageManager`; nos testes, a pasta temporária).
  */
 class PackageSync(
-    private val http: SyncHttp,
+    private val http: SyncTransport,
     private val store: RegionStore,
     private val verifier: ManifestVerifier,
+    cacheDir: File,
+    private val channel: () -> String? = { null },
+    private val freeSpace: () -> Long = { store.freeSpace() },
 ) {
     private val downloader = ResumableDownloader(http)
+    private val cache = CatalogCache(cacheDir)
+
+    /** Query string das chamadas de catálogo: `force` e o canal. */
+    internal fun query(force: Boolean): String {
+        val params = listOfNotNull("force=1".takeIf { force }, channel()?.let { "canal=$it" })
+        return if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
+    }
+
+    /** Esquece o catálogo guardado (ex.: troca de canal). */
+    fun clearCatalogCache() = cache.clear()
 
     suspend fun regions(force: Boolean = false): List<RemoteRegion> {
-        val arr = http.json("GET", "/regions" + if (force) "?force=1" else "").getJSONArray("regions")
+        val arr = http.json("GET", "/regions" + query(force)).getJSONArray("regions")
         return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
             RemoteRegion(it.getString("uf").uppercase(), it.getString("name"), it.getString("version"), it.getLong("size"))
         }
     }
 
     /**
-     * Uma verificação = um pedido (`/catalog`, Worker v6): regiões e app vêm da mesma leitura do Drive, então nunca
-     * se contradizem. Worker antigo (sem `/catalog`) → cai para `/regions` + `/regions/<uf>` + `/app`.
+     * Uma verificação = um pedido (`/catalog`): regiões e app vêm da mesma leitura do Drive, então nunca se
+     * contradizem. Com o catálogo guardado, manda `If-None-Match`: 304 (nada mudou) reaproveita o corpo guardado.
+     * Worker antigo (sem `/catalog`) → cai para `/regions` + `/regions/<uf>` + `/app`.
      */
     suspend fun catalog(force: Boolean = false): Catalog {
-        val q = if (force) "?force=1" else ""
-        val o = try {
-            http.json("GET", "/catalog$q")
+        val ch = channel() ?: "prod"
+        val q = query(force)
+        val text = try {
+            val r = http.text("/catalog$q", cache.etagOf(ch))
+            if (r.notModified) cache.bodyOf(ch) ?: http.text("/catalog$q").body.also { cache.save(ch, it, null) }
+            else r.body.also { cache.save(ch, it, r.etag) }
         } catch (e: HttpStatusException) {
             if (e.status != 404) throw e
             val regions = keepValidRegions(regions(force)) { region(it.uf) }
             val app = runCatching { http.json("GET", "/app$q") }.getOrNull()
             return Catalog(regions, app)
         }
+        return parseCatalog(JSONObject(text))
+    }
+
+    internal fun parseCatalog(o: JSONObject): Catalog {
         val arr = o.getJSONArray("regions")
         // uma região que não confere (assinatura, formato) é ignorada sozinha: não derruba as outras nem o app
         val regions = keepValidRegions((0 until arr.length()).toList()) { i ->
@@ -130,7 +209,7 @@ class PackageSync(
 
     /** `/regions/<uf>`: pacote base e áreas da região numa leitura só. */
     suspend fun region(uf: String, force: Boolean = false): CatalogRegion {
-        val o = http.json("GET", "/regions/${uf.lowercase()}" + if (force) "?force=1" else "")
+        val o = http.json("GET", "/regions/${uf.lowercase()}" + query(force))
         val update = parseRegion(uf, o)
         val m = update.manifest
         return CatalogRegion(RemoteRegion(m.region, m.name, m.version, m.totalSize), update, parseAreas(uf, o))
@@ -174,28 +253,75 @@ class PackageSync(
         }.sortedBy { it.name.lowercase() }
     }
 
+    /** Espaço livre necessário para aplicar [update] agora (0 se não há nada a baixar). */
+    fun requiredSpace(update: RegionUpdate): Long = SpaceRule.required(update.pending, update::transportFor) { f ->
+        val t = update.transportFor(f)
+        val part = if (t != null) store.transportPartialFile(update.manifest, f) else store.partialFile(update.manifest, f)
+        if (part.exists()) part.length() else 0L
+    }
+
+    /** Falta espaço para [update]? Lança [NoSpaceException] com o necessário e o livre. */
+    fun checkSpace(update: RegionUpdate) {
+        val need = requiredSpace(update)
+        if (need == 0L) return
+        val free = freeSpace()
+        if (free < need) throw NoSpaceException(need, free)
+    }
+
     /**
      * Baixa e instala. Primeiro baixa e confere TODOS os arquivos em .partial; só então troca os arquivos
      * (renomeação atômica) e grava o manifesto por último: uma interrupção nunca deixa a região meio trocada.
      * Serve para o pacote base e para uma área (o manifesto diz qual; cada um tem a sua pasta `.partial/`).
+     * Com `transport` gzip, baixa o `.gz` (retomável), confere o SHA dele, descomprime conferindo o SHA final.
+     * Link que sumiu (404, publicação nova) é trocado pelo do catálogo atual se o arquivo ainda for o mesmo.
      */
-    suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit): Int = withContext(Dispatchers.IO) {
+    suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit, maxWifiWaitMs: Long? = null): Int = withContext(Dispatchers.IO) {
+        checkSpace(update)
+        val m = update.manifest
         val total = update.pending.size
-        val staged = update.pending.mapIndexed { i, f ->
-            val link = update.links[f.name] ?: throw IOException("Arquivo ausente no servidor: ${f.name}")
-            val part = store.partialFile(update.manifest, f)
-            downloader.download(link, part, f.size, onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }) { done ->
-                onProgress(SyncProgress.Downloading(f, i + 1, total, done, f.size))
-            }
-            onProgress(SyncProgress.Verifying(f, i + 1, total))
-            if (sha256(part) != f.sha256) {
-                part.delete()
-                throw IOException("Arquivo corrompido: ${f.name} (tente de novo)")
-            }
-            f to part
+        var links = update.links
+        suspend fun fetch(name: String, part: File, size: Long, onBytes: (Long) -> Unit): String = try {
+            downloader.download(links[name] ?: throw IOException("Arquivo ausente no servidor: $name"), part, size,
+                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, maxWifiWaitMs = maxWifiWaitMs, onBytes = onBytes)
+        } catch (e: LinkGoneException) {
+            links = freshLinks(m) ?: throw e
+            downloader.download(links[name] ?: throw e, part, size,
+                onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, maxWifiWaitMs = maxWifiWaitMs, onBytes = onBytes)
         }
-        store.install(update.manifest, update.signature, staged)
+        val staged = update.pending.mapIndexed { i, f ->
+            val out = store.partialFile(m, f)
+            val t = update.transportFor(f)
+            if (t != null && !(out.exists() && out.length() == f.size && sha256(out) == f.sha256)) {
+                val gz = store.transportPartialFile(m, f)
+                val gzSha = fetch(t.name, gz, t.size) { done -> onProgress(SyncProgress.Downloading(f, i + 1, total, done, t.size)) }
+                if (gzSha != t.sha256) { gz.delete(); throw CorruptDownloadException(t.name) }
+                val rawSha = try {
+                    DownloadRules.gunzip(gz, out, f.size) { done -> onProgress(SyncProgress.Decompressing(f, i + 1, total, done, f.size)) }
+                } catch (e: IOException) {
+                    out.delete(); gz.delete()
+                    if (DownloadRules.isNoSpace(e)) throw NoSpaceException(f.size, freeSpace())
+                    throw CorruptDownloadException(f.name)
+                }
+                onProgress(SyncProgress.Verifying(f, i + 1, total))
+                if (rawSha != f.sha256) { out.delete(); gz.delete(); throw CorruptDownloadException(f.name) }
+                gz.delete()
+            } else if (t == null) {
+                val sha = fetch(f.name, out, f.size) { done -> onProgress(SyncProgress.Downloading(f, i + 1, total, done, f.size)) }
+                onProgress(SyncProgress.Verifying(f, i + 1, total))
+                if (sha != f.sha256) { out.delete(); throw CorruptDownloadException(f.name) }
+            }
+            f to out
+        }
+        onProgress(SyncProgress.Installing)
+        store.install(m, update.signature, staged)
         staged.size
+    }
+
+    /** Links atuais do servidor para o MESMO manifesto (mesma versão), ou null se a publicação mudou. */
+    private suspend fun freshLinks(m: RegionManifest): Map<String, String>? {
+        val region = region(m.region, force = true)
+        val update = if (m.area == null) region.update else region.areas.firstOrNull { it.id == m.area }?.update
+        return update?.takeIf { it.manifest.version == m.version && it.manifest.raw.contentEquals(m.raw) }?.links
     }
 
     companion object {

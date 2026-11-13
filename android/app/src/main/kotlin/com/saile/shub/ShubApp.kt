@@ -35,7 +35,7 @@ class AppContainer(app: Application) {
     val sync = SyncManager(
         context = app,
         http = http,
-        packages = PackageSync(http, store, verifier),
+        packages = PackageSync(http, store, verifier, cacheDir = File(app.filesDir, "catalog")),
         store = store,
         offline = offline,
         updater = AppUpdater(http, verifier, config, File(app.filesDir, "updates")),

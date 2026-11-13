@@ -25,19 +25,73 @@ open class HttpStatusException(val status: Int, message: String) : IOException(m
 /** Servidor recusou o pedido (401/403). */
 class DeniedException(status: Int, message: String) : HttpStatusException(status, message)
 
+/** Resposta de texto com o ETag ([notModified] = 304: o corpo guardado continua valendo). */
+data class TextResponse(val code: Int, val body: String, val etag: String?) {
+    val notModified: Boolean get() = code == 304
+}
+
 /**
- * HTTP da sincronização: SOMENTE por Wi-Fi sem cobrança (a conexão é aberta direto na rede Wi-Fi,
+ * Transporte da sincronização: o que o download e o catálogo precisam da rede. [SyncHttp] é a implementação real
+ * (só Wi-Fi sem cobrança); os testes usam um servidor HTTP local.
+ */
+interface SyncTransport {
+    /** Abre conexão. [pathAndQuery] começa com "/". Sem Wi-Fi utilizável: [NoWifiException]. */
+    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0)): HttpURLConnection
+
+    /** Há rede utilizável agora? */
+    fun wifiAvailable(): Boolean
+
+    /** Disponibilidade da rede ao longo do tempo (true = utilizável). */
+    fun observeWifi(): Flow<Boolean>
+}
+
+/** GET de texto com `If-None-Match` opcional; 2xx e 304 voltam, o resto vira [HttpStatusException]. */
+suspend fun SyncTransport.text(pathAndQuery: String, ifNoneMatch: String? = null): TextResponse = withContext(Dispatchers.IO) {
+    val conn = open("GET", pathAndQuery).apply { if (ifNoneMatch != null) setRequestProperty("If-None-Match", ifNoneMatch) }
+    try {
+        val code = conn.responseCode
+        if (code == 304) return@withContext TextResponse(304, "", conn.getHeaderField("ETag") ?: ifNoneMatch)
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw errorFor(code, text)
+        TextResponse(code, text, conn.getHeaderField("ETag"))
+    } finally {
+        conn.disconnect()
+    }
+}
+
+/** GET/POST de JSON com tratamento de erro padronizado. */
+suspend fun SyncTransport.json(method: String, pathAndQuery: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+    val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0))
+    try {
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw errorFor(code, text)
+        runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun errorFor(code: Int, text: String): HttpStatusException {
+    val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
+    return if (code == 401 || code == 403) DeniedException(code, msg) else HttpStatusException(code, msg)
+}
+
+/**
+ * HTTP da sincronização: SOMENTE por Wi-Fi sem cobrança e validado (a conexão é aberta direto na rede Wi-Fi,
  * então nunca cai para o 4G mesmo se o Wi-Fi sumir no meio). Sem ativação nem assinatura do aparelho
  * (fase de testes): a integridade vem do manifesto assinado, conferido pelo app.
  */
-class SyncHttp(context: Context, private val config: ServerConfig) {
+class SyncHttp(context: Context, private val config: ServerConfig) : SyncTransport {
 
     private val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
     /** Rede Wi-Fi utilizável agora, ou null. */
     fun wifiNetwork(): Network? = UnmeteredWifi.network(cm)
 
-    fun observeWifi(): Flow<Boolean> = callbackFlow {
+    override fun wifiAvailable(): Boolean = wifiNetwork() != null
+
+    override fun observeWifi(): Flow<Boolean> = callbackFlow {
         trySend(wifiNetwork() != null)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { trySend(wifiNetwork() != null) }
@@ -48,8 +102,7 @@ class SyncHttp(context: Context, private val config: ServerConfig) {
         awaitClose { runCatching { cm.unregisterNetworkCallback(cb) } }
     }.distinctUntilChanged()
 
-    /** Abre conexão na rede Wi-Fi. [pathAndQuery] começa com "/". */
-    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0)): HttpURLConnection {
+    override fun open(method: String, pathAndQuery: String, body: ByteArray): HttpURLConnection {
         val net = wifiNetwork() ?: throw NoWifiException()
         val conn = net.openConnection(URL(config.baseUrl + pathAndQuery)) as HttpURLConnection
         conn.requestMethod = method
@@ -63,22 +116,5 @@ class SyncHttp(context: Context, private val config: ServerConfig) {
             conn.outputStream.use { it.write(body) }
         }
         return conn
-    }
-
-    /** GET/POST de JSON com tratamento de erro padronizado. */
-    suspend fun json(method: String, pathAndQuery: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-        val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0))
-        try {
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val obj = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
-            when {
-                code in 200..299 -> obj
-                code == 401 || code == 403 -> throw DeniedException(code, obj.optString("error", "Acesso negado"))
-                else -> throw HttpStatusException(code, obj.optString("error", "HTTP $code"))
-            }
-        } finally {
-            conn.disconnect()
-        }
     }
 }

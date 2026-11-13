@@ -64,6 +64,26 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     /** Parcial do download de [f] em `.partial/`: arquivo + início do SHA-256 (outra versão nunca emenda nesta). */
     fun partialFile(m: RegionManifest, f: PackageFile) = File(partialDirFor(m), partialName(f))
 
+    /** Parcial do `.gz` de [f] (transporte comprimido): nome do `.gz` + início do SHA-256 dele. */
+    fun transportPartialFile(m: RegionManifest, f: PackageFile): File {
+        val t = requireNotNull(f.transport) { "${f.name} não tem transporte comprimido" }
+        return File(partialDirFor(m), t.name + "." + t.sha256.take(12))
+    }
+
+    /** Bytes livres no volume dos pacotes (o app usa o `StorageManager`, que também conta o cache liberável). */
+    fun freeSpace(): Long = root.usableSpace
+
+    /** Espaço ocupado no aparelho pelo pacote base da região (sem as áreas). */
+    fun baseSizeOnDisk(uf: String): Long =
+        dir(uf).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    /** Espaço ocupado por uma área instalada (arquivos e parciais). */
+    fun areaSizeOnDisk(uf: String, id: String): Long =
+        areaDir(uf, id).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+
+    /** Espaço total do sHub em pacotes (todas as regiões, áreas e parciais). */
+    fun totalSizeOnDisk(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+
     /** Região ativa no app (a primeira instalada, se nenhuma foi escolhida). */
     var activeRegion: String?
         get() = activePref.get()?.takeIf { installed(it) != null } ?: installedRegions().firstOrNull()
@@ -190,7 +210,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
      * Devolve os bytes liberados.
      */
     fun cleanupPartials(uf: String, pending: Collection<PackageFile> = emptyList(), now: Long = System.currentTimeMillis()): Long {
-        val keep = pending.mapTo(HashSet(), ::partialName)
+        val keep = pending.flatMapTo(HashSet()) { f -> listOfNotNull(partialName(f), f.transport?.let { it.name + "." + it.sha256.take(12) }) }
         var freed = 0L
         fun drop(f: File) = f.walkBottomUp().forEach { if (it.isFile) freed += it.length(); it.delete() }
         val areaDirs = areasDir(uf).listFiles()?.filter { it.isDirectory } ?: emptyList()
