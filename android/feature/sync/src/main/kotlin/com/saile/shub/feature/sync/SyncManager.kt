@@ -4,13 +4,10 @@ import android.content.Context
 import androidx.core.content.ContextCompat
 import android.content.Intent
 import com.saile.shub.core.common.Formats
-import com.saile.shub.data.device.DeniedException
-import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncHttp
 import com.saile.shub.data.packages.AppUpdate
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.CatalogArea
-import com.saile.shub.data.packages.ManifestRejectedException
 import com.saile.shub.data.packages.OfflineData
 import com.saile.shub.data.packages.PackageFile
 import com.saile.shub.data.packages.PackageSync
@@ -330,19 +327,20 @@ class SyncManager(
         }
         job = scope.launch {
             lock.withLock {
-                if (foreground) ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))
+                // Android 12+ pode recusar o serviço em primeiro plano (app em segundo plano; Android 15: cota diária
+                // de dataSync). Sem ele o trabalho continua enquanto o processo vive — nunca derruba o app.
+                if (foreground && runCatching {
+                        ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))
+                    }.isFailure
+                ) {
+                    _state.update { it.copy(detail = "Mantenha o sHub aberto até terminar.") }
+                }
                 val (msg, err) = try {
                     block() to false
                 } catch (e: CancellationException) {
                     cancelMessage to false
-                } catch (e: NoWifiException) {
-                    "Sem Wi-Fi. Atualizações só acontecem no Wi-Fi." to true
-                } catch (e: DeniedException) {
-                    "Servidor recusou o pedido (${e.status}). Tente de novo mais tarde." to true
-                } catch (e: ManifestRejectedException) {
-                    "Dados recusados: assinatura inválida." to true
                 } catch (e: Exception) {
-                    ("Não foi possível concluir: " + (e.message ?: "falha inesperada") + ".") to true
+                    UserMessages.of(e) to true
                 }
                 synchronized(this@SyncManager) {
                     if (jobToken !== token) return@withLock   // substituído por um download: não apaga o estado dele

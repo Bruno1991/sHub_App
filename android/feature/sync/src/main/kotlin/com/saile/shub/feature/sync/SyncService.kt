@@ -38,7 +38,14 @@ class SyncService : Service() {
         val manager = (application as SyncHost).syncManager
         createChannel()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, build(manager.state.value), type)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(manager.state.value), type)
+        } catch (e: RuntimeException) {
+            // Android 12+: ForegroundServiceStartNotAllowedException; Android 15: cota diária de dataSync esgotada.
+            // O trabalho segue no processo do app (SyncManager); o serviço só sai do caminho, sem derrubar o app.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (watcher?.isActive == true) return START_NOT_STICKY
         watcher = scope.launch {
             val nm = getSystemService(NotificationManager::class.java)
