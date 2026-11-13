@@ -567,3 +567,15 @@ def test_canal_de_teste_publica_na_pasta_teste():
     assert publish.channel_root(d, "teste") == teste, "reaproveita a pasta"
     with pytest.raises(ValueError):
         publish.channel_root(d, "beta")
+
+
+def test_gzip_refeito_quando_o_conteudo_muda_mesmo_com_data_antiga(tmp_path):
+    import gzip
+    import os
+    f = tmp_path / "clientes_xx.sqlite"
+    f.write_bytes(b"versao 1" * 100)
+    gz = manifest.gzip_transport(f)
+    f.write_bytes(b"versao 2" * 100)
+    os.utime(f, (1, 1))   # cópia que preserva uma data antiga
+    manifest.gzip_transport(f)
+    assert gzip.decompress(gz.read_bytes()) == f.read_bytes()

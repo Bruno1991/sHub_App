@@ -419,3 +419,18 @@ test("OPTIONS preflight responde 204 com cabeçalhos CORS completos", async () =
   assert.equal(res.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
   assert.ok(res.headers.get("Access-Control-Allow-Headers")?.includes("Range"));
 });
+
+test("transporte com nome diferente de <arquivo>.gz não ganha link", async () => {
+  CONTENT.manRO_12345678 = JSON.stringify({ region: "RO", name: "Rondônia", version: "1", files: [
+    { name: "rede_ro.sqlite", size: 4, sha256: "x", transport: { encoding: "gzip", name: "clientes_ro.json", size: 2, sha256: "y" } }
+  ] });
+  FILES.folderRO_123456.push({ id: "fonteCli_123456", name: "clientes_ro.json", size: "2", mimeType: "application/json" });
+  CONTENT.fonteCli_123456 = "segredo";
+  try {
+    const r = await (await call("/regions/ro")).json();
+    assert.deepEqual(r.links, { "rede_ro.sqlite": "/download/redeRO_1234567" });
+    assert.equal((await call("/download/fonteCli_123456")).status, 404);
+  } finally {
+    CONTENT.manRO_12345678 = MANIFEST;
+  }
+});

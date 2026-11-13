@@ -158,8 +158,8 @@ class PackageSync(
     private val cache = CatalogCache(cacheDir)
 
     /** Query string das chamadas de catálogo: `force` e o canal. */
-    internal fun query(force: Boolean): String {
-        val params = listOfNotNull("force=1".takeIf { force }, channel()?.let { "canal=$it" })
+    internal fun query(force: Boolean, ch: String? = channel()): String {
+        val params = listOfNotNull("force=1".takeIf { force }, ch?.let { "canal=$it" })
         return if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
     }
 
@@ -179,8 +179,9 @@ class PackageSync(
      * Worker antigo (sem `/catalog`) → cai para `/regions` + `/regions/<uf>` + `/app`.
      */
     suspend fun catalog(force: Boolean = false): Catalog {
-        val ch = channel() ?: "prod"
-        val q = query(force)
+        val selected = channel()   // lido uma vez: o corpo guardado e o pedido são sempre do mesmo canal
+        val ch = selected ?: "prod"
+        val q = query(force, selected)
         val text = try {
             val r = http.text("/catalog$q", cache.etagOf(ch))
             if (r.notModified) cache.bodyOf(ch) ?: http.text("/catalog$q").body.also { cache.save(ch, it, null) }

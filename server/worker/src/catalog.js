@@ -33,7 +33,9 @@ let inflight = null; // uma leitura do Drive por vez no isolate
 function declaredNames(bytes) {
   try {
     const m = JSON.parse(new TextDecoder().decode(bytes));
-    const names = (Array.isArray(m?.files) ? m.files : []).flatMap((f) => [f?.name, f?.transport?.name]);
+    // transporte só como <arquivo>.gz (docs/UPDATES.md §1): o índice/manifesto nunca libera outro nome por ele
+    const names = (Array.isArray(m?.files) ? m.files : [])
+      .flatMap((f) => [f?.name, f?.transport?.name === `${f?.name}.gz` ? f.transport.name : null]);
     return new Set(names.filter((n) => typeof n === "string"));
   } catch {
     return null;

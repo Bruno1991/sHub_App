@@ -63,19 +63,23 @@ GZIP_SUFFIXES = (".sqlite",)  # PMTiles já vêm comprimidos por tile: gzip não
 def gzip_transport(p: Path) -> Path:
     """<arquivo>.gz ao lado do arquivo, determinístico (sem nome nem data no cabeçalho): mesma entrada, mesmos bytes.
 
-    Regravado só se faltar ou estiver mais velho que o arquivo. Ver docs/UPDATES.md §1.
+    Refeito quando o conteúdo do arquivo muda: o SHA-256 do cru fica em <arquivo>.gz.src (a data de modificação não
+    serve: uma cópia que preserva a data deixaria o .gz velho no manifesto). Ver docs/UPDATES.md §1.
     """
     import gzip
     import shutil
 
     gz = p.with_name(p.name + ".gz")
-    if gz.exists() and gz.stat().st_mtime >= p.stat().st_mtime:
+    marker = p.with_name(p.name + ".gz.src")
+    raw_sha = sha256(p)
+    if gz.exists() and marker.exists() and marker.read_text().strip() == raw_sha:
         return gz
     part = gz.with_name(gz.name + ".partial")
     with open(p, "rb") as src, open(part, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw,
                                                                          compresslevel=6, mtime=0) as out:
         shutil.copyfileobj(src, out, 8 << 20)
     part.replace(gz)
+    marker.write_text(raw_sha)
     return gz
 
 
