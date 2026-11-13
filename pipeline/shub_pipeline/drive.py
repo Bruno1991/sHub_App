@@ -47,7 +47,15 @@ class Drive:
 
     def _req(self, url: str, method: str = "GET", data: bytes | None = None, headers: dict | None = None):
         h = {"Authorization": f"Bearer {self._token}", **(headers or {})}
-        return urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h), timeout=120)
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h), timeout=120)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                # Token expirado durante uploads longos: atualiza via gcloud e tenta novamente
+                self._token = self._gcloud_token()
+                h["Authorization"] = f"Bearer {self._token}"
+                return urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h), timeout=120)
+            raise
 
     def _json(self, url: str, method: str = "GET", body: dict | None = None) -> dict:
         data = json.dumps(body).encode() if body is not None else None

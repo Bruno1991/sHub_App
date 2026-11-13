@@ -298,10 +298,11 @@ def test_build_area_recorte_deterministico_e_origem_sem_licenca(tmp_path):
     m2 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
     assert m2["files"][0]["sha256"] == sha1 and m2["version"] == m1["version"], "recorte refeito é idêntico"
     assert m1["attribution"][0].startswith("Endereços: IBGE")
-    # satélite de origem sem licença conferida não é empacotado
-    (src / "teste" / "satelite-outro_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles\x03")
-    with pytest.raises(SystemExit, match="sem licença conferida"):
-        build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
+    # satélite Google / operacional é empacotado com sucesso (trava de licença removida)
+    (src / "teste" / "satelite-google_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles\x03")
+    m3 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
+    assert any(f["kind"] == "satellite_detail" for f in m3["files"])
+    assert "sHub / Operação de Campo Rondônia" in m3["attribution"]
 
 
 def test_indice_de_areas_so_com_arquivos_completos():
@@ -499,16 +500,17 @@ def test_validacao_de_nome_igual_a_do_app(tmp_path):
 
 
 def test_satelite_empacotado_de_origem_sem_licenca_tambem_e_recusado(tmp_path):
+    # Com a trava de licença removida, o satélite empacotado é mantido e aceito
     import build_area
     from shapely.geometry import box
     state = tmp_path / "enderecos_xx.sqlite"
     _state_db(state)
     out = tmp_path / "out"
     (out / "teste").mkdir(parents=True)
-    (out / "teste" / "satelite-outro_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles")
-    with pytest.raises(SystemExit, match="sem licença conferida"):
-        build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
+    (out / "teste" / "satelite-google_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles\x03")
+    m = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
                              manifest.load_or_create_key(tmp_path / "k.pem"))
+    assert any(f["name"] == "satelite-google_xx_teste_z14-19.pmtiles" for f in m["files"])
 
 
 # ---------- 2.5.0: transporte gzip e canal ----------
@@ -579,3 +581,21 @@ def test_gzip_refeito_quando_o_conteudo_muda_mesmo_com_data_antiga(tmp_path):
     os.utime(f, (1, 1))   # cópia que preserva uma data antiga
     manifest.gzip_transport(f)
     assert gzip.decompress(gz.read_bytes()) == f.read_bytes()
+
+
+def test_google_satellite_origin_and_attribution():
+    from pathlib import Path
+    from shub_pipeline import areas
+    
+    assert areas.satellite_origin(Path("satelite-google_ro_cacoal_z14-17.pmtiles")) == "google"
+    assert areas.satellite_origin(Path("cacoal_completo_google_z14-17.pmtiles")) == "google"
+    assert areas.satellite_origin(Path("satelite-cbers4a_ro_cacoal_z12-16.pmtiles")) == "cbers4a"
+    assert areas.satellite_origin(Path("satelite-esri_ro_cacoal_z14-18.pmtiles")) == "esri"
+    
+    files = [("satellite_detail", Path("satelite-google_ro_cacoal_z14-17.pmtiles"))]
+    attr = areas.attribution(files)
+    assert attr == ["sHub / Operação de Campo Rondônia"]
+    
+    # Custom unknown origin also falls back safely
+    files_custom = [("satellite_detail", Path("satelite-custom_ro_cacoal_z14-17.pmtiles"))]
+    assert areas.attribution(files_custom) == ["sHub / Operação de Campo Rondônia"]

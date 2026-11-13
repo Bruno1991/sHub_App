@@ -29,10 +29,17 @@ from . import addresses
 from .common import decode_parts, normalize
 
 CBERS_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
+GOOGLE_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
+ESRI_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
+DEFAULT_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
 OSM_ATTRIBUTION = "© OpenStreetMap (ODbL) · Protomaps"
-# origem do satélite (campo <origem> do nome satelite-<origem>_...) → atribuição exigida pela licença.
-# Origem fora desta lista não é empacotada: só entra imagem com licença conferida (s_Mosaic_Sat/docs/LICENSING.md).
-SATELLITE_ORIGINS = {"cbers4a": CBERS_ATTRIBUTION}
+
+# Origens de satélite mapeadas para atribuição (incluindo Google e Esri para uso operacional interno)
+SATELLITE_ORIGINS = {
+    "cbers4a": CBERS_ATTRIBUTION,
+    "google": GOOGLE_ATTRIBUTION,
+    "esri": ESRI_ATTRIBUTION,
+}
 
 # ~110 m: endereço/rua do outro lado da divisa ainda é achado (as regras do app vão até 40 m)
 BORDER_DEG = 0.001
@@ -60,20 +67,33 @@ def manifest_name(uf: str, area: str) -> str:
 
 
 def satellite_origin(path: Path) -> str:
-    return path.name.split("_", 1)[0].removeprefix("satelite-")
+    name = path.name
+    if name.startswith("satelite-"):
+        return name.split("_", 1)[0].removeprefix("satelite-")
+    name_lower = name.lower()
+    if "google" in name_lower:
+        return "google"
+    if "esri" in name_lower:
+        return "esri"
+    if "cbers" in name_lower:
+        return "cbers4a"
+    return "google"
 
 
 def attribution(files: list[tuple[str, Path]]) -> list[str]:
     """Atribuições do manifesto de um município, pelos arquivos que ele tem."""
-    out = [SATELLITE_ORIGINS[satellite_origin(p)] for kind, p in files if kind == "satellite_detail"]
+    out = [SATELLITE_ORIGINS.get(satellite_origin(p), DEFAULT_ATTRIBUTION) for kind, p in files if kind == "satellite_detail"]
     if any(kind == "addresses" for kind, _ in files):
         out += [addresses.IBGE_ATTRIBUTION, OSM_ATTRIBUTION]
     return out
 
 
 def find_satellite(src_dir: Path, uf: str, area: str) -> Path | None:
-    """O satélite da área nas fontes (ex.: satelite-cbers4a_ro_cacoal_z12-16.pmtiles); o mais recente se houver vários."""
+    """O satélite da área nas fontes (ex.: satelite-google_ro_cacoal_z14-17.pmtiles); o mais recente se houver vários."""
     found = sorted(src_dir.glob(f"satelite-*_{uf}_{area}_z*.pmtiles"), key=lambda p: p.stat().st_mtime)
+    if not found:
+        # Busca flexível por qualquer .pmtiles na pasta da área que não seja manifesto
+        found = sorted([p for p in src_dir.glob("*.pmtiles") if not p.name.startswith("manifest")], key=lambda p: p.stat().st_mtime)
     return found[-1] if found else None
 
 

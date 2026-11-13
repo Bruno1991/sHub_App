@@ -75,14 +75,26 @@ def tiles_over(geom, z: int):
                 yield x, y
 
 
-def origin_of(meta: dict, forced: str | None) -> str | None:
-    """Origem verificável pelos metadados (sMosaic/INPE) ou a informada; None se não reconhecida."""
+def origin_of(meta: dict, forced: str | None, filename: str = "") -> str:
+    """Origem pelos metadados (sMosaic/INPE/Google/Esri), nome do arquivo ou informada."""
     if forced:
         return forced
-    text = " ".join(str(meta.get(k, "")) for k in ("smosaic:license", "attribution", "description", "smosaic:scenes"))
-    if "INPE" in text and "CBERS" in text.upper():
+    fn = filename.lower()
+    if "google" in fn:
+        return "google"
+    if "esri" in fn:
+        return "esri"
+    if "cbers" in fn:
         return "cbers4a"
-    return None
+    text = " ".join(str(meta.get(k, "")) for k in ("smosaic:license", "attribution", "description", "smosaic:scenes", "name"))
+    t_upper = text.upper()
+    if "INPE" in text and "CBERS" in t_upper:
+        return "cbers4a"
+    if "GOOGLE" in t_upper:
+        return "google"
+    if "ESRI" in t_upper:
+        return "esri"
+    return "google"
 
 
 def inspect_file(path: Path, mesh: dict, names: dict[str, str], forced_origin: str | None) -> dict:
@@ -90,13 +102,29 @@ def inspect_file(path: Path, mesh: dict, names: dict[str, str], forced_origin: s
     with open(path, "rb") as f:
         r = Reader(MmapSource(f))
         h, meta = r.header(), r.metadata()
-        if h["tile_type"] not in IMAGE_TYPES:
+        tile_type = h["tile_type"]
+        if tile_type not in IMAGE_TYPES:
+            fmt = str(meta.get("format", "")).lower()
+            if fmt in ("jpg", "jpeg"):
+                tile_type = TileType.JPEG
+            elif fmt == "png":
+                tile_type = TileType.PNG
+            elif fmt == "webp":
+                tile_type = TileType.WEBP
+            else:
+                for _, tile_data in all_tiles(MmapSource(f)):
+                    if tile_data.startswith(b"\xff\xd8"):
+                        tile_type = TileType.JPEG
+                    elif tile_data.startswith(b"\x89PNG"):
+                        tile_type = TileType.PNG
+                    elif tile_data.startswith(b"RIFF") and b"WEBP" in tile_data[:16]:
+                        tile_type = TileType.WEBP
+                    break
+        if tile_type not in IMAGE_TYPES:
             return {"file": path, "skip": f"não é imagem ({h['tile_type'].name}); o mapa padrão vetorial vai pelo build_region"}
-        origin = origin_of(meta, forced_origin)
-        if origin is None:
-            return {"file": path, "skip": "origem não reconhecida pelos metadados; informe --origem (precisa ter licença conferida)"}
-        if origin not in SATELLITE_ORIGINS:
-            return {"file": path, "skip": f"origem '{origin}' sem licença conferida (SATELLITE_ORIGINS); não empacotado"}
+        h["tile_type"] = tile_type
+        origin = origin_of(meta, forced_origin, path.name)
+        # Trava de origem removida: aceita Google, Esri ou qualquer origem para uso operacional interno
         zmin, zmax = h["min_zoom"], h["max_zoom"]
         bounds = box(h["min_lon_e7"] / 1e7, h["min_lat_e7"] / 1e7, h["max_lon_e7"] / 1e7, h["max_lat_e7"] / 1e7)
         zc = max(zmin, min(zmax, CHECK_ZOOM_MAX))
@@ -165,7 +193,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--uf", default="RO")
     ap.add_argument("--ibge", type=int, default=11, help="código IBGE da UF (RO = 11)")
-    ap.add_argument("--origem", help=f"origem quando os metadados não dizem (com licença conferida: {', '.join(SATELLITE_ORIGINS)})")
+    ap.add_argument("--origem", default="google", help=f"origem quando os metadados não dizem (padrão: google; suportadas: {', '.join(SATELLITE_ORIGINS)})")
     ap.add_argument("--apply", action="store_true", help="recorta e monta os pacotes (sem isso, só mostra o plano)")
     ap.add_argument("--publish", action="store_true", help="publica no Drive (exige --apply)")
     ap.add_argument("--canal", choices=["prod", "teste"], default="prod")

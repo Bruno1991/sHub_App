@@ -61,7 +61,7 @@ SOURCE_DESCRIPTIONS: list[tuple[str, str]] = [
     (r"^enderecos-cnefe_", "Endereços do Censo 2022 (CNEFE/IBGE) com coordenada. Vira enderecos_<uf>_<município>.sqlite."),
     (r"^setores-ibge_", "Setores censitários 2022 (IBGE): bairro e situação urbana/rural. Vira enderecos_<uf>_<município>.sqlite."),
     (r"^enderecos_[a-z]{2}\.sqlite$", "Banco de endereços da UF inteira (intermediário). É recortado em enderecos_<uf>_<município>.sqlite."),
-    (r"^satelite-cbers4a_", "Mosaico CBERS-4A do INPE (CC BY 4.0) gerado pelo sMosaic. Vai para a pasta do município como .pmtiles."),
+    (r"^satelite-(cbers4a|google|esri|[a-z0-9]+)_", "Mosaico de satélite (CBERS-4A / Google / Esri). Vai para a pasta do município como .pmtiles."),
     (r"\.mbtiles$", "Mosaico de imagens (MBTiles)."),
 ]
 
