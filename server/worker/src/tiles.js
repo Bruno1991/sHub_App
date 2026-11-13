@@ -215,7 +215,7 @@ export function catalogResponse(baseUrl) {
     service: "sHub Tiles Stream",
     format: "pmtiles",
     version: "3",
-    attribution: "Imagens Google Maps (Uso Interno Operacional sHub)",
+    attribution: "sHub / Operação de Campo Rondônia",
     count: list.length,
     tiles: list
   });
@@ -248,3 +248,4 @@ export async function streamTile(env, request, mosaic) {
 
   return new Response(up.body, { status: up.status, headers: out });
 }
+
