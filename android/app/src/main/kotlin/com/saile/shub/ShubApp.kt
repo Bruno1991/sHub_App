@@ -12,6 +12,7 @@ import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.feature.sync.SyncHost
 import com.saile.shub.feature.sync.SyncManager
 import com.saile.shub.feature.sync.SyncPrefs
+import com.saile.shub.feature.sync.UpdateScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +47,9 @@ class AppContainer(app: Application) {
     )
 
     init {
+        // atualização automática: agenda agora e reagenda quando os ajustes mudam
+        UpdateScheduler.schedule(app, syncPrefs.value)
+        sync.onSettingsChanged = { UpdateScheduler.schedule(app, it) }
         scope.launch(Dispatchers.IO) { offline.reload() }   // abre os bancos da região fora da thread principal
         scope.launch(Dispatchers.IO) { LegacyIdentity.cleanup(app) }   // restos da ativação do 2.1.0
     }

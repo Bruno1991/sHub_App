@@ -140,8 +140,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                 }
             }
 
-            item(key = "h-device") { Header("No aparelho") }
             val active = model.activeRegion
+            val installedRegions = listOfNotNull(active?.takeIf { it.installedVersion != null }) + model.otherRegions.filter { it.installedVersion != null }
+            val downloadable = (model.otherRegions + listOfNotNull(active)).filter { it.installedVersion == null }
+            if (installedRegions.isNotEmpty() || model.installedAreas.isNotEmpty()) item(key = "h-device") { Header("No aparelho") }
             if (active != null && active.installedVersion != null) {
                 item(key = "region-${active.uf}") {
                     Row(Icons.Filled.Map, "Dados de ${active.name}", "Versão ${active.installedVersion} · rede, clientes e mapas") {
@@ -155,11 +157,20 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                     TextButton(onClick = { removing = a.id }, enabled = !s.busy) { Text("Remover", color = ShubColors.Danger) }
                 }
             }
-            (model.otherRegions + listOfNotNull(active?.takeIf { it.installedVersion == null })).forEach { r ->
+            installedRegions.filter { it != active }.forEach { r ->
                 item(key = "other-${r.uf}") {
-                    Row(Icons.Filled.Map, "Dados de ${r.name}", if (r.installedVersion == null) "Não instalada · ${Formats.bytes(r.pendingBytes)}" else "Versão ${r.installedVersion}") {
-                        if (r.installedVersion == null) Button(onClick = { manager.installRegion(r.uf) }, enabled = canDownload) { Text("Baixar") }
-                        else OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.busy) { Text("Usar") }
+                    Row(Icons.Filled.Map, "Dados de ${r.name}", "Versão ${r.installedVersion}") {
+                        OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.busy) { Text("Usar") }
+                    }
+                }
+            }
+            if (downloadable.isNotEmpty()) {
+                item(key = "h-regions") { Header("Disponível para baixar") }
+                downloadable.forEach { r ->
+                    item(key = "dl-${r.uf}") {
+                        Row(Icons.Filled.Map, "Dados de ${r.name}", "Rede, clientes e mapas · ${Formats.bytes(r.pendingBytes)}") {
+                            Button(onClick = { manager.installRegion(r.uf) }, enabled = canDownload) { Text("Baixar") }
+                        }
                     }
                 }
             }
@@ -238,15 +249,18 @@ private fun SummaryCard(m: UpdatesModel, s: SyncState, onUpdateAll: () -> Unit, 
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                val noData = m.activeRegion?.installedVersion == null
                 Icon(
                     when {
                         !s.wifi -> Icons.Filled.WifiOff
                         m.hasUpdates -> Icons.Filled.SystemUpdate
+                        noData -> Icons.Filled.CloudDownload
                         else -> Icons.Filled.CheckCircle
                     },
                     contentDescription = null,
                     tint = when {
                         m.hasUpdates -> ShubColors.Warn
+                        noData -> MaterialTheme.colorScheme.primary
                         s.lastCheck != null -> ShubColors.Ok
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },

@@ -127,9 +127,14 @@ class SyncManager(
      * estiver rodando (uma verificação não interrompe um download).
      */
     fun refresh(quiet: Boolean = false) {
-        launchJob(Kind.CHECK, "Verificando atualizações", foreground = false, quiet = quiet) {
+        launchJob(Kind.CHECK, "Verificando atualizações", foreground = false, quiet = quiet) { checkCatalog(force = !quiet) }
+    }
+
+    /** Lê o catálogo (ETag), recalcula as linhas e devolve o resumo para o usuário. */
+    private suspend fun checkCatalog(force: Boolean): String {
+        run {
             val installedActive = store.activeRegion
-            val catalog = packages.catalog(force = !quiet)
+            val catalog = packages.catalog(force = force)
             val rows = catalog.regions.map { (r, update, areas) ->
                 remoteAreas[r.uf.lowercase()] = areas
                 // restos de downloads abandonados; os parciais ainda pendentes ficam para retomar
@@ -143,7 +148,37 @@ class SyncManager(
             val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
             val app = appResult?.getOrNull()
             _state.update { it.copy(regions = rows, appUpdate = app, lastCheck = System.currentTimeMillis()) }
-            UpdateSummary.message(rows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
+            return UpdateSummary.message(rows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
+        }
+    }
+
+    /**
+     * Rodada da atualização automática (WorkManager, docs/UPDATES.md §4): verifica e, com [auto], baixa e instala o
+     * que o usuário já tem (região ativa e municípios baixados) e deixa o APK novo pronto. Não disputa com o usuário:
+     * se outra tarefa estiver rodando, devolve null e fica para a próxima rodada.
+     */
+    suspend fun backgroundUpdate(auto: Boolean): BackgroundOutcome? {
+        synchronized(this) {
+            if (_state.value.busy) return null
+            _state.update { it.copy(busy = true, task = "Atualização automática", progress = null, detail = null, waitingWifi = false) }
+            jobKind = Kind.DOWNLOAD
+            jobToken = null
+        }
+        return try {
+            lock.withLock {
+                checkCatalog(force = false)
+                if (!auto) return@withLock BackgroundOutcome(emptyList(), null)
+                val uf = store.activeRegion
+                val done = if (uf != null && store.installed(uf) != null) applyDataUpdates(uf) else emptyList()
+                val app = _state.value.appUpdate
+                val ready = if (app != null && _state.value.apkReady == null) { fetchApp(app); app } else null
+                BackgroundOutcome(done, ready)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { measureStorage() }
+                _state.update { it.copy(busy = false, task = null, progress = null, detail = null, waitingWifi = false) }
+            }
         }
     }
 

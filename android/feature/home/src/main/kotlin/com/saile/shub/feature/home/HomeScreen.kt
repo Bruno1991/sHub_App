@@ -110,8 +110,7 @@ fun HomeScreen(
                 }
             }
         }
-        Text("Ferramentas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() })
+
 
         val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
         notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
@@ -132,6 +131,10 @@ fun HomeScreen(
             }
         }
 
+        Text(
+            "Ferramentas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+        )
         ToolTile(
             "sGis", "Mapa da rede elétrica e satélite; localize elementos da rede, UC, medidor e cliente, com rota pelo Google Maps.",
             Icons.Filled.Map, ShubColors.Gis, enabled = region?.network != null || region?.basemap != null,
@@ -142,7 +145,7 @@ fun HomeScreen(
             Icons.Filled.CameraAlt, ShubColors.Camera, enabled = true,
         ) { onOpen(Tool.CAMERA) }
 
-        SyncRow(status, onSync)
+        SyncRow(status, hasData = region != null, onSync)
     }
 }
 
@@ -211,7 +214,7 @@ private fun ToolTile(
 }
 
 @Composable
-private fun SyncRow(s: HomeStatus, onSync: () -> Unit) {
+private fun SyncRow(s: HomeStatus, hasData: Boolean, onSync: () -> Unit) {
     Surface(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onSync),
         color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp),
@@ -231,6 +234,7 @@ private fun SyncRow(s: HomeStatus, onSync: () -> Unit) {
                     }
                     s.updatesAvailable -> "Há atualização disponível" to ShubColors.Warn
                     !s.wifi -> "Sem Wi-Fi · trabalhando offline" to MaterialTheme.colorScheme.onSurfaceVariant
+                    !hasData -> "Dados da região disponíveis para baixar" to MaterialTheme.colorScheme.primary
                     s.lastCheck != null -> "Em dia" to MaterialTheme.colorScheme.onSurfaceVariant
                     else -> "Ainda não verificado" to MaterialTheme.colorScheme.onSurfaceVariant
                 }
