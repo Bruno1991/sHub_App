@@ -1,23 +1,23 @@
 # Regiões atendidas pelo sHub: fonte única para o pipeline (build_uf.py, build_region.py).
 #
-# Cada [regiao.<uf>] diz o que existe da UF. Abrir uma UF nova = acrescentar um bloco aqui e rodar
+# Cada [regiao.<uf>] (sigla em minúsculas) diz o que existe da UF; o código IBGE da UF vem da sigla. Abrir uma UF
+# nova = acrescentar um bloco aqui e rodar
 #   .venv\Scripts\python.exe build_uf.py --uf <UF>
 # Publicar no Drive continua exigindo autorização explícita (--publish; CLAUDE.md).
 #
 #   nome       nome da UF (aparece no app)
-#   ibge       código IBGE da UF (2 dígitos)
-#   cobertura  "uf" (a UF inteira) ou lista de municípios (código IBGE de 7 dígitos): define o recorte do mapa
-#              padrão, os limites e o centro do pacote base e o banco de endereços intermediário
+#   cobertura  obrigatória: "uf" (a UF inteira) ou lista de municípios (código IBGE de 7 dígitos). Define o recorte
+#              do mapa padrão, os limites e a câmera do pacote base e o banco de endereços intermediário
 #   areas      municípios com pacote próprio (endereços e, se houver fonte, satélite) — build_area.py
 #
-# Rede elétrica e clientes entram no pacote base só se as fontes existirem em .data/sources/<uf>/ (layout.py);
-# sem elas, o pacote base leva municípios + mapa padrão (o app trata os dois como opcionais).
+# Chave desconhecida é recusada (erro de digitação não vira "a UF inteira"). Rede elétrica e clientes entram no
+# pacote base só se as fontes existirem em .data/sources/<uf>/ (layout.py); sem elas, o pacote base leva municípios
+# + mapa padrão (o app trata os dois como opcionais).
 #
 # Fase de laboratório (docs/PLAN.md): RO completo; MT só os municípios da divisa pedidos pelo usuário (13/11/2026).
 
 [regiao.ro]
 nome = "Rondônia"
-ibge = 11
 cobertura = "uf"
 areas = [
   "1100205",  # Porto Velho
@@ -29,7 +29,6 @@ areas = [
 
 [regiao.mt]
 nome = "Mato Grosso"
-ibge = 51
 cobertura = [
   "5103304",  # Comodoro
   "5107578",  # Rondolândia

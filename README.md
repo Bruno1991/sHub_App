@@ -40,8 +40,8 @@ Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções: [docs/FEATU
 # app (debug) — JDK 17
 cd android && ./gradlew test lint :app:assembleDebug
 
-# pacote da região RO (gera, assina e publica no Drive)
-cd pipeline && python build_region.py --uf RO --ibge 11 --name "Rondônia" --publish
+# tudo da UF RO (pacote base + municípios do config/regioes.toml; gera, assina e publica no Drive)
+cd pipeline && python build_uf.py --uf RO --publish
 
 # Worker: testes + deploy;  o que está publicado
 python tools/shub.py deploy

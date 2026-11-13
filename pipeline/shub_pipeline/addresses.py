@@ -39,6 +39,7 @@ _GEOFTP = "https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territori
 URBAN_SIT = {"1", "2", "3"}       # CD_SIT: urbana de alta/baixa densidade, núcleo urbano
 GOOD_COORD = {"1", "2", "3"}      # NV_GEO_COORD: original, ajustada (apartamentos), estimada pelo questionário
 CELL_DEG = 0.00022                # ~25 m: um ponto por logradouro em cada célula
+ZONE_MARGIN_DEG = 0.01            # ~1 km além da cobertura no banco intermediário (o recorte por município usa 110 m)
 
 _PARTICLES = {"de", "da", "do", "das", "dos", "e", "a", "o", "em", "na", "no"}
 _UPPER = {"br", "ac", "al", "am", "ap", "ba", "ce", "df", "es", "go", "ma", "mg", "ms", "mt", "pa", "pb", "pe", "pi",
@@ -47,21 +48,6 @@ _ROMAN = re.compile(r"^(?=[ivxl]+$)l?x{0,3}(ix|iv|v?i{0,3})$")
 
 
 # ---------- ruas do mapa padrão ----------
-
-def tile_range(bounds: tuple[float, float, float, float], z: int) -> Iterator[tuple[int, int]]:
-    """Tiles XYZ que cobrem bounds (oeste, sul, leste, norte)."""
-    def xy(lon: float, lat: float) -> tuple[int, int]:
-        n = 2 ** z
-        x = int((lon + 180) / 360 * n)
-        y = int((1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n)
-        return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
-    w, s, e, n_ = bounds
-    x0, y0 = xy(w, n_)
-    x1, y1 = xy(e, s)
-    for x in range(x0, x1 + 1):
-        for y in range(y0, y1 + 1):
-            yield x, y
-
 
 def tile_to_lonlat(z: int, x: int, y: int, px: float, py: float, extent: int) -> tuple[float, float]:
     """Coordenada interna do MVT (origem no canto superior esquerdo) → lon/lat."""
@@ -80,50 +66,62 @@ def road_label(props: dict) -> str:
     return ref.split(";")[0].strip() if ref else ""
 
 
-def roads_from_pmtiles(path: Path, bounds: tuple[float, float, float, float], z: int = ROAD_ZOOM) -> Iterator[tuple[str, list[list[tuple[float, float]]]]]:
-    """(nome, partes) de cada rua com nome ou código nos tiles do zoom z dentro de bounds."""
-    import mapbox_vector_tile as mvt
-    from pmtiles.reader import MmapSource, Reader
+def tile_bounds(z: int, x: int, y: int) -> tuple[float, float, float, float]:
+    """(oeste, sul, leste, norte) de um tile XYZ."""
+    w, n = tile_to_lonlat(z, x, y, 0, 0, 1)
+    e, s = tile_to_lonlat(z, x, y, 1, 1, 1)
+    return w, s, e, n
 
+
+def road_tiles(path: Path, zone, z: int = ROAD_ZOOM) -> list[tuple[int, int, bytes]]:
+    """(x, y, bytes) dos tiles do zoom z que existem no arquivo e tocam a zona (polígono lon/lat), em ordem de tileid.
+    O diretório é lido uma vez só: o Reader.get do pmtiles relê o diretório a cada chamada e, num mapa padrão
+    recortado pelo polígono da cobertura, a maior parte do retângulo não tem tile (MT: de 128 s para ~2 s)."""
+    from pmtiles.reader import MmapSource, all_tiles
+    from shapely.geometry import box
+    from shapely.prepared import prep
+
+    touches = prep(zone).intersects
     with open(path, "rb") as f:
-        reader = Reader(MmapSource(f))
-        for x, y in tile_range(bounds, z):
-            data = reader.get(z, x, y)
-            if not data:
+        return [(x, y, data) for (tz, x, y), data in all_tiles(MmapSource(f))
+                if tz == z and touches(box(*tile_bounds(z, x, y)))]
+
+
+def roads_of_tiles(args: tuple[int, list[tuple[int, int, bytes]]]) -> list[tuple[str, list[list[tuple[float, float]]]]]:
+    """(nome, partes) de cada rua com nome ou código nos tiles dados; roda num processo à parte."""
+    import mapbox_vector_tile as mvt
+
+    z, tiles = args
+    out = []
+    for x, y, data in tiles:
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        layer = mvt.decode(data, default_options={"y_coord_down": True}).get("roads")
+        if not layer:
+            continue
+        extent = layer.get("extent", 4096)
+        for feat in layer["features"]:
+            p = feat["properties"]
+            label = road_label(p)
+            if not label or p.get("kind") not in ROAD_KINDS:
                 continue
-            if data[:2] == b"\x1f\x8b":
-                data = gzip.decompress(data)
-            layer = mvt.decode(data, default_options={"y_coord_down": True}).get("roads")
-            if not layer:
-                continue
-            extent = layer.get("extent", 4096)
-            for feat in layer["features"]:
-                p = feat["properties"]
-                label = road_label(p)
-                if not label or p.get("kind") not in ROAD_KINDS:
-                    continue
-                g = feat["geometry"]
-                lines = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"] if g["type"] == "MultiLineString" else []
-                parts = [[tile_to_lonlat(z, x, y, px, py, extent) for px, py in line] for line in lines if len(line) >= 2]
-                if parts:
-                    yield label, parts
+            g = feat["geometry"]
+            lines = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"] if g["type"] == "MultiLineString" else []
+            parts = [[tile_to_lonlat(z, x, y, px, py, extent) for px, py in line] for line in lines if len(line) >= 2]
+            if parts:
+                out.append((label, parts))
+    return out
 
 
-def _roads_chunk(args: tuple[str, tuple[float, float, float, float], int]) -> list[tuple[str, list[list[tuple[float, float]]]]]:
-    path, bounds, z = args
-    return list(roads_from_pmtiles(Path(path), bounds, z))
-
-
-def roads_parallel(path: Path, bounds: tuple[float, float, float, float], z: int = ROAD_ZOOM, workers: int = 8):
-    """roads_from_pmtiles em faixas de longitude processadas em paralelo (estado inteiro em poucos minutos)."""
+def roads_in_zone(path: Path, zone, z: int = ROAD_ZOOM, workers: int = 8):
+    """Ruas dos tiles que tocam a zona, em ordem de tileid e sem repetir tile; decodificadas em paralelo, em fatias
+    contíguas da lista (o resultado não depende de quantos processos rodam)."""
     from concurrent.futures import ProcessPoolExecutor
-    w, s, e, n = bounds
-    k = max(1, workers * 4)
-    step = (e - w) / k
-    # tiles da divisa entre faixas podem vir duas vezes: trechos repetidos não atrapalham a busca
-    chunks = [(str(path), (w + i * step, s, min(e, w + (i + 1) * step - 1e-9), n), z) for i in range(k)]
+
+    tiles = road_tiles(path, zone, z)
+    size = max(1, -(-len(tiles) // (workers * 4)))
     with ProcessPoolExecutor(max_workers=workers) as ex:
-        for part in ex.map(_roads_chunk, chunks):
+        for part in ex.map(roads_of_tiles, [(z, tiles[i:i + size]) for i in range(0, len(tiles), size)]):
             yield from part
 
 
@@ -137,6 +135,7 @@ def ibge_sources(uf: str, uf_code: int, src: Path) -> dict[str, Path]:
         "cnefe": (src / f"enderecos-cnefe_{uf}.zip", f"{_FTP}/{uf_code}_{U}.zip"),
         "setores": (src / f"setores-ibge_{uf}.gpkg", f"{_GEOFTP}/setores/gpkg/UF/{U}/{U}_setores_CD2022.gpkg"),
     }
+    src.mkdir(parents=True, exist_ok=True)
     for path, url in files.values():
         if not path.exists():
             tmp = path.with_suffix(path.suffix + ".partial")
@@ -177,8 +176,11 @@ class CnefeRow:
     lat: float
 
 
-def read_cnefe(zip_path: Path) -> list[CnefeRow]:
-    """Endereços do CNEFE com coordenada boa (NV_GEO_COORD 1–3). O arquivo é ASCII; latin-1 por segurança."""
+def read_cnefe(zip_path: Path, bbox: tuple[float, float, float, float] | None = None) -> list[CnefeRow]:
+    """Endereços do CNEFE com coordenada boa (NV_GEO_COORD 1–3); com bbox (oeste, sul, leste, norte), só os de dentro,
+    testados antes de montar a linha (MT: 2 milhões lidos para ~14 mil na cobertura). O arquivo é ASCII; latin-1 por
+    segurança."""
+    w, s, e, n = bbox or (-180.0, -90.0, 180.0, 90.0)
     rows: list[CnefeRow] = []
     with zipfile.ZipFile(zip_path) as z:
         name = next(n for n in z.namelist() if n.lower().endswith(".csv"))
@@ -186,12 +188,14 @@ def read_cnefe(zip_path: Path) -> list[CnefeRow]:
             for r in csv.DictReader(io.TextIOWrapper(raw, encoding="latin-1", newline=""), delimiter=";"):
                 if r.get("NV_GEO_COORD") not in GOOD_COORD:
                     continue
-                full = " ".join(x.strip() for x in (r.get("NOM_TIPO_SEGLOGR"), r.get("NOM_TITULO_SEGLOGR"), r.get("NOM_SEGLOGR")) if x and x.strip())
-                if not full:
-                    continue
                 try:
                     lat, lon = float(r["LATITUDE"]), float(r["LONGITUDE"])
                 except (TypeError, ValueError):
+                    continue
+                if not (w <= lon <= e and s <= lat <= n):
+                    continue
+                full = " ".join(x.strip() for x in (r.get("NOM_TIPO_SEGLOGR"), r.get("NOM_TITULO_SEGLOGR"), r.get("NOM_SEGLOGR")) if x and x.strip())
+                if not full:
                     continue
                 rows.append(CnefeRow(full, (r.get("DSC_LOCALIDADE") or "").strip(), lon, lat))
     return rows
@@ -237,15 +241,18 @@ def _polygon_parts(g) -> list[list[tuple[float, float]]]:
     return parts
 
 
-def areas_from_ibge(setores: Path, cnefe: list[CnefeRow]) -> list[tuple[str | None, bool, list[list[tuple[float, float]]]]]:
+def areas_from_ibge(setores: Path, cnefe: list[CnefeRow], clip=None) -> list[tuple[str | None, bool, list[list[tuple[float, float]]]]]:
     """(bairro, urbano, partes) de cada setor. Setor urbano sem NM_BAIRRO recebe a localidade mais comum entre os
-    endereços do CNEFE dentro dele (no CNEFE urbano a localidade é o bairro)."""
+    endereços do CNEFE dentro dele (no CNEFE urbano a localidade é o bairro). Com clip (polígono lon/lat), só os
+    setores que o tocam, descartados logo depois de lidos, antes da votação do bairro e da simplificação."""
     import numpy as np
     import shapely
+    from shapely.prepared import prep
     from shapely.strtree import STRtree
 
+    inside = prep(clip).intersects if clip is not None else (lambda g: True)
     feats = [(str(p["CD_SIT"]) in URBAN_SIT, (p["NM_BAIRRO"] or "").strip() or None, g)
-             for p, g in gpkg_features(setores, ["CD_SIT", "NM_BAIRRO"])]
+             for p, g in gpkg_features(setores, ["CD_SIT", "NM_BAIRRO"]) if inside(g)]
     known = {normalize(b): b for _, b, _ in feats if b}
     missing = [i for i, (urbano, bairro, _) in enumerate(feats) if urbano and not bairro]
     fill: dict[int, str] = {}
@@ -315,3 +322,21 @@ def build(out: Path,
     finish_db(db)
     tmp.replace(out)
     return counts
+
+
+def build_from_sources(out: Path, padrao: Path, sources: dict[str, Path], zone,
+                       meta: dict[str, str] | None = None) -> dict[str, int]:
+    """Banco de endereços de uma zona (polígono lon/lat) a partir das fontes: ruas do mapa padrão, endereços do CNEFE
+    e setores do IBGE, os três limitados pela mesma zona. As ruas vêm dos tiles que tocam a zona; o recorte por
+    município (areas.split_addresses) filtra de novo pela geometria."""
+    import shapely
+
+    roads = list(roads_in_zone(padrao, zone))
+    known: dict[str, str] = {}
+    for name, _ in roads:
+        known.setdefault(normalize(name), name)
+    cnefe = read_cnefe(sources["cnefe"], zone.bounds)
+    inside = shapely.contains_xy(zone, [r.lon for r in cnefe], [r.lat for r in cnefe])
+    cnefe = [r for r, ok in zip(cnefe, inside) if ok]
+    return build(out, roads, areas_from_ibge(sources["setores"], cnefe, clip=zone),
+                 points_from_cnefe(cnefe, known), meta=meta)

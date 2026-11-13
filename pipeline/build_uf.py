@@ -43,7 +43,11 @@ def main() -> int:
     ap.add_argument("--refazer-padrao", action="store_true", help="recorta de novo o mapa padrão (build_region.py)")
     a = ap.parse_args()
     region = regions.get(a.uf)
-    for cmd in commands(region, a.publish, a.canal, a.so, ["--refazer-padrao"] if a.refazer_padrao else []):
+    cmds = commands(region, a.publish, a.canal, a.so, ["--refazer-padrao"] if a.refazer_padrao else [])
+    if not cmds:   # só acontece com --so areas numa UF sem areas
+        print(f"{region.uf.upper()} não tem areas no config/regioes.toml: nada a gerar", file=sys.stderr)
+        return 1
+    for cmd in cmds:
         print("$", " ".join(Path(c).name if i < 2 else c for i, c in enumerate(cmd)), flush=True)
         if subprocess.run(cmd, cwd=HERE).returncode:
             return 1

@@ -89,6 +89,11 @@ def source_path(src: Path, uf: str, kind: str) -> Path:
     return src / std.format(uf=uf)
 
 
+def delivered_name(uf: str, kind: str) -> str:
+    """Nome do arquivo entregue ao app de um tipo do pacote base (par do source_path)."""
+    return DELIVERED[kind][0].format(uf=uf)
+
+
 def legacy_renames(uf: str) -> dict[str, str]:
     """Nome antigo → nome padrão das fontes (para reorganizar pastas existentes)."""
     return {old.format(uf=uf): std.format(uf=uf) for std, olds in SOURCES.values() for old in olds}
@@ -148,8 +153,8 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "",
         "## Como publicar",
         "",
-        "- Dados de uma UF: `pipeline/build_region.py --uf <UF> --ibge <código> --name \"<Nome>\" --publish` (envia só o que",
-        "  mudou e o manifesto por último; os celulares veem a versão nova na próxima verificação no Wi-Fi).",
+        "- Dados de uma UF: `pipeline/build_uf.py --uf <UF> --publish` (pacote base e municípios do `config/regioes.toml`;",
+        "  envia só o que mudou e o manifesto por último; os celulares veem a versão nova na próxima verificação no Wi-Fi).",
         "- Municípios: `pipeline/build_area.py --uf <UF> --ibge <código da UF> --areas <códigos IBGE> --publish`.",
         "- App: `tools/shub.py publish-app <apk>`.",
         "",

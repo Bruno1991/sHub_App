@@ -4,28 +4,23 @@ Tabelas:  municipality(id, code, name, geom)  +  municipality_rtree(id, min_lon,
 """
 from __future__ import annotations
 
-import gzip
-import json
-import urllib.request
 from pathlib import Path
 
 from shapely.geometry import MultiPolygon, Polygon, shape
 
-from .common import encode_parts, finish_db, new_db
-
-UA = {"User-Agent": "sHub-pipeline/2.0"}
-
-
-def _get(url: str):
-    raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120).read()
-    return json.loads(gzip.decompress(raw) if raw[:2] == bytes([0x1F, 0x8B]) else raw)
+from .common import encode_parts, finish_db, get_json, new_db
 
 
 def fetch(ibge_state: int) -> tuple[dict, dict[str, str]]:
-    mesh = _get(f"https://servicodados.ibge.gov.br/api/v3/malhas/estados/{ibge_state}"
-                f"?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria")
-    names = {str(m["id"]): m["nome"] for m in _get(f"https://servicodados.ibge.gov.br/api/v1/localidades/estados/{ibge_state}/municipios")}
+    mesh = get_json(f"https://servicodados.ibge.gov.br/api/v3/malhas/estados/{ibge_state}"
+                    f"?formato=application/vnd.geo%2Bjson&intrarregiao=municipio&qualidade=intermediaria")
+    names = {str(m["id"]): m["nome"] for m in get_json(f"https://servicodados.ibge.gov.br/api/v1/localidades/estados/{ibge_state}/municipios")}
     return mesh, names
+
+
+def geoms_by_code(mesh: dict) -> dict:
+    """Malha do IBGE → {código IBGE de 7 dígitos: geometria shapely (lon/lat)}."""
+    return {str(f["properties"].get("codarea")): shape(f["geometry"]) for f in mesh["features"]}
 
 
 def build(mesh: dict, names: dict[str, str], out: Path, log=print) -> dict:

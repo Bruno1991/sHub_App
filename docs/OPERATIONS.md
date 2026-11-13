@@ -38,7 +38,10 @@ cd pipeline
 ```
 
 Rede, clientes e satélite da região são opcionais: sem a fonte, o arquivo fica fora do pacote (o app trata os três
-como opcionais) ou, se já foi gerado antes, é mantido. Uma UF só com municípios + mapa padrão é válida (ex.: MT).
+como opcionais) ou, se já foi gerado antes, é mantido (publicar sem ele o apagaria dos celulares). Para tirar um deles
+do pacote de propósito: `--remover network clients satellite` (os celulares apagam o arquivo na próxima atualização).
+Uma UF só com municípios + mapa padrão é válida (ex.: MT).
+`--ibge`/`--name` continuam aceitos, mas precisam bater com o `config/regioes.toml` (a configuração é a fonte única).
 
 A publicação envia só arquivos com MD5 diferente e o manifesto **por último**. Os aparelhos veem a nova versão
 na próxima verificação no Wi-Fi (o catálogo do Worker tem cache de 60 s na memória e 5 min no KV; "Verificar atualizações" no app força a
@@ -95,7 +98,7 @@ Os arquivos processados vão para `.data/entrada/processados/<data-hora>/`.
 ```bash
 cd pipeline
 # 1) banco de endereços da UF inteira (intermediário em .data/work/<uf>/), junto com o pacote base:
-.venv/Scripts/python build_region.py --uf RO --ibge 11 --name "Rondônia"
+.venv/Scripts/python build_region.py --uf RO
 # 2) satélite de cada município (sMosaic, ver s_Mosaic_Sat/docs/discovery/CACOAL_CBERS4A.md) em
 #    .data/sources/<uf>/areas/<slug>/satelite-cbers4a_<uf>_<slug>_z12-16.pmtiles
 # 3) recorta os endereços, junta o satélite, assina e publica (códigos IBGE dos municípios):
@@ -150,16 +153,19 @@ são usadas no sHub (decisão de 12/11/2026); o MBTiles do Google que estava em 
 
 ### 1.3 Abrir uma UF nova (crescimento por configuração)
 
-`config/regioes.toml` é a fonte única das regiões: nome, código IBGE, **cobertura** (`"uf"` ou lista de municípios)
-e **áreas** (municípios com pacote próprio). Abrir uma UF = acrescentar um bloco `[regiao.<uf>]` e rodar
+`config/regioes.toml` é a fonte única das regiões: nome, **cobertura** (obrigatória: `"uf"` ou lista de municípios)
+e **áreas** (municípios com pacote próprio); o código IBGE da UF vem da sigla do bloco, e chave desconhecida é
+recusada (um erro de digitação nunca vira "a UF inteira"). Abrir uma UF = acrescentar um bloco `[regiao.<uf>]` e rodar
 `build_uf.py --uf <UF>`; nenhum código muda por UF. O comando obtém sozinho o que falta:
 
 - malha de municípios, CNEFE e setores do IBGE (`municipios_<uf>.sqlite` e o banco de endereços intermediário, só
   dentro da cobertura);
 - `padrao_<uf>.pmtiles`: recorte do build diário do Protomaps (basemap v4, o esquema do `MapStyle` do app) pelo
   polígono da cobertura com ~5 km de margem, até z15, com a ferramenta oficial `pmtiles` (go-pmtiles), que lê só os
-  tiles da área por HTTP range (MT, Comodoro + Rondolândia: 8,7 MB em ~30 s). `--refazer-padrao` recorta de novo do
-  build mais recente; o build usado fica na descrição do arquivo;
+  tiles da área por HTTP range (MT, Comodoro + Rondolândia: 8,7 MB em ~30 s). A cobertura fica gravada no arquivo
+  (`shub:cobertura`): mudou a cobertura no TOML, o recorte é refeito sozinho; `--refazer-padrao` recorta de novo do
+  build mais recente; o build usado fica na descrição do arquivo. É o 2º passo do `build_region`: sem ferramenta ou
+  sem rede, ele para em segundos e nada é assinado (um manifesto sem mapa padrão o apagaria dos celulares);
 - os pacotes das áreas (`build_area.py`), depois do pacote base.
 
 Ferramenta `pmtiles` (fora do git, em `.data/bin/pmtiles.exe`, ou no PATH). Instalada em 13/11/2026: go-pmtiles

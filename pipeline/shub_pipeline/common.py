@@ -10,16 +10,26 @@ O app aplica a mesma normalização na consulta (`TextNormalizer.kt`).
 """
 from __future__ import annotations
 
+import gzip
+import json
 import re
 import sqlite3
 import struct
 import unicodedata
+import urllib.request
 from pathlib import Path
 
 SCHEMA_VERSION = 1
 DATA_ROOT = Path(__file__).resolve().parents[2] / ".data"   # sources/, work/, packages/ (fora do git)
 WORK = DATA_ROOT / "work"                                      # intermediários (ex.: enderecos_<uf>.sqlite)
 E6 = 1_000_000
+UA = {"User-Agent": "sHub-pipeline/2.0"}
+
+
+def get_json(url: str, timeout: int = 120):
+    """GET de JSON com o User-Agent do pipeline; aceita gzip mesmo sem pedir (a API do IBGE manda assim)."""
+    raw = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout).read()
+    return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
 
 
 def normalize(text: str | None) -> str:
