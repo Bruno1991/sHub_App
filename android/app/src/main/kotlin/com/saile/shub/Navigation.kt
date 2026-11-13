@@ -23,15 +23,19 @@ import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.camera.OfflinePlace
 import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
+import com.saile.shub.feature.home.AppSettingsInfo
+import com.saile.shub.feature.home.AppSettingsScreen
 import com.saile.shub.feature.home.HomeScreen
 import com.saile.shub.feature.home.HomeStatus
 import com.saile.shub.feature.home.Tool
 import com.saile.shub.feature.sync.SyncScreen
 import com.saile.shub.feature.sync.UpdateSummary
+import com.saile.shub.feature.sync.UpdatesModel
 
 sealed interface Screen {
     data object Home : Screen
     data object Sync : Screen
+    data object Settings : Screen
     data class Gis(val focus: GisFocus? = null) : Screen
     data object Camera : Screen
 }
@@ -51,6 +55,7 @@ fun ShubNavHost(container: AppContainer) {
 
     val region by container.offline.active.collectAsStateWithLifecycle()
     val sync by container.sync.state.collectAsStateWithLifecycle()
+    val syncSettings by container.sync.settings.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
     // o aviso e o botão "Baixar atualização" da Home tratam só da região ativa (e do app): uma regra, um lugar
     val activeRow = UpdateSummary.activeRow(sync.regions, region?.uf)
@@ -79,18 +84,37 @@ fun ShubNavHost(container: AppContainer) {
                         )
                     },
                     onSync = { nav.push(Screen.Sync) },
-                    onCheck = { container.sync.refresh() },
+                    onSettings = { nav.push(Screen.Settings) },
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
-                        // dados da região ativa e municípios baixados primeiro; o app depois
-                        when {
-                            activeData != null -> container.sync.installUpdates(activeData.uf)
-                            sync.appUpdate != null -> container.sync.downloadApp()
-                        }
+                        // dados da região ativa e municípios baixados e, na mesma tarefa, o app
+                        container.sync.updateAll(activeData?.uf)
                         nav.push(Screen.Sync)
                     },
                 )
-                Screen.Sync -> SyncScreen(container.sync, version) { nav.pop() }
+                Screen.Sync -> SyncScreen(container.sync, version, activeUf = region?.uf) { nav.pop() }
+                Screen.Settings -> {
+                    val model = UpdatesModel.from(sync, region?.uf, version)
+                    AppSettingsScreen(
+                        info = AppSettingsInfo(
+                            appVersion = version,
+                            regionName = region?.manifest?.name,
+                            dataVersion = region?.manifest?.version,
+                            updatesStatus = if (sync.busy) (sync.task ?: "Trabalhando…") else model.headline,
+                            updatesAvailable = model.hasUpdates,
+                            storageUsed = sync.storageUsed,
+                            storageFree = sync.storageFree,
+                            attribution = region?.manifest?.attribution.orEmpty() +
+                                region?.areas.orEmpty().flatMap { it.manifest.attribution }.distinct(),
+                            testerMode = syncSettings.testerMode,
+                            testChannel = syncSettings.testChannel,
+                        ),
+                        onBack = { nav.pop() },
+                        onOpenUpdates = { nav.push(Screen.Sync) },
+                        onTesterMode = { on -> container.sync.updateSettings { it.copy(testerMode = on) } },
+                        onTestChannel = { on -> container.sync.updateSettings { it.copy(testChannel = on) } },
+                    )
+                }
                 is Screen.Gis -> {
                     val r = region
                     val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {

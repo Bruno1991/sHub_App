@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +73,9 @@ data class SyncState(
     val lastCheck: Long? = null,
     val message: String? = null,
     val isError: Boolean = false,
+    /** Espaço ocupado pelos dados do sHub e livre no aparelho (bytes); null = ainda não medido. */
+    val storageUsed: Long? = null,
+    val storageFree: Long? = null,
 )
 
 /**
@@ -86,9 +90,16 @@ class SyncManager(
     private val offline: OfflineData,
     private val updater: AppUpdater,
     private val scope: CoroutineScope,
+    private val prefs: SyncPrefs,
 ) {
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    /** Ajustes de atualização (automática, só carregando, modo de testes e canal). */
+    val settings: StateFlow<SyncSettings> = prefs.state
+
+    /** Chamado quando os ajustes mudam (o :app reagenda o trabalho em segundo plano). */
+    var onSettingsChanged: (SyncSettings) -> Unit = {}
 
     private val lock = Mutex()
     private var job: Job? = null
@@ -187,9 +198,21 @@ class SyncManager(
      */
     fun installUpdates(uf: String) {
         launchJob(Kind.DOWNLOAD, "Baixando atualizações de ${uf.uppercase()}", foreground = true) {
-            val region = packages.region(uf, force = true)
-            remoteAreas[uf.lowercase()] = region.areas
-            val done = mutableListOf<String>()
+            val done = applyDataUpdates(uf)
+            if (done.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${done.joinToString()}."
+        }
+    }
+
+    /**
+     * Base da região (se instalada e com algo a fazer) e cada município BAIXADO com versão nova ou arquivo faltando.
+     * Os bancos são reabertos e as linhas recalculadas mesmo se um município falhar no meio (o que já foi instalado
+     * passa a valer na hora).
+     */
+    private suspend fun applyDataUpdates(uf: String): List<String> {
+        val region = packages.region(uf, force = true)
+        remoteAreas[uf.lowercase()] = region.areas
+        val done = mutableListOf<String>()
+        try {
             if (store.installed(uf) != null && !region.update.isUpToDate) {
                 packages.apply(region.update, fileProgress(region.update.pending))
                 done += "${region.update.manifest.name} ${region.update.manifest.version}"
@@ -199,11 +222,14 @@ class SyncManager(
                 applyArea(a)
                 done += "${a.name} ${a.version}"
             }
-            offline.reload()
-            updateRow(uf)
-            updateAreaRows(uf)
-            if (done.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${done.joinToString()}."
+        } finally {
+            withContext(NonCancellable) {
+                offline.reload()
+                updateRow(uf)
+                updateAreaRows(uf)
+            }
         }
+        return done
     }
 
     private suspend fun applyArea(area: CatalogArea): String {
@@ -239,6 +265,42 @@ class SyncManager(
         _state.update { s -> s.copy(regions = s.regions.map { if (it.uf.equals(uf, true)) it.copy(areas = rows) else it }) }
     }
 
+    /**
+     * Muda os ajustes. Trocar de canal (produção ↔ teste) esquece o catálogo guardado e verifica de novo; os dados
+     * instalados continuam (o app nunca volta versão).
+     */
+    fun updateSettings(change: (SyncSettings) -> SyncSettings) {
+        val before = prefs.value
+        val after = prefs.update(change)
+        if (before.channel != after.channel) {
+            packages.clearCatalogCache()
+            _state.update { it.copy(regions = emptyList(), appUpdate = null, apkReady = null, lastCheck = null) }
+            refresh()
+        }
+        onSettingsChanged(after)
+    }
+
+    /**
+     * "Atualizar tudo": dados da região [uf] (base e municípios baixados) e, depois, o APK novo — uma tarefa só, para
+     * não esbarrar em "outra tarefa em andamento". O APK fica pronto para instalar (o Android exige o toque).
+     */
+    fun updateAll(uf: String?) {
+        launchJob(Kind.DOWNLOAD, "Atualizando tudo", foreground = true) {
+            val done = if (uf != null) applyDataUpdates(uf) else emptyList()
+            val app = _state.value.appUpdate
+            val apkMsg = if (app != null && _state.value.apkReady == null) { fetchApp(app); "app ${app.manifest.versionName} pronto para instalar" } else null
+            val parts = done + listOfNotNull(apkMsg)
+            if (parts.isEmpty()) "Tudo em dia: você já tem os arquivos mais recentes." else "Atualizado: ${parts.joinToString()}."
+        }
+    }
+
+    /** Mede o espaço usado pelos dados e o livre no aparelho (fora da thread principal). */
+    private suspend fun measureStorage() = withContext(Dispatchers.IO) {
+        val used = runCatching { store.usedBytes() }.getOrNull()
+        val free = runCatching { store.freeSpace() }.getOrNull()
+        _state.update { it.copy(storageUsed = used, storageFree = free) }
+    }
+
     fun setActiveRegion(uf: String) {
         _state.update { s -> s.copy(regions = s.regions.map { it.copy(active = it.uf.equals(uf, true)) }) }
         scope.launch(Dispatchers.IO) { offline.select(uf) }
@@ -272,14 +334,18 @@ class SyncManager(
     fun downloadApp() {
         val update = _state.value.appUpdate ?: return
         launchJob(Kind.DOWNLOAD, "Baixando sHub ${update.manifest.versionName}", foreground = true) {
-            val apk = updater.download(update, onWaitingWifi = {
-                _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
-            }) { done ->
-                progress(done.toFloat() / update.manifest.size, "${Formats.bytes(done)} de ${Formats.bytes(update.manifest.size)}")
-            }
-            _state.update { it.copy(apkReady = apk) }
+            fetchApp(update)
             "Atualização pronta para instalar."
         }
+    }
+
+    private suspend fun fetchApp(update: AppUpdate) {
+        val apk = updater.download(update, onWaitingWifi = {
+            _state.update { it.copy(waitingWifi = true, detail = "Sem Wi-Fi — o download continua quando o Wi-Fi voltar.") }
+        }) { done ->
+            progress(done.toFloat() / update.manifest.size, "sHub ${update.manifest.versionName} — ${Formats.bytes(done)} de ${Formats.bytes(update.manifest.size)}")
+        }
+        _state.update { it.copy(apkReady = apk) }
     }
 
 
@@ -342,7 +408,8 @@ class SyncManager(
                 } catch (e: Exception) {
                     UserMessages.of(e) to true
                 }
-                synchronized(this@SyncManager) {
+                runCatching { measureStorage() }
+            synchronized(this@SyncManager) {
                     if (jobToken !== token) return@withLock   // substituído por um download: não apaga o estado dele
                     jobKind = null
                     jobToken = null

@@ -1,0 +1,62 @@
+package com.saile.shub.feature.sync
+
+import com.saile.shub.data.packages.AppManifest
+import com.saile.shub.data.packages.AppUpdate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class UpdatesModelTest {
+    private val mb = 1024L * 1024
+    private fun area(name: String, installed: String?, remote: String?, pending: Long) =
+        AreaRow("RO", name.lowercase(), "1100049", name, remote, installed, 100 * mb, pending)
+
+    private val ro = RegionRow(
+        "RO", "Rondônia", "2026.11.13.0800", "2026.11.12.1940", 0, active = true,
+        areas = listOf(
+            area("Cacoal", "2026.11.12.1247", "2026.11.13.0900", 3 * mb),   // baixado, mais novo → atualização
+            area("Vilhena", "2026.11.12.1937", "2026.11.12.1937", 0),       // baixado, em dia
+            area("Ji-Paraná", null, "2026.11.12.2342", 180 * mb),          // não baixado → disponível
+        ),
+    )
+    private val app = AppUpdate(AppManifest(20500, "2.5.0", 30 * mb, "0".repeat(64)), "/download/abcdefghij12")
+
+    @Test fun `store sections from state`() {
+        val m = UpdatesModel.from(SyncState(regions = listOf(ro), appUpdate = app, lastCheck = 1L), "ro", "2.4.1")
+        assertEquals(listOf(UpdateItem.Kind.APP, UpdateItem.Kind.REGION, UpdateItem.Kind.AREA), m.updates.map { it.kind })
+        assertEquals("3 atualizações disponíveis", m.headline)
+        assertEquals(33 * mb, m.totalBytes)
+        assertEquals("2.4.1 → 2.5.0 · 30,0 MB", m.updates[0].subtitle)
+        assertEquals("2026.11.12.1940 → 2026.11.13.0800 · nada a baixar", m.updates[1].subtitle)
+        assertEquals(listOf("Cacoal", "Vilhena"), m.installedAreas.map { it.name })
+        assertEquals(listOf("Ji-Paraná"), m.availableAreas.map { it.name })
+        assertEquals(ro, m.activeRegion)
+    }
+
+    @Test fun `apk already downloaded is ready to install and costs nothing`() {
+        val m = UpdatesModel.from(SyncState(appUpdate = app, apkReady = File("x.apk"), lastCheck = 1L), null, "2.4.1")
+        assertTrue(m.updates.single().readyToInstall)
+        assertEquals(0L, m.totalBytes)
+        assertTrue(m.updates.single().subtitle.endsWith("pronto para instalar"))
+    }
+
+    @Test fun `headlines`() {
+        assertEquals("Ainda não verificado", UpdatesModel.from(SyncState(), null, "2.5.0").headline)
+        val emDia = ro.copy(remoteVersion = ro.installedVersion!!, areas = listOf(area("Vilhena", "1", "1", 0)))
+        val m = UpdatesModel.from(SyncState(regions = listOf(emDia), lastCheck = 1L), "ro", "2.5.0")
+        assertEquals("Tudo atualizado", m.headline)
+        assertFalse(m.hasUpdates)
+        val semRegiao = ro.copy(installedVersion = null, active = false, areas = emptyList())
+        assertEquals("Nenhuma região instalada", UpdatesModel.from(SyncState(regions = listOf(semRegiao), lastCheck = 1L), null, "2.5.0").headline)
+    }
+
+    @Test fun `municipality search ignores accents and case`() {
+        assertTrue(UpdatesModel.matches("Ji-Paraná", "jiparana".take(2)))
+        assertTrue(UpdatesModel.matches("Ji-Paraná", "PARANA"))
+        assertTrue(UpdatesModel.matches("Espigão d'Oeste", "espigao"))
+        assertFalse(UpdatesModel.matches("Cacoal", "vilhena"))
+        assertTrue(UpdatesModel.matches("Cacoal", "  "))
+    }
+}

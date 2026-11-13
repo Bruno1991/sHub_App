@@ -260,4 +260,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         const val PARTIAL_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         const val ORPHAN_MIN_AGE_MS = 2L * 24 * 60 * 60 * 1000
     }
+
+    /** Bytes ocupados por todas as regiões e municípios no aparelho (inclui parciais). */
+    fun usedBytes(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 }

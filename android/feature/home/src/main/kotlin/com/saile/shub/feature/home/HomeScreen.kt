@@ -1,6 +1,8 @@
 package com.saile.shub.feature.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +26,10 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.saile.shub.core.common.Formats
@@ -72,8 +77,8 @@ fun HomeScreen(
     appVersion: String,
     onOpen: (Tool) -> Unit,
     onSync: () -> Unit,
-    onCheck: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -96,7 +101,17 @@ fun HomeScreen(
                 region.missing.isEmpty() -> StatusPill("Pronto offline", StatusLevel.Ok)
                 else -> StatusPill("Incompleto", StatusLevel.Warn)
             }
+            Box {
+                IconButton(onClick = onSettings, modifier = Modifier.size(52.dp)) {
+                    Icon(Icons.Filled.Settings, contentDescription = "Configurações", modifier = Modifier.size(28.dp))
+                }
+                if (status.updatesAvailable) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(10.dp).clip(CircleShape).background(ShubColors.Warn))
+                }
+            }
         }
+        Text("Ferramentas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() })
 
         val notice = VersionNotices.decide(status.newAppVersion, status.newDataVersion, region?.manifest?.createdAtMillis, System.currentTimeMillis())
         notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
@@ -128,18 +143,6 @@ fun HomeScreen(
         ) { onOpen(Tool.CAMERA) }
 
         SyncRow(status, onSync)
-        FieldButton(
-            if (status.wifi) "Verificar atualizações" else "Verificar atualizações (precisa de Wi-Fi)",
-            onCheck, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.Refresh,
-            enabled = status.wifi && status.busyTask == null,
-        )
-        Spacer(Modifier.height(4.dp))
-        region?.manifest?.attribution?.takeIf { it.isNotEmpty() }?.let { attr ->
-            Text(
-                attr.joinToString(prefix = "Dados: "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 

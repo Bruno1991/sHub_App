@@ -11,6 +11,7 @@ import com.saile.shub.data.packages.PackageSync
 import com.saile.shub.data.packages.RegionStore
 import com.saile.shub.feature.sync.SyncHost
 import com.saile.shub.feature.sync.SyncManager
+import com.saile.shub.feature.sync.SyncPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,16 +31,18 @@ class AppContainer(app: Application) {
     val http = SyncHttp(app, config)
     private val verifier = ManifestVerifier(config.manifestPublicKey)
     private val store = RegionStore(app)
+    val syncPrefs = SyncPrefs(app)
     val offline = OfflineData(store, verifier)
 
     val sync = SyncManager(
         context = app,
         http = http,
-        packages = PackageSync(http, store, verifier, cacheDir = File(app.filesDir, "catalog")),
+        packages = PackageSync(http, store, verifier, cacheDir = File(app.filesDir, "catalog"), channel = { syncPrefs.value.channel }),
         store = store,
         offline = offline,
         updater = AppUpdater(http, verifier, config, File(app.filesDir, "updates")),
         scope = scope,
+        prefs = syncPrefs,
     )
 
     init {

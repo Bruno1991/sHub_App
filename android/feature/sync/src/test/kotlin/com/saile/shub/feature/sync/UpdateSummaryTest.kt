@@ -71,12 +71,20 @@ class UpdateSummaryTest {
     }
 
     @Test
-    fun `municipality status text`() {
-        assertEquals("Não baixado · 100,0 MB", areaStatus(area(null, "2026.12.02.0900", 100L * 1024 * 1024)))
-        assertEquals("Baixado · versão 1", areaStatus(area("1", "1", 0)))
-        assertEquals("Atualização disponível · nova 2 (2,0 MB)", areaStatus(area("1", "2", 2L * 1024 * 1024)))
-        assertEquals("Incompleto · faltam 2,0 MB", areaStatus(area("1", "1", 2L * 1024 * 1024)))
-        assertEquals("Baixado · versão 1 · saiu do servidor", areaStatus(area("1", null, 0)))
+    fun `municipality rows in the store screen`() {
+        // a tela 2.5.0 mostra: não baixado → "Baixar municípios"; baixado com versão nova ou incompleto → atualização
+        val r = RegionRow("RO", "Rondônia", "1", "1", 0, active = true, areas = listOf(
+            area(null, "2026.12.02.0900", 100L * 1024 * 1024, "Ji-Paraná"),
+            area("1", "1", 0, "Vilhena"),
+            area("1", "2", 2L * 1024 * 1024, "Cacoal"),
+            area("1", "1", 2L * 1024 * 1024, "Ariquemes"),
+            area("1", null, 0, "Porto Velho"),
+        ))
+        val m = UpdatesModel.from(SyncState(regions = listOf(r), lastCheck = 1L), "RO", "2.5.0")
+        assertEquals(listOf("Ji-Paraná"), m.availableAreas.map { it.name })
+        assertEquals(listOf("Cacoal", "Ariquemes"), m.updates.map { it.title })
+        assertEquals("1 → 2 · 2,0 MB", m.updates[0].subtitle)
+        assertEquals(listOf("Vilhena", "Cacoal", "Ariquemes", "Porto Velho"), m.installedAreas.map { it.name })
     }
 
     @Test
