@@ -44,7 +44,7 @@ No manifesto assinado, cada arquivo pode ter `transport`:
 
 ## 4. Atualização automática em segundo plano (app)
 
-- WorkManager, trabalho periódico (a cada 6 h, flex 1 h) com `NetworkType.UNMETERED`: verifica o catálogo (ETag).
+- WorkManager, trabalho periódico (a cada 6 h; a primeira rodada assim que as condições forem atendidas) com `NetworkType.UNMETERED`: verifica o catálogo (ETag).
 - Se o usuário ligou "Atualizar automaticamente" (padrão: ligado), baixa e instala sozinho só o que ele já tem
   (pacote base da região ativa + municípios baixados), com `UNMETERED` + `requiresCharging` + `storageNotLow`
   (padrão "só carregando": ajuste "Também sem carregar"). O APK nunca é instalado sozinho (o Android exige toque):
