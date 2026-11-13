@@ -1,5 +1,7 @@
 package com.saile.shub.feature.gis
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -96,7 +98,7 @@ fun GisScreen(
     }
     val ui by controller.ui.collectAsStateWithLifecycle()
     val tracker = remember { LocationTracker(context) }
-    var hasLocation by remember { mutableStateOf(tracker.hasPermission()) }
+    var hasLocation by remember { mutableStateOf(tracker.hasAnyPermission()) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var showSettings by remember { mutableStateOf(false) }
@@ -127,7 +129,8 @@ fun GisScreen(
             m.cameraPosition = CameraPosition.Builder().target(LatLng(start.lat, start.lon)).zoom(zoom).build()
             fun updateScale() {
                 val t = m.cameraPosition.target ?: return
-                metersPerDp = metersPerDp(t.latitude, m.cameraPosition.zoom)
+                val v = metersPerDp(t.latitude, m.cameraPosition.zoom)
+                if (Scale.changed(metersPerDp, v)) metersPerDp = v   // não recompõe a tela a cada quadro do arraste
             }
             updateScale()
             m.addOnCameraMoveListener { updateScale() }
@@ -205,6 +208,10 @@ fun GisScreen(
         val m = map ?: return@LaunchedEffect
         controller.camera.collect { req ->
             req ?: return@collect
+            if (controller.ui.value.following) {   // ir até um resultado: parar de seguir o GPS (senão ele puxa de volta)
+                controller.setFollowing(false)
+                runCatching { m.locationComponent.cameraMode = CameraMode.NONE }
+            }
             val zoom = req.zoom ?: m.cameraPosition.zoom
             // com o painel aberto, o alvo fica no terço superior (visível), não sob o painel
             val shiftDp = if (controller.ui.value.selection != null) mapView.height / density * 0.23 else 0.0
@@ -252,6 +259,7 @@ fun GisScreen(
                         }
                     },
                     containerColor = if (ui.following) ShubColors.Primary else MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.semantics { stateDescription = if (ui.following) "Seguindo sua posição" else "Não está seguindo" },
                 ) { Icon(Icons.Filled.MyLocation, "Minha localização") }
             }
             // escala no canto inferior esquerdo (onde ficava o balão de GPS), variando com o zoom

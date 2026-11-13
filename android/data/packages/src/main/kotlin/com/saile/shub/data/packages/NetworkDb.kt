@@ -62,13 +62,16 @@ class NetworkDb(file: File) : Closeable {
     /** Busca por código de ativo (prefixo, sem acento). */
     fun search(text: String, limit: Int = 30): List<NetworkFeature> {
         val q = Codec.ftsQuery(text) ?: return emptyList()
-        return db.query(
-            "SELECT f.id, f.layer_id, f.kind, f.code, f.label, f.lon, f.lat FROM feature_fts JOIN feature f ON f.id = feature_fts.docid " +
-                "WHERE feature_fts MATCH ? LIMIT ${limit * 8}", q,
-        ) { r -> NetworkFeature(r.long(0), r.int(1), r.text(2), r.textOrNull(3), r.text(4), r.double(5), r.double(6), null) }
+        val row = { r: ReadOnlyDb.Row -> NetworkFeature(r.long(0), r.int(1), r.text(2), r.textOrNull(3), r.text(4), r.double(5), r.double(6), null) }
+        val cols = "f.id, f.layer_id, f.kind, f.code, f.label, f.lon, f.lat"
+        // o código exatamente como digitado vem primeiro: com milhares de prefixos ("t12*"), a janela do FTS podia cortá-lo
+        val exact = text.trim().takeIf { it.isNotEmpty() }?.let {
+            db.query("SELECT $cols FROM feature f WHERE f.code = ? COLLATE NOCASE OR f.label = ? COLLATE NOCASE LIMIT 10", it, it, row = row)
+        }.orEmpty()
+        val fts = db.query("SELECT $cols FROM feature_fts JOIN feature f ON f.id = feature_fts.docid WHERE feature_fts MATCH ? LIMIT ${limit * 8}", q, row = row)
             // mais curtos (mais parecidos com o digitado) primeiro, depois em ordem alfabética
             .sortedWith(compareBy<NetworkFeature> { it.label.length }.thenBy { it.label })
-            .take(limit)
+        return (exact + fts).distinctBy { it.id }.take(limit)
     }
 
     fun layer(id: Int) = byId[id]

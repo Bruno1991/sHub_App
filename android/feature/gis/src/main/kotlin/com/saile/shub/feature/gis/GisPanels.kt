@@ -1,5 +1,8 @@
 package com.saile.shub.feature.gis
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,9 +53,6 @@ import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.FieldButton
 import com.saile.shub.core.designsystem.KeyValueRow
 import com.saile.shub.core.designsystem.ShubColors
-import kotlin.math.floor
-import kotlin.math.log10
-import kotlin.math.pow
 
 private val PanelShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
@@ -142,7 +142,10 @@ internal fun SelectionPanel(selection: Selection, canNavigate: Boolean, onClose:
 
 @Composable
 internal fun MessageBar(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.padding(horizontal = 16.dp).clickable(onClick = onDismiss), shape = RoundedCornerShape(14.dp), color = ShubColors.SurfaceHigh, shadowElevation = 8.dp) {
+    Surface(
+        modifier.padding(horizontal = 16.dp).clickable(onClick = onDismiss).semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(14.dp), color = ShubColors.SurfaceHigh, shadowElevation = 8.dp,
+    ) {
         Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -152,8 +155,7 @@ internal fun MessageBar(text: String, onDismiss: () -> Unit, modifier: Modifier 
 internal fun ScaleBar(metersPerDp: Double, modifier: Modifier = Modifier) {
     if (metersPerDp <= 0 || metersPerDp.isNaN()) return
     val maxM = metersPerDp * 110
-    val pow = 10.0.pow(floor(log10(maxM)))
-    val nice = listOf(5.0, 2.0, 1.0).map { it * pow }.first { it <= maxM }
+    val nice = Scale.nice(maxM)
     val widthDp = (nice / metersPerDp).toFloat()
     Column(modifier) {
         Text(Formats.distance(nice), style = MaterialTheme.typography.labelMedium, color = Color.Black,

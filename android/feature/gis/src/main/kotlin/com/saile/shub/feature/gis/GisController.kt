@@ -82,9 +82,11 @@ class GisController(
 
     private val _ui = MutableStateFlow(
         GisUi(
-            baseMode = runCatching { BaseMode.valueOf(prefs.getString("base", null) ?: "") }
-                .getOrNull()
-                ?: if (region.basemap == null && (region.satellite != null || region.satelliteDetails.isNotEmpty())) BaseMode.SATELLITE else BaseMode.STANDARD,
+            baseMode = BaseModes.resolve(
+                saved = runCatching { BaseMode.valueOf(prefs.getString("base", null) ?: "") }.getOrNull(),
+                hasStandard = region.basemap != null,
+                hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty(),
+            ),
             streetNames = prefs.getBoolean("satNames", true),
             layers = region.network?.layers ?: emptyList(),
             enabled = prefs.getString(layersKey, null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet() ?: layersById.keys,
@@ -103,6 +105,7 @@ class GisController(
         }
 
     private var lastViewport: Viewport? = null
+    private var lastLayers: Set<Int> = emptySet()
     private var queryJob: Job? = null
     private var searchJob: Job? = null
     private var networkJson = GeoJson.EMPTY
@@ -132,12 +135,21 @@ class GisController(
     fun onCameraIdle(v: Viewport, zoom: Double, center: LatLon) {
         _ui.update { it.copy(zoom = zoom) }
         prefs.edit().putFloat("lat", center.lat.toFloat()).putFloat("lon", center.lon.toFloat()).putFloat("zoom", zoom.toFloat()).apply()
+        val layersNow = visibleLayers(zoom)
+        val last = lastViewport
+        // ainda dentro da área consultada (com margem), mesmas camadas visíveis e nada cortado pelo limite: nada muda
+        if (last != null && ViewportCache.covers(last, v) && layersNow == lastLayers && !_ui.value.truncated) return
         val padX = (v.maxLon - v.minLon) * 0.15
         val padY = (v.maxLat - v.minLat) * 0.15
         val padded = Viewport(v.minLon - padX, v.minLat - padY, v.maxLon + padX, v.maxLat + padY)
         lastViewport = padded
+        lastLayers = layersNow
         refreshData(padded, zoom)
     }
+
+    /** Camadas que aparecem neste zoom (as habilitadas cujo zoom mínimo já foi atingido). */
+    private fun visibleLayers(zoom: Double): Set<Int> =
+        _ui.value.enabled.filterTo(mutableSetOf()) { id -> (layersById[id]?.minZoom ?: 0.0) <= zoom }
 
     private fun refreshData(v: Viewport, zoom: Double) {
         queryJob?.cancel()
@@ -180,13 +192,16 @@ class GisController(
         val now = _ui.value.enabled.let { if (id in it) it - id else it + id }
         prefs.edit().putString(layersKey, now.joinToString(",")).apply()
         _ui.update { it.copy(enabled = now) }
+        lastLayers = visibleLayers(_ui.value.zoom)
         lastViewport?.let { refreshData(it, _ui.value.zoom) }
     }
 
     // ---------- identificação ----------
 
     fun selectNetwork(id: Long, move: Boolean = false) = scope.launch {
+        val seq = selectionSeq.get()
         val d = withContext(Dispatchers.IO) { region.network?.detail(id) } ?: return@launch
+        if (selectionSeq.get() != seq) return@launch   // o usuário escolheu outra coisa (ou fechou) enquanto isso
         val f = d.feature
         select(
             Selection(title = f.label.ifBlank { f.code ?: d.layer.name }, subtitle = d.layer.name, point = LatLon(f.lat, f.lon),
@@ -195,23 +210,26 @@ class GisController(
         )
     }
 
-    fun selectUc(u: Uc, move: Boolean) = select(
+    fun selectUc(u: Uc, move: Boolean) {
+        val coord = UcCoordinate.of(u.lat, u.lon)
+        select(ucSelection(u, coord), moveCamera = move)
+    }
+
+    private fun ucSelection(u: Uc, coord: LatLon?) =
         Selection(
             title = "UC ${u.cdc}",
             subtitle = u.cliente,
-            point = LatLon(u.lat ?: 0.0, u.lon ?: 0.0),
+            point = coord ?: LatLon(0.0, 0.0),
             attributes = buildList {
                 add("Cliente" to u.cliente)
                 if (u.medidor.isNotBlank()) add("Medidor" to u.medidor)
                 if (u.livro.isNotBlank()) add("Livro / rota" to "${u.livro} / ${u.rota}")
                 if (u.conta.isNotBlank()) add("Conta" to u.conta)
                 u.precisao?.let { add("Precisão da coordenada" to "%.0f m".format(it)) }
-                if (u.lat == null) add("Coordenada" to "Sem coordenada cadastrada")
+                if (coord == null) add("Coordenada" to "Sem coordenada válida cadastrada")
             },
             uc = u,
-        ),
-        moveCamera = move,
-    )
+        )
 
     /** Muda a cada [select] (inclusive limpar): consulta assíncrona que terminar depois de outra escolha é descartada. */
     private val selectionSeq = AtomicLong()
