@@ -6,13 +6,14 @@
  *         <raiz>/<uf>/manifest_<uf>.json(.sig) + arquivos listados no manifesto       (pacote base)
  *         <raiz>/<uf>/areas_<uf>.json  índice dos municípios (áreas: v7, app 2.4.0), gerado pelo pipeline a partir
  *                                      de <uf>/<município>/manifest_<uf>_<município>.json(.sig) + arquivos
- * Qualquer outro arquivo do Drive (fontes brutas, mosaicos soltos, <uf>/fontes/) nunca é servido.
+ *         <raiz>/teste/…               canal de teste (v8): mesmo layout; sobrepõe a produção (docs/UPDATES.md §3)
+ * Arquivo baixável = declarado num manifesto assinado (nome ou `transport.name`, ex.: rede_ro.sqlite.gz). Qualquer
+ * outro arquivo do Drive (fontes brutas, mosaicos soltos, <uf>/fontes/) nunca é servido.
  *
- * Leitura do Drive em 3 idas: raiz → arquivos de TODAS as pastas de região numa consulta só → manifestos,
- * assinaturas e índices de municípios em paralelo (subrequisições: 2 + 2 por UF publicada + 1 por UF com
- * municípios + 2 do app, independente do número de municípios). Cache em dois níveis: memória do isolate (60 s) e KV (compartilhado entre isolates
- * e data centers, 5 min). `force` só relê o Drive se o catálogo tiver mais de FORCE_MIN_AGE_MS (protege a cota
- * do Drive: as rotas são abertas desde o v5).
+ * Leitura do Drive por canal: raiz → arquivos de TODAS as pastas de região numa consulta só → manifestos,
+ * assinaturas e índices de municípios em paralelo (independente do número de municípios). Cache em dois níveis:
+ * memória do isolate (60 s) e KV (5 min fresco; mais velho só como reserva quando o Drive falha). `force` só relê o
+ * Drive se o catálogo tiver mais de FORCE_MIN_AGE_MS (protege a cota do Drive: as rotas são abertas desde o v5).
  */
 import { HttpError, b64ToBytes, bytesToB64 } from "./http.js";
 import { listChildren, listFolder, readSmall } from "./drive.js";
@@ -20,18 +21,20 @@ import { listChildren, listFolder, readSmall } from "./drive.js";
 const MEMORY_TTL_MS = 60_000;
 const KV_TTL_S = 300;
 const FORCE_MIN_AGE_MS = 20_000;
-const KV_KEY = "catalog:v7"; // sem validade no KV: fresco se `at` < KV_TTL_S; mais velho só como reserva
+const KV_KEY = "catalog:v8"; // sem validade no KV: fresco se `at` < KV_TTL_S; mais velho só como reserva
+export const CHANNELS = ["prod", "teste"];
 const AREA_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
 const AREAS_MAX_BYTES = 4 * 1024 * 1024;
-let cache = null; // { at, regions: Map<uf, {...}>, app, downloads: Map<id, name> }
+let cache = null; // { at, loadedAt, views: {prod, teste}: {regions: Map<uf, {...}>, app}, downloads: Map<id, name> }
 let inflight = null; // uma leitura do Drive por vez no isolate
 
 /** Nomes de arquivo que um manifesto (bytes JSON) declara; null se ilegível. Única regra de "o que é baixável". */
 function declaredNames(bytes) {
   try {
     const m = JSON.parse(new TextDecoder().decode(bytes));
-    return new Set((Array.isArray(m?.files) ? m.files : []).map((f) => f?.name).filter((n) => typeof n === "string"));
+    const names = (Array.isArray(m?.files) ? m.files : []).flatMap((f) => [f?.name, f?.transport?.name]);
+    return new Set(names.filter((n) => typeof n === "string"));
   } catch {
     return null;
   }
@@ -44,11 +47,12 @@ function declaredNames(bytes) {
  * integridade continua no app (assinatura + SHA-256).
  */
 async function readAreas(env, fileId) {
+  const bytes = await readSmall(env, fileId, AREAS_MAX_BYTES); // falha do Drive sobe: vale a reserva do catálogo
   let idx;
   try {
-    idx = JSON.parse(new TextDecoder().decode(await readSmall(env, fileId, AREAS_MAX_BYTES)));
+    idx = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return [];
+    return []; // índice ilegível: região sem municípios (o resto do catálogo continua)
   }
   const out = [];
   for (const a of Array.isArray(idx?.areas) ? idx.areas : []) {
@@ -72,11 +76,11 @@ async function readAreas(env, fileId) {
   return out.sort((x, y) => x.name.localeCompare(y.name, "pt-BR"));
 }
 
-/** Lê o Drive e devolve o catálogo serializável { at, regions: {uf: {...}}, app }. */
-async function fromDrive(env) {
-  const root = (env.GDRIVE_FOLDER_ID || "").trim();
-  if (!root) throw new HttpError(503, "Pasta de distribuição não configurada");
-  const top = await listFolder(env, root);
+/**
+ * Uma árvore de distribuição (raiz de produção ou pasta teste/) → { regions: {uf: {base|null, areas}}, app|null }.
+ * `base` null = UF sem manifesto nessa árvore (no teste, só os municípios podem estar lá).
+ */
+async function readTree(env, top) {
   const folders = top.filter((f) => f.folder && /^[a-z]{2}$/.test(f.name));
   const byParent = await listChildren(env, folders.map((f) => f.id));
   const text = async (id, max) => new TextDecoder().decode(await readSmall(env, id, max)).trim();
@@ -85,23 +89,26 @@ async function fromDrive(env) {
     const files = byParent.get(folder.id) || [];
     const man = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json`);
     const sig = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json.sig`);
-    if (!man || !sig) return null;
     const idx = files.find((f) => !f.folder && f.name === `areas_${folder.name}.json`);
+    if (!(man && sig) && !idx) return null;
     const [manifestBytes, signature, areas] = await Promise.all([
-      readSmall(env, man.id), text(sig.id, 4096), idx ? readAreas(env, idx.id) : []
+      man && sig ? readSmall(env, man.id) : null, man && sig ? text(sig.id, 4096) : null,
+      idx ? readAreas(env, idx.id) : []
     ]);
-    const wanted = declaredNames(manifestBytes);
-    if (!wanted) return null;
-    const parsed = JSON.parse(new TextDecoder().decode(manifestBytes));
-    if (!parsed || typeof parsed !== "object") return null;
-    const list = Array.isArray(parsed.files) ? parsed.files : [];
-    const links = {};
-    for (const f of files) if (!f.folder && wanted.has(f.name)) links[f.name] = f.id; // só o que o manifesto declara
-    return [folder.name, {
-      uf: folder.name.toUpperCase(), name: parsed.name, version: parsed.version,
-      size: list.reduce((s, f) => s + (Number(f?.size) || 0), 0),
-      manifest: bytesToB64(manifestBytes), signature, links, areas
-    }];
+    let base = null;
+    const wanted = manifestBytes && declaredNames(manifestBytes);
+    const parsed = wanted && JSON.parse(new TextDecoder().decode(manifestBytes));
+    if (parsed && typeof parsed === "object") {
+      const list = Array.isArray(parsed.files) ? parsed.files : [];
+      const links = {};
+      for (const f of files) if (!f.folder && wanted.has(f.name)) links[f.name] = f.id; // só o que o manifesto declara
+      base = {
+        uf: folder.name.toUpperCase(), name: parsed.name, version: parsed.version,
+        size: list.reduce((s, f) => s + (Number(f?.size) || 0), 0),
+        manifest: bytesToB64(manifestBytes), signature, links
+      };
+    }
+    return [folder.name, { base, areas }];
   }));
 
   let app = null;
@@ -112,32 +119,66 @@ async function fromDrive(env) {
     const [manifest, signature] = await Promise.all([readSmall(env, am.id).then(bytesToB64), text(as.id, 4096)]);
     app = { manifest, signature, id: apk.id, name: apk.name };
   }
-  return { at: Date.now(), regions: Object.fromEntries(regionEntries.filter(Boolean)), app };
+  return { regions: Object.fromEntries(regionEntries.filter(Boolean)), app };
 }
 
-/** Catálogo serializável → estrutura usada pelas rotas (links /download/<id> e IDs permitidos). */
-function hydrate(raw) {
-  const regions = new Map();
-  const downloads = new Map();
-  for (const [key, r] of Object.entries(raw.regions)) {
-    const toLinks = (raw) => {
-      const links = {};
-      for (const [name, id] of Object.entries(raw)) {
-        links[name] = `/download/${id}`;
-        downloads.set(id, name);
-      }
-      return links;
+/** Lê o Drive e devolve o catálogo serializável { at, prod: árvore, teste: árvore|null }. */
+async function fromDrive(env) {
+  const root = (env.GDRIVE_FOLDER_ID || "").trim();
+  if (!root) throw new HttpError(503, "Pasta de distribuição não configurada");
+  const top = await listFolder(env, root);
+  const testeFolder = top.find((f) => f.folder && f.name === "teste");
+  const [prod, teste] = await Promise.all([
+    readTree(env, top),
+    testeFolder ? listFolder(env, testeFolder.id).then((t) => readTree(env, t)) : null
+  ]);
+  return { at: Date.now(), prod, teste };
+}
+
+/** Canal de teste = produção sobreposta pelo teste (app, base da UF e cada município pelo id). */
+function overlay(prod, teste) {
+  if (!teste) return prod;
+  const regions = {};
+  for (const uf of new Set([...Object.keys(prod.regions), ...Object.keys(teste.regions)])) {
+    const p = prod.regions[uf] || { base: null, areas: [] };
+    const t = teste.regions[uf] || { base: null, areas: [] };
+    const areas = new Map(p.areas.map((a) => [a.id, a]));
+    for (const a of t.areas) areas.set(a.id, a);
+    regions[uf] = {
+      base: t.base || p.base,
+      areas: [...areas.values()].sort((x, y) => x.name.localeCompare(y.name, "pt-BR"))
     };
-    const areas = (r.areas || []).map((a) => ({ ...a, links: toLinks(a.links) }));
-    regions.set(key, { ...r, links: toLinks(r.links), areas });
   }
-  let app = null;
-  if (raw.app) {
-    app = { manifest: raw.app.manifest, signature: raw.app.signature, link: `/download/${raw.app.id}` };
-    downloads.set(raw.app.id, raw.app.name);
-  }
+  return { regions, app: teste.app || prod.app };
+}
+
+/** Catálogo serializável → visões por canal (links /download/<id>) e IDs permitidos (união dos canais). */
+function hydrate(raw) {
+  const downloads = new Map();
+  const toLinks = (ids) => {
+    const links = {};
+    for (const [name, id] of Object.entries(ids)) {
+      links[name] = `/download/${id}`;
+      downloads.set(id, name);
+    }
+    return links;
+  };
+  const view = (tree) => {
+    const regions = new Map();
+    for (const [key, r] of Object.entries(tree.regions)) {
+      if (!r.base) continue; // sem pacote base a região não é oferecida
+      regions.set(key, { ...r.base, links: toLinks(r.base.links), areas: r.areas.map((a) => ({ ...a, links: toLinks(a.links) })) });
+    }
+    let app = null;
+    if (tree.app) {
+      app = { manifest: tree.app.manifest, signature: tree.app.signature, link: `/download/${tree.app.id}` };
+      downloads.set(tree.app.id, tree.app.name);
+    }
+    return { regions, app };
+  };
+  const views = { prod: view(raw.prod), teste: view(overlay(raw.prod, raw.teste)) };
   // `at` é a idade real do conteúdo (vinda do KV), não a hora em que este isolate o leu
-  return { at: raw.at || Date.now(), loadedAt: Date.now(), regions, app, downloads };
+  return { at: raw.at || Date.now(), loadedAt: Date.now(), views, downloads };
 }
 
 async function reloadFromDrive(env, ctx) {
@@ -187,19 +228,20 @@ const full = (r) => ({
   uf: r.uf, name: r.name, version: r.version, size: r.size, manifest: r.manifest, signature: r.signature, links: r.links,
   areas: r.areas.map(area)
 });
+const viewOf = (c, opts) => c.views[opts?.canal === "teste" ? "teste" : "prod"];
 
 export async function regions(env, opts) {
-  return [...(await load(env, opts)).regions.values()].map(summary);
+  return [...viewOf(await load(env, opts), opts).regions.values()].map(summary);
 }
 
 export async function region(env, uf, opts) {
-  const r = (await load(env, opts)).regions.get(String(uf).toLowerCase());
+  const r = viewOf(await load(env, opts), opts).regions.get(String(uf).toLowerCase());
   if (!r) throw new HttpError(404, "Região não encontrada");
   return { manifest: r.manifest, signature: r.signature, links: r.links, areas: r.areas.map(area) };
 }
 
 export async function app(env, opts) {
-  const a = (await load(env, opts)).app;
+  const a = viewOf(await load(env, opts), opts).app;
   if (!a) throw new HttpError(404, "Nenhuma versão publicada");
   return a;
 }
@@ -207,10 +249,15 @@ export async function app(env, opts) {
 /**
  * Tudo de uma vez (app 2.2.1+): regiões com manifesto assinado e links, e o app. Uma verificação = um pedido.
  * Desde o v7 cada região traz `areas` (municípios, app 2.4.0+; apps antigos ignoram o campo).
+ * `etag` (v8) identifica o conteúdo, sem a data de geração: o app manda If-None-Match e recebe 304 se nada mudou.
  */
 export async function all(env, opts) {
   const c = await load(env, opts);
-  return { regions: [...c.regions.values()].map(full), app: c.app, generatedAt: c.at };
+  const v = viewOf(c, opts);
+  const content = { regions: [...v.regions.values()].map(full), app: v.app };
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(content)));
+  const etag = `"${[...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
+  return { body: { ...content, generatedAt: c.at }, etag };
 }
 
 /**

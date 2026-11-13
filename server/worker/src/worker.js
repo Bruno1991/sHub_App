@@ -1,8 +1,9 @@
 /**
- * sHub Sync Worker v7 — distribuição aberta (fase de testes, sem ativação de aparelho)
+ * sHub Sync Worker v8 — distribuição aberta (fase de testes, sem ativação de aparelho)
  *
  *   GET  /health                  status mínimo
  *   GET  /catalog                 tudo de uma vez: regiões (manifesto, links, municípios) e app   (app 2.2.1+)
+ *                                 ETag/If-None-Match → 304 (v8); ?canal=teste → canal de teste (docs/UPDATES.md)
  *   GET  /regions                 regiões publicadas (resumo)
  *   GET  /regions/<uf>            manifesto assinado + links de download + municípios (`areas`, app 2.4.0+)
  *   GET  /app                     manifesto assinado do APK + link
@@ -15,7 +16,7 @@
  *
  * Segredos: GDRIVE_SA_EMAIL, GDRIVE_SA_KEY · Var: GDRIVE_FOLDER_ID · KV: SHUB_KV (cache do catálogo)
  */
-import { HttpError, json } from "./http.js";
+import { BASE_HEADERS, HttpError, json } from "./http.js";
 import * as catalog from "./catalog.js";
 import { stream } from "./drive.js";
 
@@ -23,10 +24,15 @@ async function route(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
   if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Método não permitido");
-  const opts = { force: url.searchParams.get("force") === "1", ctx };
+  const opts = { force: url.searchParams.get("force") === "1", canal: url.searchParams.get("canal") === "teste" ? "teste" : "prod", ctx };
 
   if (path === "/" || path === "/health") return json({ service: "sHub", status: "ok" });
-  if (path === "/catalog") return json(await catalog.all(env, opts));
+  if (path === "/catalog") {
+    const { body, etag } = await catalog.all(env, opts);
+    const seen = (request.headers.get("If-None-Match") || "").split(",").map((t) => t.trim().replace(/^W\//, ""));
+    if (seen.includes(etag)) return new Response(null, { status: 304, headers: { ...BASE_HEADERS, ETag: etag, "Cache-Control": "no-store" } });
+    return json(body, 200, { ETag: etag });
+  }
   if (path === "/regions") return json({ regions: await catalog.regions(env, opts) });
   let r = path.match(/^\/regions\/([a-zA-Z]{2})$/);
   if (r) return json(await catalog.region(env, r[1], opts));

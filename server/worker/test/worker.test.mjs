@@ -1,4 +1,4 @@
-// Testes do Worker v7 (Node >= 18): npm test
+// Testes do Worker v8 (Node >= 18): npm test
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -127,7 +127,7 @@ test("cache compartilhado no KV: outro isolate não relê o Drive", async () => 
   const kv = new KV();
   await call("/regions", {}, env(kv));
   await Promise.all(waits);
-  assert.ok(kv.m.has("catalog:v7"));
+  assert.ok(kv.m.has("catalog:v8"));
   const before = stats.lists;
   catalog._reset(); // outro isolate: memória vazia
   const r = await (await call("/regions/ro", {}, env(kv))).json();
@@ -264,8 +264,8 @@ test("Drive fora do ar: serve o último catálogo bom do KV (mesmo vencido) em v
   const kv = new KV();
   await call("/catalog", {}, env(kv));
   await Promise.all(waits);
-  const raw = JSON.parse(kv.m.get("catalog:v7"));
-  kv.m.set("catalog:v7", JSON.stringify({ ...raw, at: raw.at - 3_600_000 })); // vencido há 1 h
+  const raw = JSON.parse(kv.m.get("catalog:v8"));
+  kv.m.set("catalog:v8", JSON.stringify({ ...raw, at: raw.at - 3_600_000 })); // vencido há 1 h
   catalog._reset(); // outro isolate
   await withDriveDown(async (down) => {
     const r = await call("/catalog", {}, env(kv));
@@ -281,4 +281,90 @@ test("Drive fora do ar: serve o último catálogo bom do KV (mesmo vencido) em v
 
 test("Drive fora do ar e sem reserva: 502", async () => {
   await withDriveDown(async () => assert.equal((await call("/catalog", {}, env(new KV()))).status, 502));
+});
+
+// ---------- v8: ETag, canal de teste, transporte gzip ----------
+
+test("/catalog com ETag: If-None-Match igual → 304 sem corpo; conteúdo novo → 200", async () => {
+  const e = env();
+  const r1 = await call("/catalog", {}, e);
+  const etag = r1.headers.get("ETag");
+  assert.match(etag, /^"[0-9a-f]{32}"$/);
+  const r2 = await call("/catalog", { headers: { "If-None-Match": etag } }, e);
+  assert.equal(r2.status, 304);
+  assert.equal(await r2.text(), "");
+  const r3 = await call("/catalog", { headers: { "If-None-Match": '"outro"' } }, e);
+  assert.equal(r3.status, 200);
+  assert.equal(r3.headers.get("ETag"), etag, "mesmo conteúdo, mesmo ETag (a data de geração não entra)");
+});
+
+function withTeste() {
+  FILES.rootFolder_123456.push({ id: "testeFolder_123", name: "teste", mimeType: "application/vnd.google-apps.folder" });
+  FILES.testeFolder_123 = [
+    { id: "testeRO_1234567", name: "ro", mimeType: "application/vnd.google-apps.folder" },
+    { id: "apkTeste_123456", name: "sHub_latest.apk", size: "10", mimeType: "application/octet-stream" },
+    { id: "appManT_1234567", name: "app_manifest.json", size: "10", mimeType: "application/json" },
+    { id: "appSigT_1234567", name: "app_manifest.json.sig", size: "10", mimeType: "text/plain" }
+  ];
+  FILES.testeRO_1234567 = [{ id: "idxTeste_123456", name: "areas_ro.json", size: "100", mimeType: "application/json" }];
+  Object.assign(CONTENT, {
+    appManT_1234567: '{"versionCode":21}', appSigT_1234567: "SIG-APP-T", apkTeste_123456: "apk-t",
+    idxTeste_123456: JSON.stringify({ schema: 1, areas: [
+      { id: "cacoal", code: "1100049", name: "Cacoal", version: "9", size: 3,
+        manifest: Buffer.from(JSON.stringify({ files: [{ name: "enderecos_ro_cacoal.sqlite" }] })).toString("base64"),
+        signature: "SIG-T", links: { "enderecos_ro_cacoal.sqlite": "endCacoalT_1234" } }
+    ] }),
+    endCacoalT_1234: "end-t"
+  });
+}
+
+test("canal de teste: app e municípios do teste sobrepõem a produção; produção não muda", async () => {
+  withTeste();
+  const prod = await (await call("/catalog")).json();
+  assert.equal(prod.app.signature, "SIG-APP");
+  assert.deepEqual(prod.regions[0].areas, []);
+  const teste = await (await call("/catalog?canal=teste")).json();
+  assert.equal(teste.app.signature, "SIG-APP-T");
+  assert.equal(teste.regions[0].signature, "SIG-RO", "base da UF vem da produção (o teste não tem manifest_ro)");
+  assert.deepEqual(teste.regions[0].areas.map((a) => [a.id, a.version]), [["cacoal", "9"]]);
+  assert.equal((await call("/download/endCacoalT_1234")).status, 200, "IDs do teste são baixáveis");
+  assert.equal((await call("/download/apkTeste_123456")).status, 200);
+});
+
+test("transporte gzip: o .gz declarado no manifesto ganha link; .gz não declarado não", async () => {
+  CONTENT.manRO_12345678 = JSON.stringify({ region: "RO", name: "Rondônia", version: "1", files: [
+    { name: "rede_ro.sqlite", size: 4, sha256: "x", transport: { encoding: "gzip", name: "rede_ro.sqlite.gz", size: 2, sha256: "y" } }
+  ] });
+  FILES.folderRO_123456.push(
+    { id: "redeGz_12345678", name: "rede_ro.sqlite.gz", size: "2", mimeType: "application/gzip" },
+    { id: "cliGz_123456789", name: "clientes_ro.sqlite.gz", size: "2", mimeType: "application/gzip" }
+  );
+  CONTENT.redeGz_12345678 = "gz";
+  try {
+    const r = await (await call("/regions/ro")).json();
+    assert.deepEqual(r.links, { "rede_ro.sqlite": "/download/redeRO_1234567", "rede_ro.sqlite.gz": "/download/redeGz_12345678" });
+    assert.equal((await call("/download/redeGz_12345678")).status, 200);
+    assert.equal((await call("/download/cliGz_123456789")).status, 404);
+  } finally {
+    CONTENT.manRO_12345678 = MANIFEST;
+  }
+});
+
+test("falha do Drive ao ler o índice de municípios usa a reserva (não some com os municípios)", async () => {
+  const kv = new KV();
+  withAreas();
+  const ok = await (await call("/catalog", {}, env(kv))).json();
+  assert.equal(ok.regions[0].areas.length, 2);
+  await Promise.all(waits);
+  const raw = JSON.parse(kv.m.get("catalog:v8"));
+  kv.m.set("catalog:v8", JSON.stringify({ ...raw, at: raw.at - 3_600_000 }));
+  catalog._reset();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (String(url).includes("areasIdx_123456") ? new Response("x", { status: 500 }) : realFetch(url, init));
+  try {
+    const r = await (await call("/catalog", {}, env(kv))).json();
+    assert.equal(r.regions[0].areas.length, 2, "municípios da reserva, não lista vazia");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

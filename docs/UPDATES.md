@@ -1,0 +1,69 @@
+# Entrega de atualizações (2.5.0 / Worker v8)
+
+Contrato entre `pipeline/`, `server/worker` e `android/` para a entrega de dados e do app. Fase de laboratório (só RO,
+Google Drive + Worker; ver PLAN.md, "Fase atual"): tudo aqui funciona dentro do Drive e é compatível com os apps
+2.4.x, que ignoram os campos novos.
+
+## 1. Compressão no transporte (gzip)
+
+Bancos SQLite comprimem bem (rede 380 → 101 MB, clientes 20 → 9 MB); PMTiles não (já comprimidos por tile) e vão crus.
+
+No manifesto assinado, cada arquivo pode ter `transport`:
+
+```json
+{"kind": "network", "name": "rede_ro.sqlite", "size": 379973632, "sha256": "<do arquivo instalado>",
+ "transport": {"encoding": "gzip", "name": "rede_ro.sqlite.gz", "size": 105600000, "sha256": "<do .gz>"}}
+```
+
+- O `.gz` fica no Drive ao lado do arquivo cru (o cru continua lá para os apps 2.4.x). Nome do `.gz` = nome do
+  arquivo + `.gz` (regex do app: `NAME` + `\.gz`).
+- O Worker libera o link do `transport.name` também (está declarado no manifesto assinado).
+- App 2.5.0+: se há `transport` com `encoding == "gzip"` e link para ele, baixa o `.gz` (retomável), confere o
+  `transport.sha256`, descomprime em streaming para o `.partial` final conferindo o `sha256` do arquivo cru e só então
+  instala. Sem `transport` (ou sem link), baixa o cru como antes. Encoding desconhecido = ignorado (usa o cru).
+- O pipeline gera o `.gz` de forma determinística (`gzip` sem nome nem data no cabeçalho, `mtime=0`), só para `.sqlite`.
+
+## 2. Catálogo condicional (ETag)
+
+- `/catalog` responde com `ETag: "<sha256 do corpo, 32 hex>"` e respeita `If-None-Match` → `304` sem corpo (também
+  com `?force=1`: força a releitura do Drive, mas se nada mudou responde 304).
+- O app guarda o último corpo do catálogo e o ETag em `files/catalog/<canal>.json` (+ `.etag`) e reaproveita no 304.
+  As assinaturas continuam sendo conferidas a cada uso (o corpo guardado é só um cache).
+
+## 3. Canal de teste
+
+- Drive: pasta `teste/` na raiz de `energisa-data`, com o MESMO layout (`teste/sHub_latest.apk`, `teste/app_manifest.json`,
+  `teste/ro/manifest_ro.json`, `teste/ro/areas_ro.json`, `teste/ro/<município>/…`). Nada lá é obrigatório.
+- Worker: `/catalog?canal=teste` = catálogo de produção **sobreposto** pelo de teste: app de teste se existir; base da
+  UF de teste se existir; cada município de teste substitui o de mesmo id. Downloads: IDs dos dois catálogos.
+  Cache e ETag separados por canal. Sem a pasta `teste/`, o canal de teste é igual à produção.
+- Pipeline: `--canal teste` em `build_region.py`, `build_area.py` e `tools/shub.py publish-app` publica em `teste/`.
+- App: Configurações → Sobre → tocar 7 vezes na versão liga o "modo de testes", que mostra o ajuste "Canal de teste".
+  O canal vai como `?canal=teste` em todas as chamadas de catálogo. Desligar volta para produção (dados instalados
+  continuam; o app não volta versão: `PackageSync.isDowngrade`).
+
+## 4. Atualização automática em segundo plano (app)
+
+- WorkManager, trabalho periódico (a cada 6 h, flex 1 h) com `NetworkType.UNMETERED`: verifica o catálogo (ETag).
+- Se o usuário ligou "Atualizar automaticamente" (padrão: ligado), baixa e instala sozinho só o que ele já tem
+  (pacote base da região ativa + municípios baixados), com `UNMETERED` + `requiresCharging` + `storageNotLow`
+  (padrão "só carregando": ajuste "Também sem carregar"). O APK nunca é instalado sozinho (o Android exige toque):
+  é baixado e uma notificação "Atualização do sHub pronta" leva à instalação.
+- Download iniciado pelo usuário: trabalho expresso/longo do WorkManager em primeiro plano (`dataSync`), com tratamento
+  de recusa do sistema (Android 12+: `ForegroundServiceStartNotAllowedException`; Android 15: limite diário de 6 h)
+  — se não puder ir para primeiro plano, roda enquanto o app está visível e pede para manter o app aberto.
+- Antes de baixar: espaço livre (`StorageManager`/`usableSpace`) ≥ pendente (tamanho de transporte + tamanho final
+  quando comprimido) + 10 % + 200 MB; senão, mensagem clara em pt-BR com quanto falta.
+
+## 5. Robustez do download (app)
+
+- Tentativas: zera a contagem quando a rodada avançou bytes; erro permanente (404/410/416) não é repetido; 404 → relê o
+  catálogo e continua o mesmo parcial pelo link novo se o SHA-256 for o mesmo.
+- Wi-Fi exige `NET_CAPABILITY_VALIDATED` (portal cativo não conta como Wi-Fi). Resposta 200 a um pedido com Range só
+  zera o parcial se `Content-Length` == tamanho esperado e o tipo não for texto/HTML.
+- SHA-256 calculado durante o download (sem reler o arquivo); `fsync` antes de instalar.
+- Erros mostrados ao usuário sempre em pt-BR.
+
+## 6. Versões
+
+App 2.5.0 (versionCode 20500). Worker v8. Manifesto continua `schema: 1` (campos novos são opcionais).
