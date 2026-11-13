@@ -368,3 +368,54 @@ test("falha do Drive ao ler o índice de municípios usa a reserva (não some co
     globalThis.fetch = realFetch;
   }
 });
+
+test("/tiles entrega catálogo completo de mosaicos PMTiles com CORS", async () => {
+  const res = await call("/tiles");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(res.headers.get("Access-Control-Expose-Headers"), "Content-Range, Content-Length, Accept-Ranges, ETag");
+  const data = await res.json();
+  assert.equal(data.service, "sHub Tiles Stream");
+  assert.equal(data.format, "pmtiles");
+  assert.equal(data.count, 13);
+  const cacoal = data.tiles.find((t) => t.id === "cacoal");
+  assert.ok(cacoal);
+  assert.equal(cacoal.name, "Cacoal");
+  assert.equal(cacoal.uf, "RO");
+  assert.deepEqual(cacoal.zoom, undefined);
+  assert.equal(cacoal.minzoom, 14);
+  assert.equal(cacoal.maxzoom, 17);
+  assert.equal(cacoal.url, "https://w.example/tiles/cacoal.pmtiles");
+  assert.equal(cacoal.protocol_url, "pmtiles://https://w.example/tiles/cacoal.pmtiles");
+});
+
+test("/tiles/:slug faz streaming de PMTiles com Range (206) e cache", async () => {
+  CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"] = "PMTilesMagicContentHeaderAndTiles";
+  try {
+    const res = await call("/tiles/cacoal", { headers: { Range: "bytes=2-10" } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("Content-Type"), "application/vnd.pmtiles");
+    assert.equal(res.headers.get("Accept-Ranges"), "bytes");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.ok(res.headers.get("Cache-Control")?.includes("public"));
+    assert.equal(await res.text(), "TilesMagicContentHeaderAndTiles");
+
+    // Teste com extensão .pmtiles e alias
+    const resExt = await call("/tiles/cacoal.pmtiles", { headers: { Range: "bytes=2-10" } });
+    assert.equal(resExt.status, 206);
+
+    // Mosaico inexistente responde 404
+    const res404 = await call("/tiles/municipio_desconhecido");
+    assert.equal(res404.status, 404);
+  } finally {
+    delete CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"];
+  }
+});
+
+test("OPTIONS preflight responde 204 com cabeçalhos CORS completos", async () => {
+  const res = await call("/tiles/cacoal", { method: "OPTIONS" });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(res.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
+  assert.ok(res.headers.get("Access-Control-Allow-Headers")?.includes("Range"));
+});

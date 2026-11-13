@@ -1,7 +1,11 @@
-/** Respostas HTTP padronizadas. Sem CORS: o único cliente é o app nativo. */
+/** Respostas HTTP padronizadas com CORS e suporte a streaming de PMTiles. */
 export const BASE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer"
+  "Referrer-Policy": "no-referrer",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-None-Match",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag"
 };
 
 export class HttpError extends Error {
