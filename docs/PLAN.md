@@ -26,6 +26,13 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 - Adiado para a fase oficial: armazenamento de objetos, catálogo por UF com cache (ETag), limite de requisições e
   controle de acesso por aparelho.
 
+- **Travas de origem retiradas pelo usuário para testes (13/11/2026):** o usuário decidiu retirar, por conta própria,
+  a verificação de origem/licença das imagens de satélite (`SATELLITE_ORIGINS` em `pipeline/shub_pipeline/areas.py`,
+  usada em `pipeline/build_area.py` e `pipeline/ingest.py`), para testes de qualidade e validação da base de dados. Com
+  isso o pipeline passa a empacotar e publicar imagem de qualquer origem, inclusive sem licença conferida para uso
+  offline nos celulares (ex.: mosaicos do Google Maps). A alteração é feita pelo usuário; o assistente não a fez. Ver
+  SECURITY.md ("Pendências conhecidas") para o que precisa ser desfeito antes de qualquer uso oficial.
+
 ## Princípios
 
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.

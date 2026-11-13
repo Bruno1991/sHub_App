@@ -73,7 +73,8 @@ desde o 2.4.0 (Worker v7: `areas` em `/catalog` e `/regions/<uf>`). Apps 2.3.x i
 **Ingestão automática (recomendada):** jogue os `.pmtiles` de satélite, com qualquer nome, em `.data/entrada/` e rode
 `pipeline/ingest.py`. Ele lê o cabeçalho e os metadados (tipo de tile, zooms, limites, origem), descobre os municípios
 que o arquivo cobre em pelo menos metade (malha do IBGE), recorta um PMTiles por município com o nome padrão e chama o
-`build_area.py`. Um arquivo com vários municípios vira vários pacotes. Só entra origem com licença conferida
+`build_area.py`. Um arquivo com vários municípios vira vários pacotes. (Desde 13/11/2026 o usuário retirou, para testes,
+a trava de origem descrita a seguir; ver SECURITY.md, "Pendências conhecidas".) Só entra origem com licença conferida
 (`SATELLITE_ORIGINS` em `shub_pipeline/areas.py`; o sMosaic grava a licença nos metadados, então o CBERS-4A é
 reconhecido sozinho); o resto é recusado com o motivo.
 

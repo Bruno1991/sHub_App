@@ -23,6 +23,13 @@
 
 ## Pendências conhecidas
 
+- **Origem/licença das imagens sem trava (decisão do usuário, 13/11/2026, para testes de qualidade e validação da base
+  de dados):** sem a verificação de `SATELLITE_ORIGINS`, o pipeline aceita satélite de qualquer origem. Imagem de mapas
+  comerciais (Google Maps, Esri etc.) baixada em massa e copiada para os celulares não tem licença para esse uso; a
+  responsabilidade passa a ser do operador. Antes de qualquer distribuição fora do laboratório ou adoção oficial:
+  restaurar a trava (`SATELLITE_ORIGINS` com só as origens licenciadas), republicar sem esses pacotes (o app apaga o que
+  sai do manifesto) e remover do Drive e do Worker (rotas `/tiles`) as imagens sem licença.
+
 Contexto: laboratório regional (só RO, Drive + Worker; ver PLAN.md, "Fase atual"). As pendências abaixo são
 aceitas nesta fase e devem ser resolvidas na distribuição oficial, que terá outra origem e outra entrega.
 
