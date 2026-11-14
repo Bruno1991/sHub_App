@@ -201,11 +201,11 @@ def test_mapa_padrao_que_nao_pode_ser_recortado_para_antes_de_assinar(tmp_path, 
 # ---------- pacote base (build_region.py) ----------
 
 def test_atribuicao_so_das_fontes_presentes():
-    a = build_region.ATTRIBUTION
-    assert build_region.attribution({"municipalities", "basemap"}) == [a["basemap"], a["municipalities"]]
+    osm, malhas = "© OpenStreetMap (ODbL) · Protomaps", "Malhas © IBGE"
+    assert build_region.attribution({"municipalities", "basemap"}) == [osm, malhas]
     full = build_region.attribution({"network", "clients", "municipalities", "basemap", "satellite"})
-    assert full == ["© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"]
-    assert build_region.attribution({"basemap"}) == [a["basemap"]], "sem a malha, sem crédito do IBGE"
+    assert full == [osm, "Contém dados modificados Copernicus Sentinel", malhas], "mesma lista e ordem de antes do registro"
+    assert build_region.attribution({"basemap"}) == [osm], "sem a malha, sem crédito do IBGE"
 
 
 @pytest.mark.parametrize("bounds, zoom", [

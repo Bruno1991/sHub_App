@@ -181,6 +181,22 @@ unzip -o .data/bin/dl/*.zip pmtiles.exe -d .data/bin
 Publicar uma UF nova continua exigindo autorização explícita (`build_uf.py --uf <UF> --publish --canal teste`, validar
 no A23, depois sem `--canal`). Na fase de laboratório, abrir UF só a pedido do usuário (docs/PLAN.md).
 
+### 1.4 Registro de fontes (linhagem)
+
+`config/fontes.toml` diz de onde vem cada dado entregue: um bloco `[fonte.<id>]` com `nome`, `provedor`,
+`atribuicao` (`""` = nada a creditar), `licenca` (a declarada pela fonte; `""` = não registrada), `conferida`
+(`true` só depois de o usuário revisar a licença) e, no satélite por município, `origem` (o `<origem>` do nome
+`satelite-<origem>_…`). O `build_region` e o `build_area` gravam em cada arquivo do manifesto a lista `sources` com
+os ids das fontes (UPDATES.md §7); os créditos do pacote base saem do registro, na ordem dos blocos.
+
+- Fonte nova: acrescentar o bloco antes de rodar o pipeline. Chave desconhecida é recusada, e toda fonte que o
+  pipeline usa (`provenance.BY_KIND`) precisa estar no arquivo: o build para no início se faltar.
+- Satélite de município com origem sem registro, ou com nome fora do padrão: o arquivo sai sem linhagem
+  (`sources: []`) e o `build_area` avisa (`linhagem  <arquivo>: sem fonte registrada`). O passo 1 não recusa nada.
+- Revisar licença ou conferência no TOML não muda os manifestos (eles levam só os ids); mudar um crédito muda o
+  manifesto do pacote base na próxima geração.
+- Não confundir com a pasta `<uf>/fontes/` do Drive (os insumos do pipeline, §1.1).
+
 ## 2. Worker
 
 ```bash

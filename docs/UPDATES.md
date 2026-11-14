@@ -67,3 +67,29 @@ No manifesto assinado, cada arquivo pode ter `transport`:
 ## 6. Versões
 
 App 2.5.0 (versionCode 20500). Worker v8. Manifesto continua `schema: 1` (campos novos são opcionais).
+
+## 7. Linhagem das fontes (passo 1 da estrutura de dados, 14/11/2026)
+
+`config/fontes.toml` registra cada fonte: nome, provedor, crédito (`atribuicao`), licença declarada e se foi
+conferida. Antes de assinar, o pipeline (`pipeline/shub_pipeline/provenance.py`) grava em cada arquivo do manifesto,
+do pacote base e de cada município, os ids das fontes de que ele foi feito:
+
+```json
+{"kind": "addresses", "name": "enderecos_mt_comodoro.sqlite", "size": 1500000, "sha256": "…",
+ "sources": ["ibge-censo-2022", "osm-protomaps"]}
+```
+
+- Pelo tipo do arquivo (`provenance.BY_KIND`). Satélite por município: a fonte cuja `origem` é a escrita no nome
+  padrão `satelite-<origem>_…`; origem sem registro, ou nome fora do padrão, sai com `[]` e um aviso no build (sem
+  palpite de origem).
+- O manifesto leva só os ids: o registro fica no config (o catálogo do passo 3 o levará junto). Assim, revisar uma
+  licença no TOML não gera versão nova de pacote.
+- Nada aqui é regra: licença e conferência são só dados, e a política que os usar fica num ponto só, na publicação
+  (passo 6, quando a adoção oficial pedir).
+- `attribution` continua com os mesmos textos e a mesma ordem. No pacote base ele já sai do registro (na ordem dos
+  blocos do TOML); nos municípios, ainda de `shub_pipeline/areas.py`. Um teste confere que os textos são os mesmos.
+- O app 2.5 e o Worker v8 ignoram o campo: `PackagesTest` verifica e lê um manifesto real assinado com a linhagem.
+- Município: o manifesto anterior só é mantido se nada mudou além de `version`/`createdAt`. Por isso cada município
+  ganha versão nova uma vez, com os mesmos arquivos; no app ela aparece uma vez com "nada a baixar".
+- Versão sempre maior que a anterior (o app compara o texto e só aceita versão maior): gerado de novo no mesmo
+  minuto, o manifesto ganha os segundos (`aaaa.mm.dd.hhmmss`), o que mantém ordem de texto = ordem de data.

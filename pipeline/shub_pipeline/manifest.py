@@ -96,6 +96,24 @@ def transport_paths(m: dict, folder: Path) -> list[Path]:
     return [folder / f["transport"]["name"] for f in m["files"] if "transport" in f]
 
 
+def next_version(previous: str | None = None, now: datetime | None = None) -> str:
+    """aaaa.mm.dd.hhmm, sempre maior que [previous]: o app compara o texto (ordem de texto = ordem de data) e só
+    aceita versão maior. Gerado de novo no mesmo minuto, ganha os segundos; no mesmo segundo, um dígito a mais."""
+    now = now or datetime.now(timezone.utc)
+    for v in (now.strftime("%Y.%m.%d.%H%M"), now.strftime("%Y.%m.%d.%H%M%S")):
+        if previous is None or v > previous:
+            return v
+    return previous + "1"
+
+
+def previous_version(path: Path) -> str | None:
+    """Versão do manifesto já gerado em [path]; None se não houver ou não der para ler."""
+    try:
+        return str(json.loads(path.read_bytes())["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def build(region: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
     """[files] = [(kind, caminho)].
 
@@ -108,7 +126,7 @@ def build(region: dict, files: list[tuple[str, Path]], version: str | None = Non
         "schema": 1,
         "region": region["uf"],
         "name": region["name"],
-        "version": version or now.strftime("%Y.%m.%d.%H%M"),
+        "version": version or next_version(now=now),
         "createdAt": now.isoformat(timespec="seconds"),
         "bounds": region["bounds"],
         "center": region["center"],
@@ -153,6 +171,17 @@ def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = 
     m["area"] = area["id"]
     m["code"] = str(area["code"])
     return validate(m)
+
+
+VOLATILE = ("version", "createdAt")
+
+
+def same_content(previous: dict | None, m: dict) -> bool:
+    """[previous] diz o mesmo que [m] fora a versão e a data? Então nada mudou e o anterior continua valendo (o app
+    não vê "atualização" à toa); qualquer outra diferença (arquivo, limites, créditos, linhagem) gera versão nova."""
+    def body(x: dict) -> dict:
+        return {k: v for k, v in x.items() if k not in VOLATILE}
+    return previous is not None and body(previous) == body(m)
 
 
 def canonical(manifest: dict) -> bytes:

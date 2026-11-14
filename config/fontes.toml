@@ -1,0 +1,67 @@
+# Registro de fontes do sHub: de onde vem cada dado entregue ao app (passo 1 da estrutura de dados, docs/UPDATES.md §7).
+#
+# O pipeline grava a linhagem no manifesto: em cada arquivo, a lista `sources` com os ids abaixo. O registro fica só
+# aqui (o catálogo do passo 3 o levará junto). Nada aqui é regra: licença e conferência são só dados, e a política que
+# vier a usá-los fica num ponto só, na publicação (passo 6, quando a adoção oficial pedir).
+#
+#   nome        o que é o dado (obrigatório)
+#   provedor    quem fornece (obrigatório)
+#   atribuicao  crédito mostrado no app (obrigatório); "" = nada a creditar (dado interno). A ordem dos blocos é a
+#               ordem dos créditos no manifesto do pacote base
+#   licenca     licença declarada pela fonte; "" = ainda não registrada
+#   conferida   true só depois de o usuário revisar e registrar a licença para uso offline nos celulares
+#   origem      só satélite por município: o <origem> do nome satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles
+#
+# Chave desconhecida é recusada. Toda fonte que o pipeline usa (pipeline/shub_pipeline/provenance.py, BY_KIND) precisa
+# estar aqui. Satélite por município com origem sem registro, ou com nome fora do padrão satelite-<origem>_…, sai sem
+# linhagem (`sources: []`), com aviso no build.
+
+[fonte.osm-protomaps]
+nome       = "OpenStreetMap (build diário do Protomaps, basemap v4)"
+provedor   = "OpenStreetMap · Protomaps"
+atribuicao = "© OpenStreetMap (ODbL) · Protomaps"
+licenca    = "ODbL 1.0"
+conferida  = false
+
+[fonte.copernicus-sentinel2]
+nome       = "Mosaico Sentinel-2 L2A (TCI 10 m) da região"
+provedor   = "Copernicus (ESA)"
+atribuicao = "Contém dados modificados Copernicus Sentinel"
+licenca    = ""
+conferida  = false  # pendente em s_Mosaic_Sat/docs/LICENSING.md
+
+[fonte.inpe-cbers4a]
+nome       = "Mosaico CBERS-4A 2 m por município (sMosaic)"
+provedor   = "INPE"
+atribuicao = "Imagem CBERS-4A © INPE (CC BY 4.0)"
+licenca    = "CC BY 4.0"
+conferida  = false  # pendente em s_Mosaic_Sat/docs/LICENSING.md
+origem     = "cbers4a"
+
+[fonte.ibge-malhas]
+nome       = "Malha municipal (API de malhas do IBGE)"
+provedor   = "IBGE"
+atribuicao = "Malhas © IBGE"
+licenca    = ""
+conferida  = false
+
+[fonte.ibge-censo-2022]
+nome       = "Censo 2022: CNEFE e malha de setores censitários"
+provedor   = "IBGE"
+atribuicao = "Endereços: IBGE – CNEFE e Malha de Setores Censitários, Censo 2022 (dados derivados)"
+licenca    = ""
+conferida  = false
+
+[fonte.distribuidora-rede]
+nome       = "Rede elétrica exportada do sistema da distribuidora"
+provedor   = "Distribuidora de energia"
+atribuicao = ""
+licenca    = ""
+conferida  = false
+
+[fonte.distribuidora-clientes]
+nome       = "Unidades consumidoras exportadas do sistema da distribuidora"
+provedor   = "Distribuidora de energia"
+atribuicao = ""
+licenca    = ""
+conferida  = false

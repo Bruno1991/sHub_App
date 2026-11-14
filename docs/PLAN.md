@@ -29,6 +29,10 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   gera uma UF do zero a partir dele (OPERATIONS.md §1.3). Primeiro uso: **MT só com Comodoro e Rondolândia**
   (municípios da divisa pedidos pelo usuário): municípios + mapa padrão no pacote base, endereços por município, sem
   rede/clientes/satélite. Gerado localmente; publicação aguardando o OK do usuário.
+- **Registro de fontes e linhagem (14/11/2026):** passo 1 da proposta de estrutura de dados. `config/fontes.toml`
+  registra as fontes, e cada arquivo do manifesto leva os ids das suas fontes em `sources` (UPDATES.md §7,
+  OPERATIONS.md §1.4). Só registra: licença e conferência são campos, sem regra aplicada. Os apps instalados ignoram
+  o campo.
 
 - **Travas de origem retiradas pelo usuário para testes (13/11/2026):** o usuário decidiu retirar, por conta própria,
   a verificação de origem/licença das imagens de satélite (`SATELLITE_ORIGINS` em `pipeline/shub_pipeline/areas.py`,

@@ -76,7 +76,7 @@ def parse(text: str) -> dict[str, Region]:
 
 
 def load(path: Path = CONFIG) -> dict[str, Region]:
-    return parse(path.read_text(encoding="utf-8"))
+    return parse(path.read_text(encoding="utf-8-sig"))  # aceita o BOM que o PowerShell 5.1 grava
 
 
 def get(uf: str, path: Path = CONFIG) -> Region:

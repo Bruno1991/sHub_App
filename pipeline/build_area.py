@@ -8,8 +8,9 @@ Cada município (código IBGE de 7 dígitos) vira ../.data/packages/<uf>/areas/<
   pelo build_region.py) pelo limite do município, com ~110 m de margem;
 - satelite-<origem>_<uf>_<slug>_z<min>-<max>.pmtiles: copiado de ../.data/sources/<uf>/areas/<slug>/ (mosaico do
   sMosaic, ex.: CBERS-4A 2 m), se existir;
-- manifest_<uf>_<slug>.json(.sig): manifesto assinado (mesma chave do pacote da região).
-Se nada mudou (mesmos SHA-256), o manifesto anterior é mantido: a versão só muda quando um arquivo muda.
+- manifest_<uf>_<slug>.json(.sig): manifesto assinado (mesma chave do pacote da região), com a linhagem de cada
+  arquivo (config/fontes.toml, shub_pipeline/provenance.py).
+Se o manifesto não mudou (fora versão e data: arquivos, limites, créditos e linhagem), o anterior é mantido.
 Com --publish, envia para o Drive <uf>/<slug>/ só o que mudou, o manifesto por último, o README.md do município e,
 no fim, regrava <uf>/areas_<uf>.json (índice que o Worker lê: manifestos assinados e IDs dos arquivos) e o README.md
 da UF. Município só entra no índice com manifesto, assinatura e todos os arquivos no Drive. Padrão de nomes em shub_pipeline/layout.py e shub_pipeline/areas.py.
@@ -25,7 +26,7 @@ from pathlib import Path
 
 from shapely.geometry import shape
 
-from shub_pipeline import areas, manifest, municipalities, publish
+from shub_pipeline import areas, manifest, municipalities, provenance, publish
 from shub_pipeline.common import DATA_ROOT, WORK
 from shub_pipeline.drive import Drive
 
@@ -34,16 +35,8 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 
-def same_files(previous: dict | None, files: list[tuple[str, Path]]) -> bool:
-    """O manifesto anterior descreve exatamente estes arquivos (nome, tipo, tamanho, SHA-256)?"""
-    if not previous:
-        return False
-    old = {(f["kind"], f["name"], f["size"], f["sha256"], "transport" in f) for f in previous.get("files", [])}
-    new = {(k, p.name, p.stat().st_size, manifest.sha256(p), p.suffix in manifest.GZIP_SUFFIXES) for k, p in files}
-    return old == new  # manifesto sem o transporte gzip (anterior ao 2.5.0) é refeito
-
-
-def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Path, state_db: Path, sk) -> dict | None:
+def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Path, state_db: Path, sk,
+              registry: dict[str, provenance.Source] | None = None) -> dict | None:
     slug = areas.slug(name)
     out = out_root / slug
     out.mkdir(parents=True, exist_ok=True)
@@ -91,9 +84,6 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
 
     man_path = out / areas.manifest_name(uf, slug)
     previous = json.loads(man_path.read_bytes()) if man_path.exists() else None
-    if same_files(previous, files) and (out / (man_path.name + ".sig")).exists():
-        print(f"   manifesto mantido (versão {previous['version']})", flush=True)
-        return previous
     minx, miny, maxx, maxy = geom.bounds
     c = geom.representative_point()
     m = manifest.build_area({
@@ -101,7 +91,12 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
         "bounds": [round(minx, 5), round(miny, 5), round(maxx, 5), round(maxy, 5)],
         "center": [round(c.x, 5), round(c.y, 5), 11],
         "attribution": areas.attribution(files),
-    }, files)
+    }, files, manifest.next_version(previous["version"] if previous else None))
+    for unregistered in provenance.annotate(m, registry if registry is not None else provenance.load()):
+        print(f"   linhagem  {unregistered}: sem fonte registrada em config/fontes.toml (sai sem linhagem)", flush=True)
+    if manifest.same_content(previous, m) and (out / (man_path.name + ".sig")).exists():
+        print(f"   manifesto mantido (versão {previous['version']})", flush=True)
+        return previous
     body, sig = manifest.sign(m, sk)
     assert manifest.verify(body, sig, manifest.public_key_b64(sk))
     man_path.write_bytes(body)
@@ -126,12 +121,13 @@ def main() -> int:
     unknown = [c for c in a.areas if c not in geoms]
     if unknown:
         sys.exit(f"códigos fora da UF {uf.upper()}: {unknown}")
+    registry = provenance.load()
     sk = manifest.load_signing_key()
     out_root = DATA_ROOT / "packages" / uf / "areas"
     built = []
     for code in a.areas:
         m = build_one(uf, code, names.get(code, code), geoms[code], DATA_ROOT / "sources" / uf / "areas", out_root,
-                      WORK / uf / f"enderecos_{uf}.sqlite", sk)
+                      WORK / uf / f"enderecos_{uf}.sqlite", sk, registry)
         if m:
             built.append(m)
     if a.publish and built:

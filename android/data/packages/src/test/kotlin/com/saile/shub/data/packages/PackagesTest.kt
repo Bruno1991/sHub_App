@@ -29,6 +29,26 @@ class PackagesTest {
         assertTrue(m.totalSize > 500_000_000)
     }
 
+    @Test
+    fun `current pipeline manifest with lineage is accepted and lineage is ignored`() {
+        // passo 1 da estrutura de dados (docs/UPDATES.md §7): `sources` em cada arquivo, que o app não lê
+        val raw = res("manifest_ro_lineage.json")
+        val sig = String(res("manifest_ro_lineage.json.sig")).trim()
+        assertTrue(ManifestVerifier(String(res("manifest_public_key.txt"))).verify(raw, sig))
+        val m = RegionManifest.parse(raw)
+        assertEquals(listOf(PackageKind.NETWORK, PackageKind.CLIENTS, PackageKind.MUNICIPALITIES, PackageKind.BASEMAP, PackageKind.SATELLITE), m.files.map { it.kind })
+        assertEquals(listOf("© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"), m.attribution)
+        assertTrue(m.file(PackageKind.NETWORK)!!.transport != null)
+        val plain = JSONObject(String(raw, Charsets.UTF_8)).apply {
+            val files = getJSONArray("files")
+            for (i in 0 until files.length()) assertTrue(files.getJSONObject(i).remove("sources") != null)
+        }.toString().toByteArray()
+        val withoutLineage = RegionManifest.parse(plain)
+        assertEquals(withoutLineage.files, m.files)
+        assertEquals(withoutLineage.attribution, m.attribution)
+        assertEquals(withoutLineage.version, m.version)
+    }
+
     private fun manifestJson(vararg files: Pair<String, String>, createdAt: String? = "2026-11-10T12:30:00+00:00") = JSONObject()
         .put("schema", 1).put("region", "RO").put("name", "Rondônia").put("version", "2026.11.10.1230")
         .apply { createdAt?.let { put("createdAt", it) } }

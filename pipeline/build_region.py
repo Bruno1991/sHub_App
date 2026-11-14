@@ -12,6 +12,9 @@ do regioes.toml muda ou com --refazer-padrao (shub_pipeline/basemap.py); sem ele
 Saída em ../.data/packages/<uf>/ (pacote base, entregue a todos). Com --publish, envia ao Drive <uf>/ só o que mudou,
 o manifesto por último e atualiza o <uf>/README.md.
 
+O manifesto leva a linhagem de cada arquivo e os créditos das fontes, ambos do config/fontes.toml
+(shub_pipeline/provenance.py).
+
 Endereços e satélite de alta resolução são por município desde o 2.4.0 (build_area.py). Aqui só se gera o banco de
 endereços da cobertura, intermediário em ../.data/work/<uf>/enderecos_<uf>.sqlite, que o build_area recorta. As
 fontes do IBGE (enderecos-cnefe_<uf>.zip, setores-ibge_<uf>.gpkg) são baixadas sozinhas se faltarem; com
@@ -28,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from shub_pipeline import addresses, basemap, clients, layout, manifest, municipalities, network, regions
+from shub_pipeline import addresses, basemap, clients, layout, manifest, municipalities, network, provenance, regions
 from shub_pipeline import publish
 from shub_pipeline.common import DATA_ROOT, WORK
 from shub_pipeline.drive import Drive
@@ -37,12 +40,6 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
-# tipo do pacote base → crédito exigido pela fonte; entra no manifesto só se o arquivo estiver no pacote
-ATTRIBUTION = {
-    "basemap": basemap.ATTRIBUTION,
-    "satellite": "Contém dados modificados Copernicus Sentinel",
-    "municipalities": "Malhas © IBGE",
-}
 OPTIONAL = ("network", "clients", "satellite")   # sem fonte, o já gerado é mantido; --remover tira do pacote
 
 
@@ -62,9 +59,9 @@ def copy_maps(uf: str, src: Path, out: Path, skip=()) -> list[tuple[str, Path]]:
     return [(k, out / n) for k, n in map_files(uf) if (out / n).exists()]
 
 
-def attribution(kinds: set[str]) -> list[str]:
-    """Atribuições da região: só das fontes cujos arquivos fazem parte do pacote."""
-    return [text for kind, text in ATTRIBUTION.items() if kind in kinds]
+def attribution(kinds: set[str], registry: dict[str, provenance.Source] | None = None) -> list[str]:
+    """Créditos do pacote base: os das fontes (config/fontes.toml) dos arquivos que fazem parte dele."""
+    return provenance.attribution(registry if registry is not None else provenance.load(), [(k, "") for k in kinds])
 
 
 def fit_camera(bounds, width_dp: int = 400, height_dp: int = 700) -> list[float]:
@@ -135,6 +132,7 @@ def main() -> int:
     a = ap.parse_args()
     uf = a.uf.lower()
     region = regions.get(uf)
+    registry = provenance.load()  # config errado para aqui, antes dos passos demorados
     for flag, given, configured in (("--ibge", a.ibge, region.ibge), ("--name", a.name, region.name)):
         if given is not None and given != configured:
             sys.exit(f"{flag} {given!r} difere do config/regioes.toml ({configured!r}): a configuração é a fonte única")
@@ -188,10 +186,12 @@ def main() -> int:
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],
         "center": fit_camera(cover.bounds),
-        "attribution": attribution({k for k, _ in files}),
+        "attribution": attribution({k for k, _ in files}, registry),
     }
     sk = manifest.load_signing_key()
-    m = manifest.validate(manifest.build(info, files))
+    m = manifest.build(info, files, manifest.next_version(manifest.previous_version(out / f"manifest_{uf}.json")))
+    provenance.annotate(m, registry)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
+    m = manifest.validate(m)
     body, sig = manifest.sign(m, sk)
     (out / f"manifest_{uf}.json").write_bytes(body)
     (out / f"manifest_{uf}.json.sig").write_text(sig)
