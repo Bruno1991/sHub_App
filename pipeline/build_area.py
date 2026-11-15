@@ -26,7 +26,7 @@ from pathlib import Path
 
 from shapely.geometry import shape
 
-from shub_pipeline import areas, manifest, municipalities, provenance, publish
+from shub_pipeline import areas, checks, manifest, municipalities, provenance, publish
 from shub_pipeline.common import DATA_ROOT, WORK
 from shub_pipeline.drive import Drive
 
@@ -81,6 +81,7 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
     if not files:
         print("   nada para empacotar", flush=True)
         return None
+    checks.check_files(files, area_bounds=geom.bounds)   # PackageCheckError: nada deste município é assinado
 
     man_path = out / areas.manifest_name(uf, slug)
     previous = json.loads(man_path.read_bytes()) if man_path.exists() else None
@@ -98,7 +99,7 @@ def build_one(uf: str, code: str, name: str, geom, src_root: Path, out_root: Pat
         print(f"   manifesto mantido (versão {previous['version']})", flush=True)
         return previous
     body, sig = manifest.sign(m, sk)
-    assert manifest.verify(body, sig, manifest.public_key_b64(sk))
+    manifest.check_signature(body, sig, sk)
     man_path.write_bytes(body)
     (out / (man_path.name + ".sig")).write_text(sig)
     print(f"   manifesto versão {m['version']} · {len(files)} arquivo(s)", flush=True)

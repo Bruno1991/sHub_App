@@ -200,3 +200,9 @@ def verify(body: bytes, sig_b64: str, public_der_b64: str) -> bool:
         return vk.verify(base64.b64decode(sig_b64), body, hashfunc=hashlib.sha256, sigdecode=sigdecode_der)
     except Exception:  # noqa: BLE001
         return False
+
+
+def check_signature(body: bytes, sig_b64: str, sk: SigningKey) -> None:
+    """Confere a assinatura recém-feita antes de gravar (checagem explícita: `assert` some com python -O)."""
+    if not verify(body, sig_b64, public_key_b64(sk)):
+        raise SigningKeyError("a assinatura recém-gerada não confere com a chave pública; nada foi gravado")

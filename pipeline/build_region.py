@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from shub_pipeline import addresses, basemap, clients, layout, manifest, municipalities, network, provenance, regions
+from shub_pipeline import addresses, basemap, checks, clients, layout, manifest, municipalities, network, provenance, regions
 from shub_pipeline import publish
 from shub_pipeline.common import DATA_ROOT, WORK
 from shub_pipeline.drive import Drive
@@ -182,6 +182,10 @@ def main() -> int:
 
     print("[6/6] manifesto assinado", flush=True)
     files = [(k, p) for k in layout.BASE_KINDS if (p := out / layout.delivered_name(uf, k)).exists()]
+    try:
+        checks.check_files(files, area_bounds=cover.bounds)   # banco pela metade ou PMTiles errado não é assinado
+    except checks.PackageCheckError as e:
+        raise SystemExit(f"{e}. Nada foi assinado.") from e
     info = {
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],
@@ -193,9 +197,9 @@ def main() -> int:
     provenance.annotate(m, registry)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
     m = manifest.validate(m)
     body, sig = manifest.sign(m, sk)
+    manifest.check_signature(body, sig, sk)
     (out / f"manifest_{uf}.json").write_bytes(body)
     (out / f"manifest_{uf}.json.sig").write_text(sig)
-    assert manifest.verify(body, sig, manifest.public_key_b64(sk))
     print(json.dumps({k: m[k] for k in ("region", "version")}), f"{len(m['files'])} arquivos", flush=True)
     for f in m["files"]:
         print(f"   {f['kind']:15s} {f['name']:26s} {f['size'] / 1e6:9.1f} MB  {f['sha256'][:12]}", flush=True)

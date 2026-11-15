@@ -178,7 +178,7 @@ def test_split_addresses_por_municipio(tmp_path):
     assert {"area_rtree", "via_rtree", "ponto_rtree"} <= tables
 
 
-def test_build_area_manifesto_assinado_e_versao_estavel(tmp_path):
+def test_build_area_manifesto_assinado_e_versao_estavel(tmp_path, pmtiles):
     import build_area
     from shapely.geometry import box
     from shub_pipeline import areas
@@ -187,7 +187,7 @@ def test_build_area_manifesto_assinado_e_versao_estavel(tmp_path):
     _state_db(state)
     src = tmp_path / "sources" / "areas"
     (src / "teste").mkdir(parents=True)
-    (src / "teste" / "satelite-cbers4a_xx_teste_z12-16.pmtiles").write_bytes(b"PMTilesteste")
+    pmtiles(src / "teste" / "satelite-cbers4a_xx_teste_z12-16.pmtiles", payload=b"teste")
     sk = manifest.load_or_create_key(tmp_path / "k.pem")
     out = tmp_path / "packages"
     m = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), src, out, state, sk)
@@ -284,7 +284,7 @@ def test_enderecos_nome_e_banco(tmp_path):
     assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone() is not None
 
 
-def test_build_area_recorte_deterministico_e_origem_sem_licenca(tmp_path):
+def test_build_area_recorte_deterministico_e_origem_sem_licenca(tmp_path, pmtiles):
     import build_area
     from shapely.geometry import box
     state = tmp_path / "enderecos_xx.sqlite"
@@ -299,7 +299,7 @@ def test_build_area_recorte_deterministico_e_origem_sem_licenca(tmp_path):
     assert m2["files"][0]["sha256"] == sha1 and m2["version"] == m1["version"], "recorte refeito é idêntico"
     assert m1["attribution"][0].startswith("Endereços: IBGE")
     # satélite Google / operacional é empacotado com sucesso (trava de licença removida)
-    (src / "teste" / "satelite-google_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles\x03")
+    pmtiles(src / "teste" / "satelite-google_xx_teste_z14-19.pmtiles", zooms=(14, 19))
     m3 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
     assert any(f["kind"] == "satellite_detail" for f in m3["files"])
     assert "sHub / Operação de Campo Rondônia" in m3["attribution"]
@@ -499,15 +499,15 @@ def test_validacao_de_nome_igual_a_do_app(tmp_path):
             manifest.validate(m)
 
 
-def test_satelite_empacotado_de_origem_sem_licenca_tambem_e_recusado(tmp_path):
-    # Com a trava de licença removida, o satélite empacotado é mantido e aceito
+def test_satelite_empacotado_sem_fonte_e_mantido_e_aceito(tmp_path, pmtiles):
+    """Sem a fonte neste PC, o satélite já empacotado é mantido (publicar sem ele apagaria a camada dos celulares)."""
     import build_area
     from shapely.geometry import box
     state = tmp_path / "enderecos_xx.sqlite"
     _state_db(state)
     out = tmp_path / "out"
     (out / "teste").mkdir(parents=True)
-    (out / "teste" / "satelite-google_xx_teste_z14-19.pmtiles").write_bytes(b"PMTiles\x03")
+    pmtiles(out / "teste" / "satelite-google_xx_teste_z14-19.pmtiles", zooms=(14, 19))
     m = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
                              manifest.load_or_create_key(tmp_path / "k.pem"))
     assert any(f["name"] == "satelite-google_xx_teste_z14-19.pmtiles" for f in m["files"])

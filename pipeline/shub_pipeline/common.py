@@ -64,19 +64,53 @@ def decode_parts(blob: bytes) -> list[list[tuple[float, float]]]:
     return parts
 
 
-def new_db(path: Path) -> sqlite3.Connection:
+PARTIAL = ".partial"
+
+
+class BuildDb(sqlite3.Connection):
+    """Banco em construção: grava em <destino>.partial; só finish_db (íntegro) troca pelo destino."""
+    target: Path
+    partial: Path
+
+
+def new_db(path: Path) -> BuildDb:
+    """Banco novo em <path>.partial (journal desligado, rápido). O destino anterior fica intacto até o finish_db:
+    um Ctrl+C ou erro no meio nunca deixa banco pela metade com o nome final (que poderia ser assinado depois)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.unlink()
-    db = sqlite3.connect(path)
+    tmp = path.with_name(path.name + PARTIAL)
+    tmp.unlink(missing_ok=True)   # sobra de uma rodada interrompida
+    db = sqlite3.connect(tmp, factory=BuildDb)
+    db.target, db.partial = path, tmp
     db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA page_size=4096;")
     db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
     db.execute("INSERT INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
     return db
 
 
-def finish_db(db: sqlite3.Connection) -> None:
+_FTS_UNCHECKABLE = re.compile(r"^unable to validate the inverted index for FTS[34] table (?:\w+\.)?(\w+):")
+
+
+def quick_check(db: sqlite3.Connection) -> list[str]:
+    """Problemas do `PRAGMA quick_check` (lista vazia = íntegro). O SQLite novo tenta validar o índice das tabelas
+    FTS e não consegue nas sem conteúdo (content=""), que é como a busca é gravada: essa mensagem não é corrupção."""
+    contentless = {name for name, sql in db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
+                   if sql and "VIRTUAL TABLE" in sql.upper() and 'content=""' in sql.replace(" ", "")}
+    problems = []
+    for (line,) in db.execute("PRAGMA quick_check").fetchall():
+        m = _FTS_UNCHECKABLE.match(str(line))
+        if line != "ok" and not (m and m.group(1) in contentless):
+            problems.append(str(line))
+    return problems
+
+
+def finish_db(db: BuildDb) -> None:
+    """Fecha o banco, confere com quick_check e só então troca pelo destino (os.replace é atômico no mesmo disco)."""
     db.commit()
     db.execute("ANALYZE")
     db.execute("VACUUM")
+    problems = quick_check(db)
     db.close()
+    if problems:
+        db.partial.unlink(missing_ok=True)
+        raise sqlite3.DatabaseError(f"{db.target.name}: quick_check falhou ({'; '.join(problems[:5])})")
+    db.partial.replace(db.target)

@@ -290,9 +290,8 @@ def build(out: Path,
           areas: Iterable[tuple[str | None, bool, list[list[tuple[float, float]]]]] = (),
           points: Iterable[tuple[str, float, float]] = (),
           meta: dict[str, str] | None = None) -> dict[str, int]:
-    """Grava o banco (gravação em .partial e troca no fim). Devolve as contagens de cada tabela."""
-    tmp = out.with_name(out.name + ".partial")
-    db = new_db(tmp)
+    """Grava o banco (gravação em .partial e troca no fim, common.new_db). Devolve as contagens de cada tabela."""
+    db = new_db(out)
     db.executescript("""
         CREATE TABLE area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL);
         CREATE VIRTUAL TABLE area_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
@@ -320,7 +319,6 @@ def build(out: Path,
     for k, v in {**(meta or {}), **{f"count_{k}": str(v) for k, v in counts.items()}}.items():
         db.execute("INSERT INTO meta VALUES (?,?)", (k, v))
     finish_db(db)
-    tmp.replace(out)
     return counts
 
 

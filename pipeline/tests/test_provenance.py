@@ -123,7 +123,7 @@ def test_versao_sempre_maior_que_a_anterior(tmp_path):
     assert manifest.previous_version(tmp_path / "ruim.json") is None
 
 
-def test_municipio_ganha_linhagem_uma_vez_e_depois_mantem(tmp_path):
+def test_municipio_ganha_linhagem_uma_vez_e_depois_mantem(tmp_path, pmtiles):
     """Manifesto de antes do registro (sem `sources`) é refeito uma vez; sem mudança, o seguinte é mantido; mudança
     só de linhagem gera versão maior mesmo no mesmo minuto."""
     reg = provenance.parse(MIN)
@@ -131,7 +131,7 @@ def test_municipio_ganha_linhagem_uma_vez_e_depois_mantem(tmp_path):
     _state_db(state)
     src, out = tmp_path / "src", tmp_path / "out"
     (src / "teste").mkdir(parents=True)
-    (src / "teste" / "satelite-sat_xx_teste_z12-16.pmtiles").write_bytes(b"PMTilesteste")
+    pmtiles(src / "teste" / "satelite-sat_xx_teste_z12-16.pmtiles", payload=b"teste")
     sk = manifest.load_or_create_key(tmp_path / "k.pem")
     geom = box(-61.5, -11.5, -61.4, -11.4)
     m1 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk, reg)
