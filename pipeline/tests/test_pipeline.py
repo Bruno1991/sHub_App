@@ -79,6 +79,16 @@ def test_network_build(tiny_gpkg, tmp_path):
     assert len(common.decode_parts(blob)[0]) >= 2
     sub = db.execute("SELECT code, label FROM feature WHERE kind = 'substation'").fetchone()
     assert sub == ("CAC", "SE CACOAL")
+    # chave estável de cada camada (o app guarda as escolhas por ela)
+    keys = dict(db.execute("SELECT kind, key FROM layer").fetchall())
+    assert keys == {k: k for k in keys}, "uma tabela por regra: a chave é o kind"
+
+
+def test_chave_da_camada_estavel_e_repetidas_numeradas():
+    """Contrato com o app (LayerKeys.kt): kind; repetido → kind-2, kind-3… na ordem; descartada não conta."""
+    assert network.layer_keys(["switch", None, "pole", "switch", "switch"]) ==         ["switch", None, "pole", "switch-2", "switch-3"]
+    # tabela nova de outra regra não muda a chave das outras
+    assert network.layer_keys(["capacitor", "switch", "pole"])[1:] == network.layer_keys(["switch", "pole"])
 
 
 def test_clients_build(tmp_path):

@@ -2,6 +2,7 @@ package com.saile.shub.feature.gis
 
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.core.map.BaseMode
+import com.saile.shub.data.packages.NetworkLayer
 import com.saile.shub.data.packages.Viewport
 import kotlin.math.abs
 import kotlin.math.floor
@@ -46,4 +47,40 @@ internal object Scale {
 
     /** Só vale redesenhar a escala quando o valor muda de verdade (1 %): evita recompor a tela a cada quadro. */
     fun changed(old: Double, new: Double): Boolean = old <= 0 || abs(new - old) / max(old, new) > 0.01
+}
+
+/**
+ * Camadas que o eletricista DESLIGOU, guardadas pela chave estável ([NetworkLayer.key]). Até o 2.6.0 o app guardava
+ * os ids LIGADOS, que mudam quando o pacote traz uma tabela nova: a escolha passava a esconder outra camada e a
+ * camada nova ficava desligada. Guardando as desligadas, camada nova aparece ligada.
+ */
+internal object LayerChoice {
+    private const val SEP = ","
+
+    fun prefKey(uf: String) = "layers_off_$uf"
+
+    /** Chave antiga (ids ligados): RO usava "layers", as outras regiões "layers_<UF>". */
+    fun legacyKey(uf: String) = if (uf == "RO") "layers" else "layers_$uf"
+
+    fun parse(saved: String?): Set<String>? = saved?.split(SEP)?.filterTo(sortedSetOf()) { it.isNotBlank() }
+
+    fun format(off: Set<String>): String = off.sorted().joinToString(SEP)
+
+    /** Escolha antiga → chaves desligadas, pelo banco instalado (o mesmo em que a escolha foi feita). */
+    fun migrate(legacyEnabledIds: String, layers: List<NetworkLayer>): Set<String> {
+        val on = legacyEnabledIds.split(SEP).mapNotNull { it.trim().toIntOrNull() }.toSet()
+        return layers.filter { it.id !in on }.mapTo(sortedSetOf()) { it.key }
+    }
+
+    fun enabledIds(layers: List<NetworkLayer>, off: Set<String>): Set<Int> =
+        layers.filter { it.key !in off }.mapTo(linkedSetOf()) { it.id }
+
+    /** Desligadas depois de uma escolha: as deste banco pelo estado atual, mais as de camadas que este banco não tem
+     *  (preservadas: voltam desligadas se o pacote as trouxer de novo). */
+    fun offAfter(layers: List<NetworkLayer>, enabledIds: Set<Int>, previousOff: Set<String>): Set<String> {
+        val here = layers.mapTo(hashSetOf()) { it.key }
+        return previousOff.filterTo(sortedSetOf()) { it !in here }.apply {
+            layers.filter { it.id !in enabledIds }.mapTo(this) { it.key }
+        }
+    }
 }

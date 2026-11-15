@@ -1,6 +1,7 @@
 package com.saile.shub.feature.gis
 
 import com.saile.shub.core.map.BaseMode
+import com.saile.shub.data.packages.NetworkLayer
 import com.saile.shub.data.packages.Viewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,5 +42,31 @@ class GisRulesTest {
         assertTrue(Scale.changed(0.0, 3.0))
         assertFalse(Scale.changed(3.0, 3.02))
         assertTrue(Scale.changed(3.0, 3.1))
+    }
+
+    private fun layer(id: Int, key: String) = NetworkLayer(id, key, key, "POINT", 1, 0.0, "#000", emptyList(), key)
+
+    @Test fun `legacy enabled ids become disabled keys of the installed database`() {
+        val installed = listOf(layer(1, "capacitor"), layer(2, "switch"), layer(4, "pole"))
+        assertEquals(setOf("pole"), LayerChoice.migrate("1,2", installed))
+        assertEquals(setOf("capacitor", "switch", "pole"), LayerChoice.migrate("", installed))   // tudo desligado
+        assertEquals("layers", LayerChoice.legacyKey("RO"))
+        assertEquals("layers_MT", LayerChoice.legacyKey("MT"))
+    }
+
+    @Test fun `choice survives a package whose ids shifted and new layers start enabled`() {
+        val off = setOf("pole")
+        // pacote novo: tabela "chave fusível" entrou antes e deslocou os ids; camada nova "regulator"
+        val next = listOf(layer(1, "capacitor"), layer(2, "fuse"), layer(3, "switch"), layer(5, "pole"), layer(6, "regulator"))
+        assertEquals(setOf(1, 2, 3, 6), LayerChoice.enabledIds(next, off))
+    }
+
+    @Test fun `toggling keeps choices of layers absent from this package`() {
+        val db = listOf(layer(1, "capacitor"), layer(2, "switch"))
+        val off = LayerChoice.offAfter(db, enabledIds = setOf(2), previousOff = setOf("tower"))
+        assertEquals(setOf("capacitor", "tower"), off)
+        assertEquals(off, LayerChoice.parse(LayerChoice.format(off)))
+        assertEquals(emptySet<String>(), LayerChoice.parse(""))
+        assertNull(LayerChoice.parse(null))
     }
 }

@@ -4,10 +4,31 @@ import org.json.JSONArray
 import java.io.Closeable
 import java.io.File
 
+/**
+ * Camada da rede. [id] é interno ao banco (muda entre versões do pacote); [key] é estável e é por ela que o app
+ * guarda as escolhas do eletricista (pipeline/shub_pipeline/network.py, `layer.key`).
+ */
 data class NetworkLayer(
     val id: Int, val name: String, val kind: String, val geomType: String,
     val count: Long, val minZoom: Double, val color: String, val columns: List<String>,
+    val key: String = kind,
 )
+
+/**
+ * Chave estável das camadas — contrato com o pipeline (`network.layer_keys`): o kind; repetido → kind-2, kind-3…
+ * na ordem do id. Bancos sem a coluna `key` (até o pacote de 15/11/2026) ganham aqui a mesma chave que o pipeline
+ * gravaria, então a escolha guardada continua valendo quando o banco novo chega.
+ */
+object LayerKeys {
+    fun fallback(layers: List<Pair<Int, String>>): Map<Int, String> {
+        val seen = HashMap<String, Int>()
+        return layers.sortedBy { it.first }.associate { (id, kind) ->
+            val n = (seen[kind] ?: 0) + 1
+            seen[kind] = n
+            id to if (n == 1) kind else "$kind-$n"
+        }
+    }
+}
 
 /** Elemento para desenho: ponto (lon/lat) ou linhas/polígonos ([parts] intercalados lon,lat). */
 data class NetworkFeature(
@@ -23,9 +44,17 @@ data class Viewport(val minLon: Double, val minLat: Double, val maxLon: Double, 
 class NetworkDb(file: File) : Closeable {
     private val db = ReadOnlyDb(file)
 
-    val layers: List<NetworkLayer> = db.query("SELECT id, name, kind, geom_type, count, min_zoom, color, columns FROM layer ORDER BY min_zoom, id") { r ->
-        val cols = JSONArray(r.textOrNull(7) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
-        NetworkLayer(r.int(0), r.text(1), r.text(2), r.text(3), r.long(4), r.double(5), r.text(6), cols)
+    val layers: List<NetworkLayer> = run {
+        val hasKey = "key" in db.query("SELECT name FROM pragma_table_info('layer')") { it.text(0) }
+        val rows = db.query(
+            "SELECT id, name, kind, geom_type, count, min_zoom, color, columns${if (hasKey) ", key" else ""} FROM layer ORDER BY min_zoom, id",
+        ) { r ->
+            val cols = JSONArray(r.textOrNull(7) ?: "[]").let { a -> List(a.length()) { a.getString(it) } }
+            NetworkLayer(r.int(0), r.text(1), r.text(2), r.text(3), r.long(4), r.double(5), r.text(6), cols,
+                key = if (hasKey) r.textOrNull(8).orEmpty() else "")
+        }
+        val fallback = LayerKeys.fallback(rows.map { it.id to it.kind })
+        rows.map { if (it.key.isEmpty()) it.copy(key = fallback.getValue(it.id)) else it }
     }
     private val byId = layers.associateBy { it.id }
 

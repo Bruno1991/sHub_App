@@ -1,7 +1,11 @@
 """GeoPackage da rede elétrica → rede_<uf>.sqlite (pronto para o app: R-Tree + busca FTS4).
 
 Tabelas:
-  layer(id, name, kind, geom_type, count, min_zoom, color, columns)   -- columns = JSON [nomes dos atributos]
+  layer(id, name, kind, geom_type, count, min_zoom, color, columns, key)   -- columns = JSON [nomes dos atributos]
+      key = chave ESTÁVEL da camada (o app guarda as escolhas por ela, não pelo id): o kind da regra, e kind-2,
+      kind-3… quando mais de uma tabela cai na mesma regra, na ordem do nome da tabela (layer_keys; o app calcula
+      a mesma chave em bancos antigos sem a coluna, LayerKeys.kt). O id segue a ordem do nome da tabela e conta
+      também as camadas descartadas: é interno ao banco.
   feature(id, layer_id, kind, code, label, lon, lat, geom, props)    -- props = JSON [valores], alinhado a columns
   rtree_<layer_id>(id, min_lon, max_lon, min_lat, max_lat)           -- um índice espacial por camada
   feature_fts(code, label)  contentless, docid = feature.id   (só elementos com código)
@@ -62,6 +66,20 @@ def rule_for(layer_name: str) -> KindRule | None | bool:
     return False
 
 
+def layer_keys(kinds: list[str | None]) -> list[str | None]:
+    """Chave estável de cada camada, na ordem dada: o kind; repetido → kind-2, kind-3… (None = camada descartada).
+    Contrato com o app (LayerKeys.kt): a mesma regra sobre (id, kind) dá a mesma chave nos bancos sem a coluna."""
+    seen: dict[str, int] = {}
+    out: list[str | None] = []
+    for kind in kinds:
+        if kind is None:
+            out.append(None)
+            continue
+        seen[kind] = seen.get(kind, 0) + 1
+        out.append(kind if seen[kind] == 1 else f"{kind}-{seen[kind]}")
+    return out
+
+
 def _gpkg_to_wkb(blob: bytes) -> bytes:
     """Remove o cabeçalho GeoPackage (GP + flags + envelope) e devolve o WKB."""
     flags = blob[3]
@@ -83,7 +101,8 @@ def build(gpkg: Path, out: Path, log=print) -> dict:
     src = sqlite3.connect(gpkg)
     db = new_db(out)
     db.executescript("""
-        CREATE TABLE layer(id INTEGER PRIMARY KEY, name TEXT, kind TEXT, geom_type TEXT, count INTEGER, min_zoom REAL, color TEXT, columns TEXT);
+        CREATE TABLE layer(id INTEGER PRIMARY KEY, name TEXT, kind TEXT, geom_type TEXT, count INTEGER, min_zoom REAL, color TEXT, columns TEXT,
+                           key TEXT NOT NULL UNIQUE);
         CREATE TABLE feature(id INTEGER PRIMARY KEY, layer_id INTEGER, kind TEXT, code TEXT, label TEXT,
                              lon REAL, lat REAL, geom BLOB, props TEXT);
         CREATE VIRTUAL TABLE feature_fts USING fts4(content="", code, label);
@@ -92,7 +111,9 @@ def build(gpkg: Path, out: Path, log=print) -> dict:
     stats = {"layers": 0, "features": 0, "searchable": 0, "skipped_layers": []}
     fid = 0
     layers = src.execute("SELECT c.table_name, g.column_name, g.geometry_type_name, c.srs_id FROM gpkg_contents c "
-                         "JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features'").fetchall()
+                         "JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' "
+                         "ORDER BY c.table_name").fetchall()   # ordem fixa: ids e chaves não dependem do GPKG
+    keys = layer_keys([rule.kind if (rule := rule_for(t)) else None for t, *_ in layers])
     for layer_id, (table, gcol, gtype, srs) in enumerate(layers, start=1):
         rule = rule_for(table)
         if not rule:
@@ -151,8 +172,8 @@ def build(gpkg: Path, out: Path, log=print) -> dict:
                     rows_t.append((fid, normalize(code), normalize(label if label != code else "")))
                 count += 1
             _flush(db, layer_id, rows_f, rows_r, rows_t)
-        db.execute("INSERT INTO layer VALUES (?,?,?,?,?,?,?,?)", (layer_id, rule.title, rule.kind, gtype, count, rule.min_zoom, rule.color,
-                                                              json.dumps(prop_cols, ensure_ascii=False)))
+        db.execute("INSERT INTO layer VALUES (?,?,?,?,?,?,?,?,?)", (layer_id, rule.title, rule.kind, gtype, count, rule.min_zoom, rule.color,
+                                                                json.dumps(prop_cols, ensure_ascii=False), keys[layer_id - 1]))
         stats["layers"] += 1
         stats["features"] += count
         log(f"  {rule.title:22s} {count:>8d}")

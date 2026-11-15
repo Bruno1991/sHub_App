@@ -77,8 +77,20 @@ class GisController(
 
     private val prefs = context.getSharedPreferences("gis", Context.MODE_PRIVATE)
     private val layersById = region.network?.layers?.associateBy { it.id } ?: emptyMap()
-    /** Camadas marcadas por região (os ids mudam de uma região para outra); RO mantém a chave antiga. */
-    private val layersKey = if (region.uf == "RO") "layers" else "layers_${region.uf}"
+    /** Camadas desligadas por região, pela chave estável da camada (LayerChoice). */
+    private val offPref = LayerChoice.prefKey(region.uf)
+    private var layersOff: Set<String> = loadLayersOff()
+
+    /** Escolha guardada; a do formato antigo (ids ligados, até o 2.6.0) é migrada uma vez pelo banco instalado. */
+    private fun loadLayersOff(): Set<String> {
+        LayerChoice.parse(prefs.getString(offPref, null))?.let { return it }
+        val legacyPref = LayerChoice.legacyKey(region.uf)
+        val legacy = prefs.getString(legacyPref, null) ?: return emptySet()
+        val layers = region.network?.layers ?: return emptySet()   // sem banco: migra quando ele chegar
+        return LayerChoice.migrate(legacy, layers).also {
+            prefs.edit().putString(offPref, LayerChoice.format(it)).remove(legacyPref).apply()
+        }
+    }
 
     private val _ui = MutableStateFlow(
         GisUi(
@@ -89,7 +101,7 @@ class GisController(
             ),
             streetNames = prefs.getBoolean("satNames", true),
             layers = region.network?.layers ?: emptyList(),
-            enabled = prefs.getString(layersKey, null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet() ?: layersById.keys,
+            enabled = LayerChoice.enabledIds(region.network?.layers ?: emptyList(), layersOff),
         )
     )
     val ui: StateFlow<GisUi> = _ui.asStateFlow()
@@ -190,7 +202,8 @@ class GisController(
 
     fun toggleLayer(id: Int) {
         val now = _ui.value.enabled.let { if (id in it) it - id else it + id }
-        prefs.edit().putString(layersKey, now.joinToString(",")).apply()
+        layersOff = LayerChoice.offAfter(region.network?.layers ?: emptyList(), now, layersOff)
+        prefs.edit().putString(offPref, LayerChoice.format(layersOff)).apply()
         _ui.update { it.copy(enabled = now) }
         lastLayers = visibleLayers(_ui.value.zoom)
         lastViewport?.let { refreshData(it, _ui.value.zoom) }
