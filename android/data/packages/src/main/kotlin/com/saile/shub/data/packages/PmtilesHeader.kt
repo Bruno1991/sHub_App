@@ -37,6 +37,9 @@ data class PmtilesHeader(
         else -> "desconhecido"
     }
 
+    /** Imagem (PNG/JPEG/WebP/AVIF) e não vetorial: o app desenha como raster, sem rótulos próprios (2.7.0). */
+    val isRaster: Boolean get() = tileType in 2..5
+
     override fun equals(other: Any?) = other is PmtilesHeader && minZoom == other.minZoom && maxZoom == other.maxZoom &&
         tileType == other.tileType && bounds.contentEquals(other.bounds) && center.contentEquals(other.center) &&
         metadataOffset == other.metadataOffset && metadataLength == other.metadataLength

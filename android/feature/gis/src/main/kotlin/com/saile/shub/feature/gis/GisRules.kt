@@ -12,6 +12,12 @@ import kotlin.math.pow
 
 /** Regras puras do sGis (testadas na JVM). */
 internal object BaseModes {
+    /**
+     * Mapa escolhido NESTA execução do app (2.7.0: ao abrir o app o sGis começa no Padrão; a escolha vale até o
+     * app fechar). Null = ainda não escolhido.
+     */
+    @Volatile var session: BaseMode? = null
+
     /** O mapa salvo, se a região tiver; senão o que ela tiver (padrão primeiro). */
     fun resolve(saved: BaseMode?, hasStandard: Boolean, hasSatellite: Boolean): BaseMode = when {
         saved == BaseMode.STANDARD && hasStandard -> BaseMode.STANDARD

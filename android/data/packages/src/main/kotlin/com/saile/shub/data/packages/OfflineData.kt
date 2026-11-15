@@ -103,7 +103,7 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
                 )
             }.sortedBy { it.manifest.name.lowercase() },
             worldBasemap = world,
-            worldBasemapRaster = world?.let(Pmtiles::isRaster) ?: false,
+            worldBasemapRaster = world?.let { PmtilesHeader.read(it)?.isRaster } ?: false,
             satelliteWanted = store.wantsSatellite(uf),
         )
         previous?.databases()?.forEach { runCatching { it.close() } }

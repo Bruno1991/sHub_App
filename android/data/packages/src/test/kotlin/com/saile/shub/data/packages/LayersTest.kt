@@ -132,13 +132,10 @@ class LayersTest {
             it[7] = version.toByte()
             it[99] = type.toByte()
         }
-        assertEquals(Pmtiles.MVT, Pmtiles.tileType(header(1)))
-        assertEquals(3, Pmtiles.tileType(header(3)))
-        assertNull(Pmtiles.tileType(header(1, version = 2)))
-        assertNull(Pmtiles.tileType("nada".toByteArray()))
+        assertFalse(PmtilesHeader.parse(header(1))!!.isRaster)
+        assertTrue(PmtilesHeader.parse(header(3))!!.isRaster)
+        assertNull(PmtilesHeader.parse(header(1, version = 2)))
         val f = java.nio.file.Files.createTempFile("m", ".pmtiles").toFile().apply { writeBytes(header(2)); deleteOnExit() }
-        assertTrue(Pmtiles.isRaster(f))
-        f.writeBytes(header(1))
-        assertFalse(Pmtiles.isRaster(f))
+        assertTrue(PmtilesHeader.read(f)!!.isRaster)
     }
 }

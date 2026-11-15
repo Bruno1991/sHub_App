@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.geo.LatLon
+import com.saile.shub.core.map.BaseMap
 import com.saile.shub.core.map.MapStyle
 import com.saile.shub.core.map.NetworkSymbols
 import com.saile.shub.data.device.ExternalApps
@@ -182,7 +183,9 @@ fun GisScreen(
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
-        val json = MapStyle.build(ui.baseMode, region.basemap, region.satellite, region.satelliteDetails, ui.streetNames)
+        // camada Padrão: o mapa mundial (2.7.0) ou, sem ele, o padrao_<uf>; os rótulos sobre o satélite vêm do vetorial
+        val standard = region.worldBasemap?.let { BaseMap(it, region.worldBasemapRaster) } ?: region.basemap?.let { BaseMap(it) }
+        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, ui.streetNames, labels = region.basemap)
         val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->

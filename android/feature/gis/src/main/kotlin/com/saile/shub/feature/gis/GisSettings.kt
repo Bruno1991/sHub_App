@@ -55,11 +55,20 @@ internal fun GisSettingsScreen(
         SettingsChoice("Região", options.map { "${it.name} (${it.uf})" to it.uf }, region.uf, onSelect = { uf ->
             if (!uf.equals(region.uf, ignoreCase = true)) onSelectRegion(uf)
         })
+        val hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty()
         val modes = BaseMode.entries.filter {
-            if (it == BaseMode.STANDARD) region.basemap != null else region.satellite != null || region.satelliteDetails.isNotEmpty()
+            if (it == BaseMode.STANDARD) region.worldBasemap != null || region.basemap != null else hasSatellite
         }
         SettingsChoice("Mapas", modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
-        if (region.basemap != null && modes.contains(BaseMode.SATELLITE)) {
+        if (region.satellite == null && region.manifest.file(PackageKind.SATELLITE) != null) {
+            Text(
+                "Camada satélite de ${region.manifest.name}: baixe em Atualizações para mesclar com o mapa padrão.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        val vectorLabels = (region.worldBasemap != null && !region.worldBasemapRaster) || region.basemap != null
+        if (vectorLabels && hasSatellite) {
             SettingsSwitch("Nomes das ruas no satélite", ui.streetNames, controller::setStreetNames)
         }
         SettingsSection("Elementos GPKG") {

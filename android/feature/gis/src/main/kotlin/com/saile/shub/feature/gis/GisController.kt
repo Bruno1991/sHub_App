@@ -76,6 +76,7 @@ class GisController(
     fun dispose() = scope.cancel()
 
     private val prefs = context.getSharedPreferences("gis", Context.MODE_PRIVATE)
+        .also { it.edit().remove("base").apply() }   // até o 2.6.0 o mapa escolhido ficava salvo entre execuções
     private val layersById = region.network?.layers?.associateBy { it.id } ?: emptyMap()
     /** Camadas desligadas por região, pela chave estável da camada (LayerChoice). */
     private val offPref = LayerChoice.prefKey(region.uf)
@@ -95,8 +96,8 @@ class GisController(
     private val _ui = MutableStateFlow(
         GisUi(
             baseMode = BaseModes.resolve(
-                saved = runCatching { BaseMode.valueOf(prefs.getString("base", null) ?: "") }.getOrNull(),
-                hasStandard = region.basemap != null,
+                saved = BaseModes.session,
+                hasStandard = region.worldBasemap != null || region.basemap != null,
                 hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty(),
             ),
             streetNames = prefs.getBoolean("satNames", true),
@@ -190,8 +191,9 @@ class GisController(
 
     // ---------- camadas ----------
 
+    /** Só nesta execução do app: ao abrir de novo, o sGis volta ao Padrão (pedido do usuário, 15/11/2026). */
     fun setBaseMode(m: BaseMode) {
-        prefs.edit().putString("base", m.name).apply()
+        BaseModes.session = m
         _ui.update { it.copy(baseMode = m) }
     }
 
