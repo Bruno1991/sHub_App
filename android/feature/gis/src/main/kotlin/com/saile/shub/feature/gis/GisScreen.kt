@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.core.map.BaseMap
@@ -70,9 +71,6 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
 
-/** Abrir o sGis já focado num ponto. */
-data class GisFocus(val lat: Double, val lon: Double, val title: String?)
-
 /**
  * [regions] = regiões instaladas (para o seletor nas Configurações); [onSelectRegion] troca a região em uso
  * (o app reabre os bancos e esta tela recebe a nova [region]).
@@ -80,7 +78,6 @@ data class GisFocus(val lat: Double, val lon: Double, val title: String?)
 @Composable
 fun GisScreen(
     region: ActiveRegion,
-    focus: GisFocus?,
     regions: List<InstalledRegion>,
     onSelectRegion: (String) -> Unit,
     onBack: () -> Unit,
@@ -161,7 +158,6 @@ fun GisScreen(
             }
             m.addOnMapLongClickListener { ll -> ctl.selectPoint(LatLon(ll.latitude, ll.longitude)); true }
             map = m
-            focus?.let { ctl.select(Selection(it.title ?: "Ponto", "", LatLon(it.lat, it.lon)), moveCamera = true) }
         }
     }
 
@@ -195,15 +191,19 @@ fun GisScreen(
         }
     }
 
-    // componente de localização (seta azul + precisão), alimentado pelo GPS do aparelho
-    LaunchedEffect(style, hasLocation) {
+    // componente de localização (seta azul + precisão), alimentado pelo GPS do aparelho só com a tela visível
+    // (2.7.0: preso ao ciclo de vida — app em segundo plano ou tela desligada param o GPS; ao voltar, recomeça)
+    val gpsLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(style, hasLocation, gpsLifecycle) {
         val m = map ?: return@LaunchedEffect
         val s = style ?: return@LaunchedEffect
         if (!hasLocation) return@LaunchedEffect
         activateLocation(m, s, context)
-        tracker.updates().collect { loc ->
-            myLocation = LatLon(loc.latitude, loc.longitude)
-            runCatching { m.locationComponent.forceLocationUpdate(loc) }
+        gpsLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            tracker.updates().collect { loc ->
+                myLocation = LatLon(loc.latitude, loc.longitude)
+                runCatching { m.locationComponent.forceLocationUpdate(loc) }
+            }
         }
     }
 

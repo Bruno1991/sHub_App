@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- sFoto: textos da tela da câmera (pt-BR). Textos de funções puras testadas na JVM (StampText) ficam no código. -->
+<resources>
+    <string name="camera_flash">Flash</string>
+    <string name="camera_flash_auto">automático</string>
+    <string name="camera_flash_on">ligado</string>
+    <string name="camera_flash_off">desligado</string>
+    <string name="camera_settings">Configurações</string>
+    <string name="camera_gallery">Galeria</string>
+    <string name="camera_open_gallery">abrir a galeria</string>
+    <string name="camera_photo_mode">Modo foto</string>
+    <string name="camera_video_mode">Modo vídeo</string>
+    <string name="camera_take_photo">Tirar foto</string>
+    <string name="camera_start_recording">Gravar vídeo</string>
+    <string name="camera_stop_recording">Parar gravação</string>
+    <string name="camera_switch">Trocar câmera</string>
+    <string name="camera_refresh_location">Atualizar localização</string>
+    <string name="camera_permission_needed">A câmera precisa de permissão.</string>
+    <string name="camera_permission_retry">Tentar novamente</string>
+    <string name="camera_permission_allow">Permitir câmera</string>
+    <string name="camera_updating_location">Atualizando localização...</string>
+    <string name="camera_open_failed">Não foi possível abrir a câmera.</string>
+</resources>

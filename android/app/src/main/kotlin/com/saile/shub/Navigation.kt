@@ -13,6 +13,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +23,6 @@ import com.saile.shub.core.designsystem.rememberLoaded
 import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.camera.OfflinePlace
-import com.saile.shub.feature.gis.GisFocus
 import com.saile.shub.feature.gis.GisScreen
 import com.saile.shub.feature.home.AppSettingsInfo
 import com.saile.shub.feature.home.AppSettingsScreen
@@ -33,24 +34,40 @@ import com.saile.shub.feature.sync.UpdateSummary
 import com.saile.shub.feature.sync.UpdatesModel
 
 sealed interface Screen {
-    data object Home : Screen
-    data object Sync : Screen
-    data object Settings : Screen
-    data class Gis(val focus: GisFocus? = null) : Screen
-    data object Camera : Screen
+    /** Nome guardado no estado salvo (a pilha sobrevive à recriação da tela e à morte do processo). */
+    val id: String
+
+    data object Home : Screen { override val id = "home" }
+    data object Sync : Screen { override val id = "sync" }
+    data object Settings : Screen { override val id = "settings" }
+    data object Gis : Screen { override val id = "gis" }
+    data object Camera : Screen { override val id = "camera" }
+
+    companion object {
+        private val all = listOf(Home, Sync, Settings, Gis, Camera)
+        fun of(id: String): Screen? = all.firstOrNull { it.id == id }
+    }
 }
 
 /** Navegação simples por pilha (poucas telas, sem dependência extra). */
-class Navigator {
-    val stack = mutableStateListOf<Screen>(Screen.Home)
+class Navigator(initial: List<Screen> = listOf(Screen.Home)) {
+    val stack = mutableStateListOf<Screen>().apply { addAll(initial.ifEmpty { listOf(Screen.Home) }) }
     val current: Screen get() = stack.last()
     fun push(s: Screen) { if (current != s) stack.add(s) }
     fun pop(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
+
+    companion object {
+        /** Pilha salva como os nomes das telas: o Android recria a tela (ou o processo) e o usuário volta onde estava. */
+        val Saver = listSaver<Navigator, String>(
+            save = { nav -> nav.stack.map { it.id } },
+            restore = { ids -> Navigator(ids.mapNotNull(Screen::of)) },
+        )
+    }
 }
 
 @Composable
 fun ShubNavHost(container: AppContainer) {
-    val nav = remember { Navigator() }
+    val nav = rememberSaveable(saver = Navigator.Saver) { Navigator() }
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
 
     val region by container.offline.active.collectAsStateWithLifecycle()
@@ -58,7 +75,7 @@ fun ShubNavHost(container: AppContainer) {
     val syncSettings by container.sync.settings.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
     // uma regra só para "há atualização" (ponto na engrenagem, aviso da Home e Configurações): o modelo da tela
-    val updates = remember(sync.regions, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
+    val updates = remember(sync.regions, sync.map, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
         UpdatesModel.from(sync, region?.uf, version)
     }
 
@@ -82,7 +99,7 @@ fun ShubNavHost(container: AppContainer) {
                     onOpen = {
                         nav.push(
                             when (it) {
-                                Tool.GIS -> Screen.Gis()
+                                Tool.GIS -> Screen.Gis
                                 Tool.CAMERA -> Screen.Camera
                             }
                         )
@@ -119,13 +136,13 @@ fun ShubNavHost(container: AppContainer) {
                         onTestChannel = { on -> container.sync.updateSettings { it.copy(testChannel = on) } },
                     )
                 }
-                is Screen.Gis -> {
+                Screen.Gis -> {
                     val r = region
                     val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {
                         withContext(Dispatchers.IO) { container.offline.installedRegions() }
                     }
                     if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
-                        region = r, focus = screen.focus, regions = regions,
+                        region = r, regions = regions,
                         onSelectRegion = { uf -> container.sync.setActiveRegion(uf) },
                         onBack = { nav.pop() },
                     )
