@@ -5,36 +5,52 @@
 ```text
 :app                 Application (DI manual), MainActivity, navegação, BuildConfig a partir do .env
 :feature:home        hub: prontidão offline, atalhos das ferramentas
-:feature:sync        SyncManager, SyncService (foreground dataSync), verificação e download de atualizações
+:feature:sync        SyncManager (orquestra) + DownloadQueue (fila, testada na JVM) + PackageRows (linhas),
+                     SyncService (foreground dataSync), UpdatesModel (tela no padrão de loja)
 :feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime, ícones SVG do sGis original)
-:feature:camera      sFoto (CameraX + OverlayEffect: carimbo na prévia, foto e vídeo; galeria)
+:feature:camera      sFoto: CameraScreen (câmera e prévia), CameraCapture (estado e captura), CameraFeed
+                     (sensores do carimbo, presos ao ciclo de vida), CameraControls (barras); galeria
 :data:device         HTTP (Wi-Fi; dados móveis no que o usuário pede), GPS e bússola
-:data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
+:data:packages       manifestos assinados (região, município, mapa), download com retomada, leitores dos bancos
 :core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
 :core:common         formatação pt-BR (JVM puro)
 :core:designsystem   tema escuro de alto contraste, componentes com área de toque de luva (56 dp)
 ```
 
 Regras: `feature` não depende de outra `feature`; o `:app` liga tudo. DI manual em `AppContainer` (grafo pequeno,
-sem reflexão). Convention plugins em `android/build-logic`.
+sem reflexão). Convention plugins em `android/build-logic`. Textos das telas em `res/values/strings.xml` de cada
+módulo (os de funções puras testadas na JVM ficam no código); GPS e sensores das telas só com a tela visível
+(`repeatOnLifecycle(STARTED)`); pilha de telas salva (`Navigator.Saver`).
 
 ## Pacote de região
 
-Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brutos.
+Gerado no PC por `pipeline/build_region.py`. O celular nunca processa dados brutos. **Nada é assinado sem
+conferência** (`shub_pipeline/checks.py`): bancos gravados em `.partial` e trocados só depois do `quick_check`;
+antes de assinar, tabelas e contagens mínimas de cada banco e, em cada PMTiles, cabeçalho v3, tipo de tile da camada,
+zooms, limites cruzando a área do pacote e arquivo não truncado.
 
 | Arquivo | Conteúdo | Índices |
 |---|---|---|
 | `rede_<uf>.sqlite` | camadas e elementos; geometria em formato binário próprio; atributos em array alinhado a `layer.columns` | R*Tree por camada (`rtree_<id>`), FTS4 sem conteúdo |
 | `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
 | `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
-| `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 | — |
-| `satelite_<uf>.pmtiles` | mosaico Sentinel-2 (WebP), região inteira | — |
+| `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 (reserva da camada Padrão e fonte das ruas do banco de endereços) | — |
+| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (2.7.0: só baixa se o usuário pedir); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
+
+### Mapa padrão mundial (2.7.0)
+
+`pipeline/build_mundi.py` gera `mapa_mundi_osm.pmtiles` na **raiz** do Drive (ao lado do APK), com manifesto
+assinado próprio `mapa_manifest.json` (`map: "mundi"` no lugar de `region`, mesma chave). Recortes do build do
+Protomaps (dados OSM, vetorial) em faixas — mundo z0-6, américas z7-8, brasil z9-10 e as regiões do
+`regioes.toml` z11-15 — juntados num arquivo só. O Worker v9 o entrega em `map` do `/catalog`; o app guarda em
+`files/regions/_mapas/mundi/` e o usa como camada Padrão em qualquer região (lê o tipo de tile do cabeçalho: um
+mundial raster também funciona, sem rótulos próprios).
 
 ### Pacotes por município (2.4.0)
 
 Gerados por `pipeline/build_area.py`, publicados em `<uf>/<município>/` e baixados só pelos municípios que o usuário
-escolhe (Atualizações → Municípios). O Worker v7 lista cada um em `areas` de `/catalog` e `/regions/<uf>`, lendo o índice `<uf>/areas_<uf>.json`
+escolhe (Atualizações → Municípios). O Worker (desde o v7) lista cada um em `areas` de `/catalog` e `/regions/<uf>`, lendo o índice `<uf>/areas_<uf>.json`
 (gravado pelo pipeline; uma leitura por UF); o app guarda
 em `files/regions/<uf>/areas/<município>/` com a mesma troca atômica do pacote base (manifesto por último).
 
@@ -47,7 +63,11 @@ em `files/regions/<uf>/areas/<município>/` com a mesma troca atômica do pacote
 Contratos compartilhados entre Python e Kotlin (cobertos por testes dos dois lados):
 - **Geometria**: `u16 nParts`; por parte `u32 nPoints` + pontos `(i32 lon×1e6, i32 lat×1e6)`, little-endian.
 - **Busca**: NFKD, sem acentos, minúsculas, `[^0-9a-z]+` → espaço; consulta FTS = termos com `*`.
-- **Manifesto**: JSON canônico (`sort_keys`, separadores `,` `:`); assinatura DER em Base64.
+- **Manifesto**: JSON canônico (`sort_keys`, separadores `,` `:`); assinatura DER em Base64. O app aceita uma ou mais
+  chaves públicas (`config/manifest_public_key.txt`, uma por linha): troca de chave sem deixar a frota órfã.
+- **Camadas da rede**: `layer.key` estável (o kind; repetido → kind-2, kind-3… na ordem do nome da tabela); o app
+  guarda as camadas desligadas por ela e calcula a mesma chave em bancos antigos (`LayerKeys`).
+- **PMTiles**: tipo de tile no byte 99 do cabeçalho v3 (pipeline confere; app escolhe raster ou vetorial).
 
 ### Por que SQLite embutido
 
@@ -70,15 +90,18 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
 
 Sem ativação desde o 2.2.0 / Worker v5 (fase de testes): as rotas de leitura do Worker são abertas e o app não assina
-as requisições. "Verificar atualizações" (Home e Atualizações) faz um pedido só, `/catalog?force=1` (Worker v6; com o v5 cai
-para `/regions` + `/regions/<uf>` + `/app`); se o
+as requisições. "Verificar atualizações" (Home e Atualizações) faz um pedido só, `/catalog?force=1` (Worker v9 no ar:
+regiões, municípios, mapa mundial e app; ETag/304; Worker antigo sem `/catalog` cai para `/regions` + `/regions/<uf>`
++ `/app`); se o
 servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Baixar atualização**, que já inicia o
 download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
 removida: dados só chegam pelo download.
 
 O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`) ou, nos downloads que o usuário pediu,
 pelos dados móveis (`NetAccess`, UPDATES.md §8), sempre via `Network.openConnection` na rede escolhida.
-Dados móveis e hotspot nunca são usados. Downloads longos rodam no `SyncService` (foreground `dataSync`).
+A verificação e a atualização automáticas nunca usam dados móveis; hotspot e qualquer rede com cobrança contam
+como dados móveis. Downloads longos rodam no `SyncService` (foreground `dataSync`), na fila da `DownloadQueue` (até 3
+ao mesmo tempo, cada pacote com a sua liberação de dados móveis).
 
 A atualização do app usa o mesmo caminho (manifesto assinado + SHA-256). Quem instala é o instalador do Android,
 que ainda exige a mesma assinatura de release.
@@ -87,8 +110,11 @@ que ainda exige a mesma assinatura de release.
 
 - Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
   nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
-- Satélite em camadas: Sentinel-2 (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos do mapa padrão (texto branco,
-  halo escuro; ajuste "Nomes das ruas no satélite") → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
+- Camada Padrão: o mapa mundial (`BaseMap`, vetorial com o estilo do sGis ou raster como vier) ou, sem ele, o
+  `padrao_<uf>`. Ao abrir o app o sGis começa no Padrão.
+- Satélite (2.7.0: **mescla** com o Padrão): mapa padrão por baixo (aparece onde não há imagem, sem rótulos) →
+  satélite da UF (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos de um mapa vetorial
+  (texto branco, halo escuro; ajuste "Nomes das ruas no satélite") → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
   12.3 monta o TileJSON com bounds/minzoom/maxzoom do cabeçalho e responde "sem conteúdo" fora deles, por isso o
   estilo não declara esses campos. `PmtilesHeader` lê o mesmo cabeçalho só para mostrar zoom e descrição nas
   Configurações.

@@ -8,8 +8,8 @@ workers_dev = true
 # Pasta privada do Drive (compartilhada só com a Service Account). Subpastas por região: ro/, mt/…
 GDRIVE_FOLDER_ID = "1B2WlV5gcTLxf1E7smLwVIvqAMUz6VNg-"
 
-# Cache compartilhado do catálogo (chave catalog:v6, 5 min). As chaves antigas de convites/aparelhos do v4 ficam
-# no namespace, sem uso.
+# Cache compartilhado do catálogo (chave catalog:v8: fresco por 5 min; mais velho só como reserva com o Drive fora).
+# As chaves antigas de convites/aparelhos do v4 ficam no namespace, sem uso.
 [[kv_namespaces]]
 binding = "SHUB_KV"
 id = "0ff2663613844de18ce2f2b3287b170b"

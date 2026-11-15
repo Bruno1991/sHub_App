@@ -10,7 +10,10 @@ Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não fe
 | Função | Estado | Observação |
 |---|---|---|
 | Mapa base offline: Padrão e Satélite | ✅ | engrenagem → **Configurações** → Mapas (mesmo padrão das configurações do sFoto) |
-| Satélite detalhado por município (2.4) | 🟡 | cada município baixado traz `satelite-cbers4a_<uf>_<município>_z12-16.pmtiles` (CBERS-4A 2 m, sMosaic), desenhado por cima do Sentinel-2; fora dos municípios baixados e abaixo do zoom 12 continua o Sentinel-2. A validar no A23 |
+| Mapa padrão mundial (2.7) | 🟡 | `mapa_mundi_osm.pmtiles` da raiz do Drive é a camada Padrão em qualquer região (OpenStreetMap: mundo, américas, Brasil e detalhe até z15 nas regiões); baixa junto com os dados; raster ou vetorial (lido do cabeçalho). Ao abrir o app o sGis começa no Padrão. A publicar e validar no A23 |
+| Camada satélite opcional (2.7) | 🟡 | Atualizações → **Camada satélite (opcional)** por região: Baixar/Remover; só quem pede baixa e atualiza. No sGis se mescla com o padrão (o padrão aparece onde não há imagem; nomes das ruas por cima). A validar no A23 |
+| Camadas da rede guardadas por chave estável (2.7) | 🟡 | a escolha de camadas desligadas sobrevive a um GPKG com tabela nova; camada nova aparece ligada; a escolha do 2.6 é migrada sozinha |
+| Satélite detalhado por município (2.4) | 🟡 | cada município baixado traz `satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles` (ex.: CBERS-4A 2 m do sMosaic), desenhado por cima do satélite da UF; fora dos municípios baixados continua o satélite da UF (ou o mapa padrão, 2.7). A validar no A23 |
 | Escolha de municípios (2.4; seletor 2.6) | 🟡 | Atualizações → **Adicionar municípios**: seletor em tela cheia com busca, caixas de marcar ("Marcar todos" da busca) e **Baixar N · tamanho**; os baixados ficam numa linha recolhida em "No aparelho", com Remover. Atualizações só dos municípios já baixados. Botão visto no A23 em 14/11/2026; seletor a validar |
 | Nomes das ruas no satélite (2.1) | 🟡 | rótulos de ruas, rodovias, bairros e cidades do mapa padrão em branco com halo escuro sobre a imagem; Configurações → **Nomes das ruas no satélite** (padrão ligado). A validar no A23 |
 | Escolha de região (2.1) | 🟡 | Configurações → **Região**: regiões instaladas; ao trocar, recarrega os bancos e leva o mapa ao centro da região. A validar no A23 |
@@ -48,6 +51,8 @@ sobre o satélite voltaram a pedido do usuário (10/11/2026) como um ajuste do m
 |---|---|---|
 | Carimbo na foto e no vídeo | ✅ | UTM, GEO, altitude (±precisão), azimute (N/NE/L/SE/S/SO/O/NO), data e hora, endereço, nome do usuário, cada um com seu ícone |
 | Posição do carimbo | ✅ | 4 cantos e meio inferior; logo no canto diagonal oposto |
+| Posição antiga marcada (2.7) | 🟡 | sem sinal do GPS por mais de 30 s, o carimbo (e os metadados) ganham "GPS: última posição há N s/min/h"; GPS, bússola e relógio param com o app em segundo plano. A validar no A23 |
+| Acessibilidade (2.7) | 🟡 | obturador anunciado como botão ("Tirar foto", "Gravar vídeo", "Parar gravação"), flash com o modo atual, galeria rotulada; textos da tela em `strings.xml`. A validar com TalkBack |
 | Cor da fonte | ✅ | Amarelo, Verde, Ciano, Magenta, Vermelho, Laranja, Branco |
 | Fundo de alto contraste, grade 3x3, som do obturador | ✅ | |
 | Tela da câmera | ✅ | obturador menor e barras mais finas; prévia de foto mais alta que 3:4 sem cortar o carimbo (limite calculado da margem do carimbo) |

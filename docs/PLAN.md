@@ -23,8 +23,8 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   gerenciada). Por isso o foco agora é manter **tudo padronizado**: nomes e layout do Drive, manifestos assinados,
   esquemas dos bancos e contratos Python ↔ Kotlin. Assim a troca futura é só de origem e de transporte, sem mudar o
   app nem o formato dos pacotes.
-- Adiado para a fase oficial: armazenamento de objetos, catálogo por UF com cache (ETag), limite de requisições e
-  controle de acesso por aparelho.
+- Adiado para a fase oficial: armazenamento de objetos, limite de requisições e controle de acesso por aparelho
+  (o catálogo com ETag/304 e cache no KV já existe desde o Worker v8).
 - **Crescimento por configuração (13/11/2026):** as regiões estão em `config/regioes.toml` e `pipeline/build_uf.py`
   gera uma UF do zero a partir dele (OPERATIONS.md §1.3). Primeiro uso: **MT só com Comodoro e Rondolândia**
   (municípios da divisa pedidos pelo usuário): municípios + mapa padrão no pacote base, endereços por município, sem
@@ -37,18 +37,28 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   3 downloads ao mesmo tempo também com a tela bloqueada, dados móveis no download pedido (aviso acima de 1 GB) e Home
   sem região nem estado (UPDATES.md §8). Pedido do usuário.
 
+- **App 2.7.0 (15/11/2026, a publicar), avaliação P1/P2 e camadas novas (pedido do usuário):** mapa padrão mundial
+  na raiz do Drive (`mapa_mundi_osm.pmtiles`, `build_mundi.py`, Worker v9) como camada Padrão em qualquer região; camada
+  satélite da UF opcional (`satelite_<uf>.pmtiles`, só quem pede baixa) mesclada com o padrão no sGis; ao abrir o app o
+  sGis começa no Padrão. Junto: conferência antes de assinar, camadas da rede por chave estável, idade da posição no
+  carimbo, Worker resiliente (401/tempo limite/paginação/404), ferramentas experimentais com rodadas limitadas, CI com
+  release e lockfile, tags de versão, SyncManager e câmera divididos, sensores presos ao ciclo de vida, strings.xml e
+  acessibilidade, app aceitando duas chaves, roteiros de incidente (RUNBOOKS.md). Os P0 da avaliação (acesso aos
+  dados, `/tiles`, bugs da fila, remote do git, origem do ingest) ficam para decidir com o usuário.
+
 - **Travas de origem retiradas pelo usuário para testes (13/11/2026):** o usuário decidiu retirar, por conta própria,
   a verificação de origem/licença das imagens de satélite (`SATELLITE_ORIGINS` em `pipeline/shub_pipeline/areas.py`,
   usada em `pipeline/build_area.py` e `pipeline/ingest.py`), para testes de qualidade e validação da base de dados. Com
   isso o pipeline passa a empacotar e publicar imagem de qualquer origem, inclusive sem licença conferida para uso
-  offline nos celulares (ex.: mosaicos do Google Maps). A alteração é feita pelo usuário; o assistente não a fez. Ver
-  SECURITY.md ("Pendências conhecidas") para o que precisa ser desfeito antes de qualquer uso oficial.
+  offline nos celulares (ex.: mosaicos do Google Maps). A alteração é feita pelo usuário; o assistente não a fez. Em
+  15/11/2026 o operador autorizou expressamente os recortes Google/Esri para uso operacional interno (CLAUDE.md). Ver
+  SECURITY.md ("Pendências conhecidas") para o que precisa ser revisto antes de qualquer uso oficial.
 
 ## Princípios
 
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.
 2. **Offline por padrão.** Nenhuma tela depende de rede. Atualização automática só no Wi-Fi sem cobrança; o download que o usuário pede pode usar dados móveis (aviso acima de 1 GB). Se a conexão cair, pausa e continua do mesmo byte.
-3. **Integridade ponta a ponta.** Manifesto assinado (ECDSA P-256/SHA-256) com SHA-256 de cada arquivo; chave pública embutida no app.
+3. **Integridade ponta a ponta.** Manifesto assinado (ECDSA P-256/SHA-256) com SHA-256 de cada arquivo; chaves públicas embutidas no app (uma ou mais, para a troca de chave). Nada é assinado sem conferência no pipeline.
 4. **Sem login.** Até o 2.1.0, convite de uso único + chave EC no Keystore; desde o 2.2.0 (fase de testes) sem ativação: quem tem o APK baixa os dados.
 5. **Telas pequenas, lógica testável.** Fluxo de estado unidirecional; MapLibre só dentro de `:feature:gis`.
 6. **Medido, não suposto.** Metas de desempenho verificadas no celular real.
@@ -56,11 +66,11 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 ## Arquitetura
 
 ```text
-pipeline/ (Python, PC)                 server/worker (Cloudflare)          android/ (Kotlin)
- fontes: GPKG rede, JSON clientes,      /manifest  (manifesto assinado)     :app
-         PMTiles padrão/satélite,  ──▶  /download/:id (Range)        ──▶   :feature:home  :feature:gis
-         IBGE municípios                /regions /app (abertos, v5)         :feature:camera
- saída por região (ex. RO):             cache do catálogo 60 s              :feature:sync
+pipeline/ (Python, PC)                 server/worker (Cloudflare, v9)      android/ (Kotlin)
+ fontes: GPKG rede, JSON clientes,      /catalog (manifestos assinados:     :app
+         PMTiles padrão/satélite,  ──▶   regiões, municípios, mapa, app) ──▶ :feature:home  :feature:gis
+         IBGE municípios, Protomaps     /download/:id (Range)               :feature:camera
+ saída por região (ex. RO):             cache 60 s + KV 5 min, ETag/304     :feature:sync
    rede_ro.sqlite (R-Tree+FTS)                                              :data:packages
    clientes_ro.sqlite (FTS)                                                 :data:device
    municipios_ro.sqlite                 Drive privado (Service Account)     :core:geo :core:common
@@ -74,13 +84,13 @@ pipeline/ (Python, PC)                 server/worker (Cloudflare)          andro
 | `rede_<uf>.sqlite` | camadas, elementos (geometria simplificada WKB, código, rótulo, tipo), atributos JSON, R-Tree, FTS4 por código | desenhar rede por viewport, identificar, buscar ativo |
 | `clientes_<uf>.sqlite` | UC, cliente, conta, medidor, livro, rota, coordenada; FTS4 | buscar UC/medidor/cliente no sGis; UCs no mapa |
 | `municipios_<uf>.sqlite` | contornos IBGE + R-Tree | município offline no carimbo do sFoto |
-| `padrao_<uf>.pmtiles` | OSM vetorial (Protomaps) | mapa padrão |
-| `satelite_<uf>.pmtiles` | Sentinel-2 (ou imagem licenciada) | mapa satélite |
+| `padrao_<uf>.pmtiles` | OSM vetorial (Protomaps) | reserva da camada Padrão (o mapa mundial da raiz é o padrão desde o 2.7.0) |
+| `satelite_<uf>.pmtiles` | satélite da UF (Sentinel-2 ou recorte autorizado; origem declarada no arquivo) | camada satélite opcional, mesclada com o padrão |
 | `manifest_<uf>.json` + `.sig` | versão, arquivos, tamanhos, SHA-256; assinatura ECDSA P-256 (DER, Base64) | atualização segura |
 
 ### Dados criados no celular
 Nenhum registro de campo é criado nem enviado: o app só consulta o pacote da região. O sFoto grava fotos e vídeos
-em `Pictures/sHub` e `Movies/sHub`. O endpoint `/upload` do Worker fica sem uso pelo app.
+em `Pictures/sHub` e `Movies/sHub`. O Worker não tem rota de escrita (desde o v5).
 
 ## Marcos
 

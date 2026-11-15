@@ -1,4 +1,4 @@
-# Entrega de atualizações (2.5.0 / Worker v8)
+# Entrega de atualizações (2.5.0–2.7.0 / Worker v8–v9)
 
 Contrato entre `pipeline/`, `server/worker` e `android/` para a entrega de dados e do app. Fase de laboratório (só RO,
 Google Drive + Worker; ver PLAN.md, "Fase atual"): tudo aqui funciona dentro do Drive e é compatível com os apps
@@ -98,7 +98,7 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
 
 ## 8. Downloads pedidos pelo usuário (app 2.6.0, 14/11/2026)
 
-- **Fila.** O `SyncManager` põe cada pacote (base de uma região, município, APK) numa fila e baixa até 3 ao mesmo
+- **Fila.** O `SyncManager` põe cada pacote (base de uma região, município, mapa padrão, APK) numa fila (`DownloadQueue`, desde o 2.7.0) e baixa até 3 ao mesmo
   tempo (`MAX_PARALLEL`), cada um com o seu progresso e um "x" para cancelar; o mesmo pacote nunca entra duas vezes.
   Verificação e remoção são exclusivas: não começam com download na fila, e a fila espera elas terminarem (a limpeza de
   parciais nunca corre junto com um download). O espaço livre é conferido somando o que os downloads em andamento ainda
@@ -118,3 +118,22 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
   com Remover) e "Adicionar municípios", que abre um seletor com busca, caixas de marcar ("Marcar todos" da busca) e
   "Baixar N · tamanho". Os municípios de todas as regiões instaladas aparecem juntos. A Home não mostra região nem
   estado: só "App x · N municípios · tamanho no aparelho".
+
+## 9. Camadas do mapa (app 2.7.0 / Worker v9, decisão do usuário em 15/11/2026)
+
+- **Mapa padrão mundial.** `mapa_mundi_osm.pmtiles` na raiz do Drive, com manifesto assinado próprio
+  (`mapa_manifest.json`: `map: "mundi"` no lugar de `region`, mesma chave, kind `world_basemap`). O Worker v9 o entrega
+  em `map` do `/catalog` (manifesto em Base64, assinatura e links só do que ele declara); apps antigos ignoram o campo.
+  O app o guarda em `files/regions/_mapas/mundi/` com a mesma troca atômica (nunca vira região nem região ativa), o
+  baixa junto com os dados de qualquer região e o atualiza no "Atualizar tudo" e na atualização automática. É a camada
+  Padrão do sGis em qualquer região; o `padrao_<uf>` fica de reserva.
+- **Camada satélite opcional.** `satelite_<uf>.pmtiles` continua no manifesto da região, mas só entra no que baixar e
+  atualizar se o usuário pediu (marca em `files/regions/_satelite/<uf>`). O pedido usa o mesmo alvo da fila do pacote
+  da região (nunca dois downloads do mesmo pacote); "Agora não" no aviso de tamanho, cancelar ou falhar sem instalar
+  desfazem o pedido. Satélite antigo que não confere mais com o manifesto é apagado na instalação seguinte; Remover
+  tira só a camada. No sGis o satélite se mescla com o padrão (o padrão aparece onde não há imagem).
+- **Ao abrir o app** o sGis começa no Padrão; a escolha de Satélite vale até o app fechar.
+- **Tipo do mapa pelo cabeçalho.** O app lê o tipo de tile do PMTiles (byte 99): mundial vetorial usa o estilo do sGis
+  e dá os nomes das ruas sobre o satélite; mundial raster é desenhado como imagem (os nomes sobre o satélite vêm então
+  do `padrao_<uf>`).
+
