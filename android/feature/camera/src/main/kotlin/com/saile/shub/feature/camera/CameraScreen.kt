@@ -11,6 +11,7 @@ import android.graphics.PorterDuff
 import android.media.MediaActionSound
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -199,7 +200,12 @@ private fun CameraPage(
         var addressJob: Job? = null
         if (hasLocation) tracker.updates(1000).collect { loc ->
             val p = LatLon(loc.latitude, loc.longitude)
-            stamp.update { it.copy(position = p, altitude = if (loc.hasAltitude()) loc.altitude else null, accuracy = if (loc.hasAccuracy()) loc.accuracy else null) }
+            // hora do fix no relógio do aparelho (elapsedRealtime: não depende do relógio do GPS nem de ajuste de hora)
+            val fixTime = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000
+            stamp.update {
+                it.copy(position = p, altitude = if (loc.hasAltitude()) loc.altitude else null,
+                    accuracy = if (loc.hasAccuracy()) loc.accuracy else null, fixTime = fixTime)
+            }
             // uma consulta por vez; o resultado sempre substitui o anterior (inclusive por "sem endereço"), mas é
             // descartado se o aparelho já saiu do lugar consultado — a próxima posição consulta de novo
             if (prefs.showAddress && addressJob?.isActive != true) addressJob = launch(Dispatchers.IO) {

@@ -55,6 +55,10 @@ class StampPainter(private val context: Context) {
             if (prefs.showUtm) group(listOf(R.drawable.ic_globe), StampText.utm(d), wrap)?.let(::add)
             if (prefs.showGeo) group(listOf(R.drawable.ic_location_on), StampText.geo(d), wrap)?.let(::add)
             if (prefs.showAltitude) group(listOf(R.drawable.ic_altitude), StampText.altitude(d), wrap)?.let(::add)
+            // posição antiga: aviso sempre que alguma coordenada aparece no carimbo
+            if (prefs.showUtm || prefs.showGeo || prefs.showAltitude) {
+                StampText.positionAge(d)?.let { group(listOf(R.drawable.ic_location_on), it, wrap)?.let(::add) }
+            }
             if (prefs.showAzimuth) group(listOf(R.drawable.ic_explore), StampText.azimuth(d), wrap)?.let(::add)
             if (prefs.showDateTime) group(listOf(R.drawable.ic_calendar, R.drawable.ic_clock), StampText.dateTime(d), wrap)?.let(::add)
             if (prefs.showAddress && !d.address.isNullOrBlank()) group(listOf(R.drawable.ic_near_me), d.address, wrap)?.let(::add)

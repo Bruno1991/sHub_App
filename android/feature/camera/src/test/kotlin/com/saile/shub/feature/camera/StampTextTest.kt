@@ -67,4 +67,21 @@ class StampTextTest {
         // nada conhecido: sem endereço (nunca o anterior)
         assertEquals(null, StampText.addressLine(null, "", null, null))
     }
+
+    @Test fun recentFixHasNoWarning() {
+        val now = 1_700_000_000_000L
+        val d = StampData(now, porto, 92.4, 3.25f, 17f, null, "sFoto", fixTime = now - StampText.STALE_MS)
+        assertEquals(null, StampText.positionAge(d))
+        assertEquals(null, StampText.positionAge(d.copy(fixTime = null)))   // hora do fix desconhecida
+    }
+
+    @Test fun staleFixIsMarkedOnTheStamp() {
+        val now = 1_700_000_000_000L
+        val d = StampData(now, porto, 92.4, 3.25f, 17f, null, "sFoto", fixTime = now - 45_000)
+        assertEquals("GPS: última posição há 45 s", StampText.positionAge(d))
+        assertEquals("GPS: última posição há 10 min", StampText.positionAge(d.copy(fixTime = now - 10 * 60_000 - 5_000)))
+        assertEquals("GPS: última posição há 2 h 5 min", StampText.positionAge(d.copy(fixTime = now - (125 * 60_000))))
+        assertTrue("GPS: última posição há 45 s" in StampText.overlayLines(d, utc))
+        assertEquals(null, StampText.positionAge(d.copy(position = null)))   // sem posição: "indisponível" já diz tudo
+    }
 }

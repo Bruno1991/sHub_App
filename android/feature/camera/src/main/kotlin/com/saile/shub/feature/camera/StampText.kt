@@ -16,6 +16,8 @@ data class StampData(
     val azimuth: Float?,
     val address: String?,
     val userName: String,
+    /** Quando o aparelho obteve [position] (relógio do aparelho, ms). Null = desconhecido (tratado como atual). */
+    val fixTime: Long? = null,
 )
 
 /** Textos do carimbo, no formato do sFoto original (função pura, testada). */
@@ -32,6 +34,27 @@ object StampText {
         d.altitude != null -> String.format(Locale.US, "Alt: %.0fm", d.altitude)
         d.accuracy != null -> String.format(Locale.US, "Precisão: ±%.1fm", d.accuracy)
         else -> UNAVAILABLE
+    }
+
+    /** Posição mais velha que isto (sem sinal do GPS: subestação, mata) ganha aviso no carimbo. */
+    const val STALE_MS = 30_000L
+
+    /**
+     * Aviso de posição antiga: "GPS: última posição há 4 min". Null quando a posição é atual (ou desconhecida).
+     * Sem ele a foto sairia com a coordenada e a precisão de minutos atrás como se fossem do momento.
+     */
+    fun positionAge(d: StampData): String? {
+        val fix = d.fixTime ?: return null
+        if (d.position == null) return null
+        val age = d.time - fix
+        if (age <= STALE_MS) return null
+        val s = age / 1000
+        val text = when {
+            s < 60 -> "$s s"
+            s < 3600 -> "${s / 60} min"
+            else -> "${s / 3600} h ${(s % 3600) / 60} min"
+        }
+        return "GPS: última posição há $text"
     }
 
     fun azimuth(d: StampData): String {
@@ -59,6 +82,7 @@ object StampText {
         "UTM: ${utm(d)}",
         "GEO: ${geo(d)}",
         altitude(d),
+        positionAge(d),
         "AZ: ${azimuth(d)}",
         "Data e Hora: ${dateTime(d, zone)}",
         d.address?.takeIf { it.isNotBlank() }?.let { "Endereço: $it" },
