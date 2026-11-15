@@ -19,7 +19,7 @@ data class UpdateItem(
     /** O que baixar para aplicar (null = nada a baixar: APK pronto). */
     val target: DownloadTarget? = null,
 ) {
-    enum class Kind { APP, REGION, AREA }
+    enum class Kind { APP, MAP, REGION, AREA }
 
     val key: String get() = listOfNotNull(kind.name, uf, areaId).joinToString(":")
 
@@ -53,6 +53,8 @@ data class UpdatesModel(
     val installedAreas: List<AreaRow>,
     /** Municípios para baixar (das regiões instaladas), em ordem de nome. */
     val availableAreas: List<AreaRow>,
+    /** Mapa padrão mundial (2.7.0); null = nem no servidor nem no aparelho. */
+    val map: MapRow? = null,
 ) {
     /** Tamanho dos municípios baixados. */
     val installedAreasBytes: Long get() = installedAreas.sumOf { it.size }
@@ -73,6 +75,10 @@ data class UpdatesModel(
                     add(UpdateItem(UpdateItem.Kind.APP, "sHub (aplicativo)", appVersion, up.manifest.versionName,
                         if (ready) 0 else up.manifest.size, readyToInstall = ready,
                         target = if (ready) null else DownloadTarget.app(up.manifest.versionName, up.manifest.size)))
+                }
+                s.map?.takeIf(UpdateSummary::hasPending)?.let { m ->
+                    add(UpdateItem(UpdateItem.Kind.MAP, m.name, m.installedVersion, m.remoteVersion.orEmpty(), m.pendingBytes,
+                        target = DownloadTarget.map(m)))
                 }
                 // tudo o que está baixado, de qualquer região (a em uso primeiro): o mesmo que "Atualizar tudo" e a
                 // atualização automática atualizam (SyncManager.ownedTargets)
@@ -109,6 +115,7 @@ data class UpdatesModel(
                 otherRegions = s.regions.filter { it != active },
                 installedAreas = areas.filter { it.installedVersion != null },
                 availableAreas = areas.filter { it.installedVersion == null && it.remoteVersion != null },
+                map = s.map,
             )
         }
 

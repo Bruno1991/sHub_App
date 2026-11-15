@@ -3,7 +3,7 @@ package com.saile.shub.feature.sync
 import com.saile.shub.core.common.Formats
 import com.saile.shub.data.device.NetKind
 
-/** O que se manda baixar: a base de uma região, um município ou o app. */
+/** O que se manda baixar: a base de uma região (com ou sem a camada satélite), um município, o mapa padrão ou o app. */
 sealed interface DownloadTarget {
     /** Identidade na fila: o mesmo pacote nunca entra duas vezes. */
     val key: String
@@ -11,12 +11,21 @@ sealed interface DownloadTarget {
     /** Tamanho mostrado ao usuário (o que vai ocupar; pela rede pode ir menos, comprimido). */
     val bytes: Long
 
-    data class Region(val uf: String, override val title: String, override val bytes: Long) : DownloadTarget {
+    /**
+     * Pacote base da região. [satellite]: o pedido é a camada satélite (2.7.0), que baixa junto com o pacote da região
+     * (mesma chave: nunca dois downloads do mesmo pacote ao mesmo tempo).
+     */
+    data class Region(val uf: String, override val title: String, override val bytes: Long, val satellite: Boolean = false) : DownloadTarget {
         override val key: String get() = "regiao:${uf.lowercase()}"
     }
 
     data class Area(val uf: String, val id: String, override val title: String, override val bytes: Long) : DownloadTarget {
         override val key: String get() = "area:${uf.lowercase()}:$id"
+    }
+
+    /** Mapa padrão mundial (raiz do Drive, 2.7.0). */
+    data class WorldMap(override val title: String, override val bytes: Long) : DownloadTarget {
+        override val key: String get() = "mapa:mundi"
     }
 
     data class App(override val title: String, override val bytes: Long) : DownloadTarget {
@@ -28,6 +37,10 @@ sealed interface DownloadTarget {
         fun of(r: RegionRow): DownloadTarget = Region(r.uf, "Dados de ${r.name}", r.pendingBytes)
         fun of(a: AreaRow): DownloadTarget = Area(a.uf, a.id, a.name, a.pendingBytes)
         fun app(versionName: String, size: Long): DownloadTarget = App("sHub $versionName", size)
+        fun map(m: MapRow): DownloadTarget = WorldMap(m.name, m.pendingBytes)
+        /** Camada satélite: o pacote da região com o satélite; o tamanho mostrado é o que falta (satélite + o resto). */
+        fun satellite(r: RegionRow, s: SatelliteRow): DownloadTarget =
+            Region(r.uf, "Satélite de ${r.name}", r.pendingBytes + s.pendingBytes, satellite = true)
     }
 }
 

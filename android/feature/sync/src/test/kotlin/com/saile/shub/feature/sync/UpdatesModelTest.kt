@@ -59,4 +59,28 @@ class UpdatesModelTest {
         assertFalse(UpdatesModel.matches("Cacoal", "vilhena"))
         assertTrue(UpdatesModel.matches("Cacoal", "  "))
     }
+
+    // ---------- 2.7.0: mapa padrão mundial e camada satélite opcional ----------
+
+    private val world = MapRow("Mapa padrão (mundo)", "2026.11.15.1500", "2026.11.14.1000", 400 * mb, 400 * mb)
+
+    @Test fun `new world map version is an update right after the app`() {
+        val m = UpdatesModel.from(SyncState(regions = listOf(ro), map = world, appUpdate = app, lastCheck = 1L), "ro", "2.4.1")
+        assertEquals(listOf(UpdateItem.Kind.APP, UpdateItem.Kind.MAP, UpdateItem.Kind.REGION, UpdateItem.Kind.AREA), m.updates.map { it.kind })
+        assertEquals("mapa:mundi", m.updates[1].target!!.key)
+        assertEquals("2026.11.14.1000 → 2026.11.15.1500 · 400,0 MB", m.updates[1].subtitle)
+        // não instalado: não é atualização (aparece em "Disponível para baixar")
+        val fresh = world.copy(installedVersion = null)
+        assertFalse(UpdatesModel.from(SyncState(map = fresh, lastCheck = 1L), null, "2.7.0").updates.any { it.kind == UpdateItem.Kind.MAP })
+        assertTrue(UpdateSummary.message(listOf(ro), null, map = world).contains("Mapa padrão mais recente: versão 2026.11.15.1500"))
+    }
+
+    @Test fun `satellite request is the region package with the same queue key`() {
+        val sat = SatelliteRow(size = 15L * 1024 * mb, wanted = false, installed = false, pendingBytes = 15L * 1024 * mb)
+        val t = DownloadTarget.satellite(ro.copy(satellite = sat), sat)
+        assertEquals(DownloadTarget.of(ro).key, t.key)
+        assertEquals("Satélite de Rondônia", t.title)
+        assertTrue((t as DownloadTarget.Region).satellite)
+        assertEquals(15L * 1024 * mb, t.bytes)
+    }
 }

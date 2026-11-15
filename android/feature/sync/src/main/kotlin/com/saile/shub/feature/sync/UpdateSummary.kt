@@ -18,6 +18,10 @@ object UpdateSummary {
     /** Região instalada com algo a fazer: versão nova ou arquivo faltando. */
     fun hasPending(row: RegionRow): Boolean = row.installedVersion != null && (row.pendingBytes > 0 || isNewer(row))
 
+    /** Mapa padrão instalado, ainda no servidor, com versão nova ou arquivo faltando. */
+    fun hasPending(map: MapRow): Boolean =
+        map.installedVersion != null && map.remoteVersion != null && (map.pendingBytes > 0 || newer(map.remoteVersion, map.installedVersion))
+
     /** Município baixado, ainda no servidor, com versão nova ou arquivo faltando. */
     fun hasPending(area: AreaRow): Boolean =
         area.installedVersion != null && area.remoteVersion != null && (area.pendingBytes > 0 || isNewer(area))
@@ -42,7 +46,7 @@ object UpdateSummary {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 
-    fun message(rows: List<RegionRow>, newAppVersion: String?, appCheckFailed: Boolean = false): String {
+    fun message(rows: List<RegionRow>, newAppVersion: String?, appCheckFailed: Boolean = false, map: MapRow? = null): String {
         val parts = buildList {
             if (rows.isEmpty()) add("Nenhuma região publicada no servidor.")
             rows.filter(::hasPending).forEach {
@@ -56,6 +60,9 @@ object UpdateSummary {
                     if (isNewer(it)) "${it.name} mais recente: versão ${it.remoteVersion} (você tem ${it.installedVersion}, ${toDownload(it.pendingBytes)})."
                     else "${it.name} incompleto: faltam ${Formats.bytes(it.pendingBytes)} da versão ${it.installedVersion}."
                 )
+            }
+            if (map != null && hasPending(map)) {
+                add("Mapa padrão mais recente: versão ${map.remoteVersion} (${toDownload(map.pendingBytes)}).")
             }
             if (rows.isNotEmpty() && rows.none { it.installedVersion != null }) {
                 add("Nenhuma região instalada: ${rows.joinToString { "${it.name} ${it.remoteVersion}" }} disponível para baixar.")

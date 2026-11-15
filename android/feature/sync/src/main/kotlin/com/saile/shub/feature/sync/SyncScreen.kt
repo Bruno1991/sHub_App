@@ -30,7 +30,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Storage
@@ -84,7 +86,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
     val s by manager.state.collectAsStateWithLifecycle()
     val settings by manager.settings.collectAsStateWithLifecycle()
     // só o que o modelo lê: o progresso (a cada 300 ms) não refaz as listas
-    val model = remember(s.regions, s.appUpdate, s.apkReady, s.lastCheck, activeUf, appVersion) { UpdatesModel.from(s, activeUf, appVersion) }
+    val model = remember(s.regions, s.map, s.appUpdate, s.apkReady, s.lastCheck, activeUf, appVersion) { UpdatesModel.from(s, activeUf, appVersion) }
     val context = LocalContext.current
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }   // chave do município a remover (confirmação)
@@ -146,6 +148,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                     ItemRow(
                         icon = when (u.kind) {
                             UpdateItem.Kind.APP -> Icons.Filled.SystemUpdate
+                            UpdateItem.Kind.MAP -> Icons.Filled.Public
                             UpdateItem.Kind.REGION -> Icons.Filled.Map
                             UpdateItem.Kind.AREA -> Icons.Filled.Place
                         },
@@ -162,12 +165,35 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             val active = model.activeRegion
             val installedRegions = listOfNotNull(active?.takeIf { it.installedVersion != null }) + model.otherRegions.filter { it.installedVersion != null }
             val downloadable = (model.otherRegions + listOfNotNull(active)).filter { it.installedVersion == null }
-            if (installedRegions.isNotEmpty() || model.installedAreas.isNotEmpty()) item(key = "h-device") { Header("No aparelho") }
+            val map = model.map
+            val mapInstalled = map?.installedVersion != null
+            if (installedRegions.isNotEmpty() || model.installedAreas.isNotEmpty() || mapInstalled) item(key = "h-device") { Header("No aparelho") }
+            if (map != null && mapInstalled) {
+                item(key = "map") {
+                    ItemRow(Icons.Filled.Public, map.name, "Versão ${map.installedVersion} · ${Formats.bytes(map.size)} · camada Padrão do sGis") {}
+                }
+            }
             installedRegions.forEach { r ->
                 item(key = "region-${r.uf}") {
                     ItemRow(Icons.Filled.Map, "Dados de ${r.name}", "Versão ${r.installedVersion} · rede, clientes e mapas") {
                         if (r == active) Text("Em uso", color = ShubColors.Ok, style = MaterialTheme.typography.labelLarge)
                         else OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.working) { Text("Usar") }
+                    }
+                }
+                r.satellite?.let { sat ->
+                    item(key = "sat-${r.uf}") {
+                        val inQueue = "regiao:${r.uf.lowercase()}" in queued
+                        if (sat.installed) {
+                            ItemRow(Icons.Filled.SatelliteAlt, "Camada satélite", "${Formats.bytes(sat.size)} · mesclada com o mapa padrão no sGis") {
+                                TextButton(onClick = { removing = "sat:${r.uf}" }, enabled = !s.working) { Text("Remover", color = ShubColors.Danger) }
+                            }
+                        } else {
+                            ItemRow(Icons.Filled.SatelliteAlt, "Camada satélite (opcional)", "${Formats.bytes(sat.pendingBytes)} a baixar") {
+                                Button(onClick = { manager.requestSatellite(r.uf) }, enabled = !inQueue && !s.busy) {
+                                    Text(if (inQueue) "Na fila" else "Baixar")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -201,8 +227,20 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                 }
             }
 
+            val mapToDownload = map?.takeIf { !mapInstalled && it.remoteVersion != null }
+            if (downloadable.isNotEmpty() || mapToDownload != null) item(key = "h-regions") { Header("Disponível para baixar") }
+            mapToDownload?.let { m ->
+                item(key = "dl-map") {
+                    val target = DownloadTarget.map(m)
+                    ItemRow(Icons.Filled.Public, m.name, "Camada Padrão do sGis em qualquer região · ${Formats.bytes(m.pendingBytes)}") {
+                        val inQueue = target.key in queued
+                        Button(onClick = { manager.request(listOf(target)) }, enabled = !inQueue && !s.busy) {
+                            Text(if (inQueue) "Na fila" else "Baixar")
+                        }
+                    }
+                }
+            }
             if (downloadable.isNotEmpty()) {
-                item(key = "h-regions") { Header("Disponível para baixar") }
                 downloadable.forEach { r ->
                     item(key = "dl-${r.uf}") {
                         val target = DownloadTarget.of(r)
@@ -241,14 +279,24 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
     }
 
     removing?.let { key ->
+        val satUf = key.removePrefix("sat:").takeIf { key.startsWith("sat:") }
         val area = model.installedAreas.firstOrNull { "${it.uf}:${it.id}" == key }
-        val name = area?.name ?: key
+        val regionName = satUf?.let { uf -> s.regions.firstOrNull { it.uf.equals(uf, true) }?.name ?: uf }
+        val name = regionName?.let { "a camada satélite de $it" } ?: area?.name ?: key
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remover $name?") },
-            text = { Text("O satélite detalhado e os endereços de $name saem do aparelho. Dá para baixar de novo depois.") },
+            text = {
+                Text(
+                    if (satUf != null) "As imagens de satélite de $regionName saem do aparelho e deixam de ser atualizadas. O mapa padrão continua. Dá para baixar de novo depois."
+                    else "O satélite detalhado e os endereços de $name saem do aparelho. Dá para baixar de novo depois.",
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { area?.let { manager.removeArea(it.uf, it.id) }; removing = null }) {
+                TextButton(onClick = {
+                    if (satUf != null) manager.removeSatellite(satUf) else area?.let { manager.removeArea(it.uf, it.id) }
+                    removing = null
+                }) {
                     Text("Remover", color = ShubColors.Danger)
                 }
             },
