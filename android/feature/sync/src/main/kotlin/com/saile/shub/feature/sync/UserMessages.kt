@@ -3,6 +3,7 @@ package com.saile.shub.feature.sync
 import com.saile.shub.core.common.Formats
 import com.saile.shub.data.device.DeniedException
 import com.saile.shub.data.device.HttpStatusException
+import com.saile.shub.data.device.NoNetworkException
 import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.packages.CorruptDownloadException
 import com.saile.shub.data.packages.LinkGoneException
@@ -24,7 +25,8 @@ object UserMessages {
         is NoSpaceException ->
             "Sem espaço no aparelho: faltam ${Formats.bytes((e.needed - e.free).coerceAtLeast(0))}. " +
                 "Libere espaço (fotos, vídeos ou municípios que não usa) e tente de novo."
-        is NoWifiException -> "Sem Wi-Fi. Atualizações só acontecem no Wi-Fi sem cobrança."
+        is NoWifiException -> "Sem Wi-Fi. A atualização automática só acontece no Wi-Fi sem cobrança."
+        is NoNetworkException -> "Sem internet. Conecte ao Wi-Fi ou aos dados móveis e tente de novo."
         is ManifestRejectedException -> "Dados recusados: assinatura inválida. Avise o responsável pelos dados."
         is CorruptDownloadException -> "Um arquivo chegou corrompido e foi descartado. Tente de novo."
         is LinkGoneException -> "O arquivo mudou no servidor (publicação nova). Verifique as atualizações de novo."
@@ -33,8 +35,8 @@ object UserMessages {
             if (e.status >= 500) "O servidor está com problema agora (${e.status}). Tente de novo mais tarde."
             else "O servidor respondeu com erro (${e.status}). Tente de novo mais tarde."
         is SocketTimeoutException -> "A conexão ficou lenta demais. O que já foi baixado é aproveitado na próxima vez."
-        is UnknownHostException, is ConnectException -> "Sem acesso ao servidor. Confira se o Wi-Fi tem internet."
-        is SSLException -> "Conexão segura recusada. Confira a data e a hora do aparelho e o Wi-Fi."
+        is UnknownHostException, is ConnectException -> "Sem acesso ao servidor. Confira se a conexão tem internet."
+        is SSLException -> "Conexão segura recusada. Confira a data e a hora do aparelho e a conexão."
         is IOException ->
             if (isNoSpaceError(e)) "Sem espaço no aparelho. Libere espaço e tente de novo."
             else "Falha de rede ou de arquivo. Tente de novo; o que já foi baixado é aproveitado."

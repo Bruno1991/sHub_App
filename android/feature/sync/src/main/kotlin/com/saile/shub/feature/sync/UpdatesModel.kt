@@ -16,10 +16,13 @@ data class UpdateItem(
     val areaId: String? = null,
     /** APK já baixado e conferido: a ação é "Instalar". */
     val readyToInstall: Boolean = false,
+    /** O que baixar para aplicar (null = nada a baixar: APK pronto). */
+    val target: DownloadTarget? = null,
 ) {
     enum class Kind { APP, REGION, AREA }
 
     val key: String get() = listOfNotNull(kind.name, uf, areaId).joinToString(":")
+
     val subtitle: String
         get() = buildString {
             if (from != null) append("$from → ")
@@ -46,9 +49,17 @@ data class UpdatesModel(
     /** Região instalada em uso (ou a única instalada) e as demais regiões do servidor. */
     val activeRegion: RegionRow?,
     val otherRegions: List<RegionRow>,
+    /** Municípios baixados, de todas as regiões instaladas, em ordem de nome. */
     val installedAreas: List<AreaRow>,
+    /** Municípios para baixar (das regiões instaladas), em ordem de nome. */
     val availableAreas: List<AreaRow>,
 ) {
+    /** Tamanho dos municípios baixados. */
+    val installedAreasBytes: Long get() = installedAreas.sumOf { it.size }
+
+    /** Municípios de mais de uma região: o seletor mostra a UF ao lado do nome. */
+    val manyRegions: Boolean get() = (installedAreas + availableAreas).map { it.uf }.distinct().size > 1
+
     val totalBytes: Long get() = updates.sumOf { it.bytes }
     val hasUpdates: Boolean get() = updates.isNotEmpty()
 
@@ -58,16 +69,21 @@ data class UpdatesModel(
                 ?: s.regions.firstOrNull { it.installedVersion != null }
             val updates = buildList {
                 s.appUpdate?.let { up ->
+                    val ready = s.apkReady != null
                     add(UpdateItem(UpdateItem.Kind.APP, "sHub (aplicativo)", appVersion, up.manifest.versionName,
-                        if (s.apkReady != null) 0 else up.manifest.size, readyToInstall = s.apkReady != null))
+                        if (ready) 0 else up.manifest.size, readyToInstall = ready,
+                        target = if (ready) null else DownloadTarget.app(up.manifest.versionName, up.manifest.size)))
                 }
-                // só a região em uso: é o que "Atualizar tudo" (e a atualização automática) atualiza
-                listOfNotNull(active).forEach { r ->
+                // tudo o que está baixado, de qualquer região (a em uso primeiro): o mesmo que "Atualizar tudo" e a
+                // atualização automática atualizam (SyncManager.ownedTargets)
+                (listOfNotNull(active) + s.regions.filter { it != active }).filter { it.installedVersion != null }.forEach { r ->
                     if (UpdateSummary.hasPending(r)) {
-                        add(UpdateItem(UpdateItem.Kind.REGION, "Dados de ${r.name}", r.installedVersion, r.remoteVersion, r.pendingBytes, uf = r.uf))
+                        add(UpdateItem(UpdateItem.Kind.REGION, "Dados de ${r.name}", r.installedVersion, r.remoteVersion, r.pendingBytes,
+                            uf = r.uf, target = DownloadTarget.of(r)))
                     }
                     r.areas.filter(UpdateSummary::hasPending).forEach { a ->
-                        add(UpdateItem(UpdateItem.Kind.AREA, a.name, a.installedVersion, a.remoteVersion ?: "", a.pendingBytes, uf = r.uf, areaId = a.id))
+                        add(UpdateItem(UpdateItem.Kind.AREA, a.name, a.installedVersion, a.remoteVersion ?: "", a.pendingBytes,
+                            uf = r.uf, areaId = a.id, target = DownloadTarget.of(a)))
                     }
                 }
             }
@@ -81,9 +97,10 @@ data class UpdatesModel(
             }
             val supporting = buildString {
                 if (updates.isNotEmpty()) append(if (total > 0) "${Formats.bytes(total)} a baixar" else "nada a baixar").append(" · ")
-                append(s.lastCheck?.let { "verificado em ${Formats.dateTime(it)}" } ?: "toque em verificar com o Wi-Fi ligado")
+                append(s.lastCheck?.let { "verificado em ${Formats.dateTime(it)}" } ?: "toque em verificar")
             }
-            val areas = active?.areas.orEmpty()
+            // municípios de toda região instalada (o app não tem região "dele": vale o que está baixado)
+            val areas = s.regions.filter { it.installedVersion != null }.flatMap { it.areas }.sortedBy { it.name.lowercase() }
             return UpdatesModel(
                 updates = updates,
                 headline = headline,

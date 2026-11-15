@@ -2,7 +2,8 @@ package com.saile.shub.data.packages
 
 import com.saile.shub.data.device.DeniedException
 import com.saile.shub.data.device.HttpStatusException
-import com.saile.shub.data.device.NoWifiException
+import com.saile.shub.data.device.NetAccess
+import com.saile.shub.data.device.NoNetworkException
 import com.saile.shub.data.device.SyncTransport
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -25,12 +26,15 @@ class NoSpaceException(val needed: Long, val free: Long) :
     IOException("Espaço insuficiente: precisa de $needed bytes livres, há $free")
 
 
+/** O Wi-Fi sem cobrança voltou no meio de um download pelos dados: a conexão é refeita por ele, do mesmo byte. */
+internal class BackToWifiException : IOException("Wi-Fi sem cobrança de volta")
+
 /** O arquivo baixado não confere com o SHA-256 do manifesto (o parcial é descartado). */
 class CorruptDownloadException(name: String) : IOException("Arquivo corrompido: $name")
 
 /**
- * Download com retomada (HTTP Range) apenas no Wi-Fi: sem Wi-Fi, pausa e espera ele voltar (no máximo
- * do mesmo byte).
+ * Download com retomada (HTTP Range) pelas redes que o [NetAccess] permite: sem nenhuma delas, pausa e espera uma
+ * voltar (o Wi-Fi, ou a liberação dos dados móveis) e continua do mesmo byte.
  * - Falhas transitórias têm até [MAX_FAILURES] novas tentativas SEGUIDAS com espera crescente; uma rodada que avançou
  *   bytes zera a contagem, mesmo que tenha caído no meio (Wi-Fi instável não esgota as tentativas).
  * - Erros permanentes não se repetem: 404/410 ([LinkGoneException]), outros 4xx, 401/403, falta de espaço.
@@ -50,6 +54,7 @@ internal class ResumableDownloader(
         link: String,
         part: File,
         size: Long,
+        access: NetAccess = NetAccess.WIFI_ONLY,
         onWaitingWifi: () -> Unit,
         onBytes: (Long) -> Unit,
     ): String {
@@ -69,7 +74,8 @@ internal class ResumableDownloader(
             }
             var conn: HttpURLConnection? = null
             try {
-                conn = http.open("GET", link).apply { if (have > 0) setRequestProperty("Range", "bytes=$have-") }
+                val c = http.open("GET", link, access = access).apply { if (have > 0) setRequestProperty("Range", "bytes=$have-") }
+                conn = c
                 val code = conn.responseCode
                 DownloadRules.checkStatus(code)
                 val start = if (code == 200) {
@@ -89,6 +95,7 @@ internal class ResumableDownloader(
                             hashed += n
                         }) { done ->
                             currentCoroutineContext().ensureActive()
+                            if (http.preferWifiOver(c)) throw BackToWifiException()   // retoma pelo Wi-Fi (catch abaixo)
                             onBytes(done)
                         }
                     }
@@ -98,15 +105,15 @@ internal class ResumableDownloader(
                 // rodada sem byte novo conta como falha (com espera, no catch); rodada que avança zera a contagem
                 if (after <= have) throw IOException("Download parado: o servidor não envia dados")
                 failures = 0
-            } catch (e: NoWifiException) {
-                waitWifi(onWaitingWifi)
+            } catch (e: NoNetworkException) {
+                waitNetwork(access, onWaitingWifi)
             } catch (e: HttpStatusException) {
                 throw e   // 401/403, 404/410 e outros 4xx: permanentes
             } catch (e: IOException) {
                 if (DownloadRules.isNoSpace(e)) throw NoSpaceException(size - (if (part.exists()) part.length() else 0L), part.parentFile?.usableSpace ?: 0L)
                 val progressed = (if (part.exists()) part.length() else 0L) > have
                 if (progressed) failures = 0 else if (++failures > MAX_FAILURES) throw e
-                if (!http.wifiAvailable()) waitWifi(onWaitingWifi)
+                if (!http.usable(access)) waitNetwork(access, onWaitingWifi)
                 else if (!progressed) delay(backoffMs(failures))
             } finally {
                 conn?.disconnect()
@@ -114,9 +121,9 @@ internal class ResumableDownloader(
         }
     }
 
-    private suspend fun waitWifi(onWaitingWifi: () -> Unit) {
-        onWaitingWifi()
-        http.observeWifi().first { it }
+    private suspend fun waitNetwork(access: NetAccess, onWaiting: () -> Unit) {
+        onWaiting()
+        http.observeUsable(access).first { it }
     }
 
     private fun hashPrefix(md: MessageDigest, part: File, length: Long) {

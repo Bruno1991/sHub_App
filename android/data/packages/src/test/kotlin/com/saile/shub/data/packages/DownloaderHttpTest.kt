@@ -1,9 +1,15 @@
 package com.saile.shub.data.packages
 
+import com.saile.shub.data.device.NetAccess
+import com.saile.shub.data.device.NoWifiException
 import com.saile.shub.data.device.SyncTransport
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -47,15 +53,19 @@ class DownloaderHttpTest {
     private val data = ByteArray(3_000_000) { (it * 31 % 251).toByte() }
     private val sha = hex(MessageDigest.getInstance("SHA-256").digest(data))
 
+    /** Wi-Fi sem cobrança ligado? Desligado, só passa o pedido cujo [NetAccess] libera os dados móveis. */
+    private val wifi = MutableStateFlow(true)
     private val transport = object : SyncTransport {
-        override fun open(method: String, pathAndQuery: String, body: ByteArray): HttpURLConnection =
-            (URL("http://127.0.0.1:${server.localPort}$pathAndQuery").openConnection() as HttpURLConnection).apply {
+        override fun open(method: String, pathAndQuery: String, body: ByteArray, access: NetAccess): HttpURLConnection {
+            if (!usable(access)) throw NoWifiException()
+            return (URL("http://127.0.0.1:${server.localPort}$pathAndQuery").openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 5_000
                 readTimeout = 5_000
             }
-        override fun wifiAvailable() = true
-        override fun observeWifi(): Flow<Boolean> = flowOf(true)
+        }
+        override fun usable(access: NetAccess) = wifi.value || access.mobile.value
+        override fun observeUsable(access: NetAccess): Flow<Boolean> = combine(wifi, access.mobile) { w, m -> w || m }
     }
     private val downloader = ResumableDownloader(transport, backoffMs = { 0L })
 
@@ -112,6 +122,25 @@ class DownloaderHttpTest {
         val part = tmp.newFile("a.part")
         assertEquals(sha, download(part))
         assertEquals(data.size.toLong(), part.length())
+    }
+
+    @Test fun `waits without wifi and resumes when mobile data is allowed`() {
+        handler = serve(data)
+        wifi.value = false
+        val mobile = MutableStateFlow(false)
+        val waiting = MutableStateFlow(false)
+        val part = tmp.newFile("m.part")
+        val got = runBlocking {
+            val d = async(kotlinx.coroutines.Dispatchers.IO) {
+                downloader.download("/download/abcdefghij12", part, data.size.toLong(), NetAccess(mobile), onWaitingWifi = { waiting.value = true }) {}
+            }
+            withTimeout(5_000) { waiting.first { it } }
+            assertEquals("nada baixado sem rede permitida", 0, requests.get())
+            mobile.value = true   // o usuário liberou os dados móveis
+            withTimeout(10_000) { d.await() }
+        }
+        assertEquals(sha, got)
+        assertEquals(1, requests.get())
     }
 
     @Test fun `resumes from the partial with Range`() {

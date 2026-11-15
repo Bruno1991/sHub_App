@@ -9,15 +9,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-
-/** Wi-Fi indisponível: a sincronização nunca usa dados móveis. */
-class NoWifiException : IOException("Sem Wi-Fi")
 
 /** Resposta HTTP de erro do servidor, com o código (ex.: 404 = rota que o Worker não tem). */
 open class HttpStatusException(val status: Int, message: String) : IOException(message)
@@ -32,22 +30,32 @@ data class TextResponse(val code: Int, val body: String, val etag: String?) {
 
 /**
  * Transporte da sincronização: o que o download e o catálogo precisam da rede. [SyncHttp] é a implementação real
- * (só Wi-Fi sem cobrança); os testes usam um servidor HTTP local.
+ * (Wi-Fi sem cobrança e, quando o [NetAccess] libera, dados móveis); os testes usam um servidor HTTP local.
  */
 interface SyncTransport {
-    /** Abre conexão. [pathAndQuery] começa com "/". Sem Wi-Fi utilizável: [NoWifiException]. */
-    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0)): HttpURLConnection
+    /** Abre conexão. [pathAndQuery] começa com "/". Sem rede permitida por [access]: [NoNetworkException]. */
+    fun open(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0), access: NetAccess = NetAccess.WIFI_ONLY): HttpURLConnection
 
-    /** Há rede utilizável agora? */
-    fun wifiAvailable(): Boolean
+    /** Há rede permitida por [access] agora? */
+    fun usable(access: NetAccess = NetAccess.WIFI_ONLY): Boolean
 
-    /** Disponibilidade da rede ao longo do tempo (true = utilizável). */
-    fun observeWifi(): Flow<Boolean>
+    /** Disponibilidade de rede permitida por [access] ao longo do tempo (true = utilizável). */
+    fun observeUsable(access: NetAccess = NetAccess.WIFI_ONLY): Flow<Boolean>
+
+    /**
+     * [conn] foi aberta numa rede com cobrança e o Wi-Fi sem cobrança voltou: vale reconectar (o download retoma do
+     * mesmo byte pelo Wi-Fi em vez de seguir gastando o plano de dados).
+     */
+    fun preferWifiOver(conn: HttpURLConnection): Boolean = false
 }
 
 /** GET de texto com `If-None-Match` opcional; 2xx e 304 voltam, o resto vira [HttpStatusException]. */
-suspend fun SyncTransport.text(pathAndQuery: String, ifNoneMatch: String? = null): TextResponse = withContext(Dispatchers.IO) {
-    val conn = open("GET", pathAndQuery).apply { if (ifNoneMatch != null) setRequestProperty("If-None-Match", ifNoneMatch) }
+suspend fun SyncTransport.text(
+    pathAndQuery: String,
+    ifNoneMatch: String? = null,
+    access: NetAccess = NetAccess.WIFI_ONLY,
+): TextResponse = withContext(Dispatchers.IO) {
+    val conn = open("GET", pathAndQuery, access = access).apply { if (ifNoneMatch != null) setRequestProperty("If-None-Match", ifNoneMatch) }
     try {
         val code = conn.responseCode
         if (code == 304) return@withContext TextResponse(304, "", conn.getHeaderField("ETag") ?: ifNoneMatch)
@@ -60,8 +68,13 @@ suspend fun SyncTransport.text(pathAndQuery: String, ifNoneMatch: String? = null
 }
 
 /** GET/POST de JSON com tratamento de erro padronizado. */
-suspend fun SyncTransport.json(method: String, pathAndQuery: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
-    val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0))
+suspend fun SyncTransport.json(
+    method: String,
+    pathAndQuery: String,
+    body: JSONObject? = null,
+    access: NetAccess = NetAccess.WIFI_ONLY,
+): JSONObject = withContext(Dispatchers.IO) {
+    val conn = open(method, pathAndQuery, body?.toString()?.toByteArray() ?: ByteArray(0), access)
     try {
         val code = conn.responseCode
         val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -78,33 +91,50 @@ private fun errorFor(code: Int, text: String): HttpStatusException {
 }
 
 /**
- * HTTP da sincronização: SOMENTE por Wi-Fi sem cobrança e validado (a conexão é aberta direto na rede Wi-Fi,
- * então nunca cai para o 4G mesmo se o Wi-Fi sumir no meio). Sem ativação nem assinatura do aparelho
- * (fase de testes): a integridade vem do manifesto assinado, conferido pelo app.
+ * HTTP da sincronização. Prefere o Wi-Fi sem cobrança e validado; dados móveis (ou outra rede com cobrança) só quando
+ * o [NetAccess] do pedido libera. A conexão é aberta direto na rede escolhida, então um download só no Wi-Fi nunca
+ * cai para o 4G se o Wi-Fi sumir no meio. Sem ativação nem assinatura do aparelho (fase de testes): a integridade vem
+ * do manifesto assinado, conferido pelo app.
  */
 class SyncHttp(context: Context, private val config: ServerConfig) : SyncTransport {
 
     private val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
-    /** Rede Wi-Fi utilizável agora, ou null. */
-    fun wifiNetwork(): Network? = UnmeteredWifi.network(cm)
+    /** Conexões abertas fora do Wi-Fi sem cobrança (para [preferWifiOver]); fracas: somem com a conexão. */
+    private val metered = java.util.Collections.synchronizedMap(java.util.WeakHashMap<HttpURLConnection, Boolean>())
 
-    override fun wifiAvailable(): Boolean = wifiNetwork() != null
+    /** Rede permitida por [access] agora (o Wi-Fi sem cobrança primeiro), ou null. */
+    fun network(access: NetAccess): Network? =
+        UnmeteredWifi.network(cm) ?: if (access.mobile.value) ValidatedInternet.network(cm) else null
 
-    override fun observeWifi(): Flow<Boolean> = callbackFlow {
-        trySend(wifiNetwork() != null)
+    /** Tipo da rede agora (para a tela). */
+    fun kind(): NetKind = ValidatedInternet.kind(cm)
+
+    /** Tipo da rede ao longo do tempo: muda quando qualquer rede aparece, some ou muda de capacidade. */
+    fun observeKind(): Flow<NetKind> = callbackFlow {
+        trySend(kind())
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { trySend(wifiNetwork() != null) }
-            override fun onLost(network: Network) { trySend(wifiNetwork() != null) }
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(wifiNetwork() != null) }
+            override fun onAvailable(network: Network) { trySend(kind()) }
+            override fun onLost(network: Network) { trySend(kind()) }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(kind()) }
         }
-        cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb)
+        cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb)
         awaitClose { runCatching { cm.unregisterNetworkCallback(cb) } }
     }.distinctUntilChanged()
 
-    override fun open(method: String, pathAndQuery: String, body: ByteArray): HttpURLConnection {
-        val net = wifiNetwork() ?: throw NoWifiException()
+    override fun usable(access: NetAccess): Boolean = network(access) != null
+
+    override fun preferWifiOver(conn: HttpURLConnection): Boolean = metered[conn] == true && UnmeteredWifi.network(cm) != null
+
+    override fun observeUsable(access: NetAccess): Flow<Boolean> =
+        combine(observeKind(), access.mobile) { _, _ -> network(access) != null }.distinctUntilChanged()
+
+    override fun open(method: String, pathAndQuery: String, body: ByteArray, access: NetAccess): HttpURLConnection {
+        val wifi = UnmeteredWifi.network(cm)
+        val net = wifi ?: (if (access.mobile.value) ValidatedInternet.network(cm) else null)
+            ?: throw if (access.mobile.value) NoNetworkException() else NoWifiException()
         val conn = net.openConnection(URL(config.baseUrl + pathAndQuery)) as HttpURLConnection
+        if (wifi == null) metered[conn] = true
         conn.requestMethod = method
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 15_000

@@ -57,8 +57,6 @@ fun ShubNavHost(container: AppContainer) {
     val sync by container.sync.state.collectAsStateWithLifecycle()
     val syncSettings by container.sync.settings.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
-    // o aviso e o botão "Baixar atualização" da Home tratam só da região ativa (e do app): uma regra, um lugar
-    val activeRow = UpdateSummary.activeRow(sync.regions, region?.uf)
     // uma regra só para "há atualização" (ponto na engrenagem, aviso da Home e Configurações): o modelo da tela
     val updates = remember(sync.regions, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
         UpdatesModel.from(sync, region?.uf, version)
@@ -70,12 +68,15 @@ fun ShubNavHost(container: AppContainer) {
                 Screen.Home -> HomeScreen(
                     region = region,
                     status = HomeStatus(
-                        wifi = sync.wifi, busyTask = sync.task, lastCheck = sync.lastCheck,
+                        online = sync.online, network = sync.net.label, busyTask = sync.activity, lastCheck = sync.lastCheck,
                         message = sync.message, isError = sync.isError,
                         updatesAvailable = updates.hasUpdates,
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
-                        // só versão realmente mais nova (da região ou de município baixado); arquivo faltando não entra
-                        newDataVersion = UpdateSummary.newDataLabel(activeRow),
+                        // só versão realmente mais nova (de qualquer base ou município baixado); arquivo faltando não entra
+                        newDataVersion = sync.regions.filter { it.installedVersion != null }
+                            .mapNotNull(UpdateSummary::newDataLabel).joinToString(", ").ifEmpty { null },
+                        installedAreas = sync.installedAreas,
+                        storageUsed = sync.storageUsed,
                     ),
                     appVersion = version,
                     onOpen = {
@@ -90,8 +91,9 @@ fun ShubNavHost(container: AppContainer) {
                     onSettings = { nav.push(Screen.Settings) },
                     // baixa direto o que o aviso anunciou e mostra o progresso em Atualizações
                     onDownloadUpdate = {
-                        // dados da região ativa e municípios baixados e, na mesma tarefa, o app
-                        container.sync.updateAll(updates.activeRegion?.takeIf { it.installedVersion != null }?.uf)
+                        // tudo o que está baixado e o app, na fila; fora do Wi-Fi e acima de 1 GB a pergunta aparece
+                        // em Atualizações
+                        container.sync.updateAll()
                         nav.push(Screen.Sync)
                     },
                 )
@@ -102,7 +104,7 @@ fun ShubNavHost(container: AppContainer) {
                             appVersion = version,
                             regionName = region?.manifest?.name,
                             dataVersion = region?.manifest?.version,
-                            updatesStatus = if (sync.busy) (sync.task ?: "Trabalhando…") else updates.headline,
+                            updatesStatus = sync.activity ?: updates.headline,
                             updatesAvailable = updates.hasUpdates,
                             storageUsed = sync.storageUsed,
                             storageFree = sync.storageFree,

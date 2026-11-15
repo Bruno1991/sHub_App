@@ -2,8 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-sHub: ferramentas de campo para eletricistas (Rondônia), **100% offline**; dados e app atualizam **só no Wi-Fi sem
-cobrança**; sem login e, desde o 2.2.0 (fase de testes, 11/11/2026), sem ativação: quem tem o APK baixa os dados. Duas ferramentas: **sGis** (localizar elementos da rede
+sHub: ferramentas de campo para eletricistas (Rondônia), **100% offline**; dados e app atualizam no Wi-Fi sem
+cobrança e, no download que o usuário pede, também por dados móveis (aviso antes acima de 1 GB, 2.6.0; a atualização
+automática e o endereço do sFoto continuam só no Wi-Fi); sem login e, desde o 2.2.0 (fase de testes, 11/11/2026), sem ativação: quem tem o APK baixa os dados. Duas ferramentas: **sGis** (localizar elementos da rede
 elétrica e clientes, mostrar as informações do banco, copiar e gerar rota no Google Maps) e **sFoto** (câmera com
 carimbo na foto e no vídeo, porte fiel do sFoto original). Escopo é objetivo de propósito: não reintroduzir sRota,
 registros de campo, anomalias, favoritos, medir/coletar, rastro GPS ou um "mapa híbrido" como modo separado (removidos
@@ -62,7 +63,7 @@ Android multi-módulo com convention plugins em `android/build-logic` (`shub.and
   (`NetworkSymbols`, via AndroidSVG);
 - `:data:packages` — manifesto, download com retomada, leitores dos bancos; usa `sqlite-bundled` porque o SQLite do
   A23 não tem R*Tree;
-- `:data:device` — HTTP só no Wi-Fi (sem ativação; `LegacyIdentity` apaga a chave/preferências do 2.1.0), GPS/bússola, `ExternalApps.openRoute` (Google Maps).
+- `:data:device` — HTTP com `NetAccess` por pedido (Wi-Fi sem cobrança; dados móveis só no que o usuário pede) (sem ativação; `LegacyIdentity` apaga a chave/preferências do 2.1.0), GPS/bússola, `ExternalApps.openRoute` (Google Maps).
 
 ### sFoto (`:feature:camera`)
 
@@ -114,6 +115,16 @@ padrão de loja (`SyncScreen` + `UpdatesModel`, função pura); ajustes em `Sync
 (WorkManager) fazem a atualização automática; `UserMessages` traduz todo erro para pt-BR; o motor (`PackageSync`,
 `ResumableDownloader`) é testado contra um servidor HTTP real (`DownloaderHttpTest`). Worker v8: ETag/304, canal de
 teste, links do `transport`.
+
+### Atualizações (2.6.0)
+
+Pedido do usuário em 14/11/2026 (docs/UPDATES.md §8). Tela curta: municípios baixados numa linha recolhida e
+"Adicionar municípios" abre um seletor (busca, caixas de marcar). `SyncManager` tem uma fila com até 3 downloads ao
+mesmo tempo (`DownloadTarget`, `DownloadRow`); verificação e remoção são exclusivas e não correm junto com download.
+`SyncService` (dataSync + WakeLock parcial) mantém a fila com a tela bloqueada, com "Cancelar" e "Usar dados móveis" na
+notificação. Rede por pedido: `NetAccess` (`:data:device`); regra dos dados móveis em `MobileData` (pergunta acima de
+1 GB; Wi-Fi caiu num download grande → pergunta). A Home não mostra região nem estado (`HomeHeader`: "App x · N
+municípios · tamanho"): o app é imparcial, vale o que está baixado.
 
 ### Atualizações (2.2.0)
 

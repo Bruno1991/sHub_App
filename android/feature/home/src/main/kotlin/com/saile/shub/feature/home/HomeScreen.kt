@@ -56,7 +56,10 @@ enum class Tool { GIS, CAMERA }
 
 /** Resumo para a tela inicial (vem do SyncManager, sem acoplar os módulos). */
 data class HomeStatus(
-    val wifi: Boolean,
+    /** Com internet agora (Wi-Fi ou dados móveis). */
+    val online: Boolean,
+    /** Rede agora, para o selo: "Wi-Fi", "Dados móveis", "Sem internet"… */
+    val network: String,
     val busyTask: String?,
     /** Hora da última verificação de atualizações (ms), ou null se ainda não verificou. */
     val lastCheck: Long? = null,
@@ -64,11 +67,28 @@ data class HomeStatus(
     val message: String? = null,
     val isError: Boolean = false,
     val updatesAvailable: Boolean,
-    /** Versão nova do app conhecida pela última verificação no Wi-Fi. */
+    /** Versão nova do app conhecida pela última verificação. */
     val newAppVersion: String? = null,
     /** Versão nova dos dados da região ativa conhecida pela última verificação. */
     val newDataVersion: String? = null,
+    /** Municípios baixados e espaço ocupado pelos dados (null = ainda não medido). */
+    val installedAreas: Int? = null,
+    val storageUsed: Long? = null,
 )
+
+/** Linha de baixo do "sHub" (função pura, testada): só o que foi baixado. O app não tem região nem estado "dele". */
+object HomeHeader {
+    fun line(appVersion: String, areas: Int?, bytes: Long?): String {
+        val parts = mutableListOf("App $appVersion")
+        if (areas != null && areas > 0) parts += if (areas == 1) "1 município" else "$areas municípios"
+        when {
+            bytes == null -> Unit
+            bytes > 0 -> parts += "${Formats.bytes(bytes)} no aparelho"
+            else -> parts += "sem dados baixados"
+        }
+        return parts.joinToString(" · ")
+    }
+}
 
 @Composable
 fun HomeScreen(
@@ -88,11 +108,7 @@ fun HomeScreen(
             Column(Modifier.weight(1f)) {
                 Text("sHub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text(
-                    region?.manifest?.name ?: "Sem dados de região",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "App $appVersion" + (region?.let { " · Dados ${it.manifest.version}" } ?: ""),
+                    HomeHeader.line(appVersion, status.installedAreas, status.storageUsed),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -118,7 +134,7 @@ fun HomeScreen(
         if (region == null) {
             SectionCard(title = "Primeiro uso") {
                 Text(
-                    "Baixe os dados da sua região (rede, clientes e mapas) com Wi-Fi. Depois, tudo funciona sem internet. " +
+                    "Baixe os dados que você usa (rede, clientes e mapas). Depois, tudo funciona sem internet. " +
                         "O sFoto já funciona sem os dados.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -127,7 +143,7 @@ fun HomeScreen(
         } else if (region.missing.isNotEmpty()) {
             SectionCard(title = "Dados incompletos") {
                 Text("Faltam: " + region.missing.joinToString { it.title } + ".", style = MaterialTheme.typography.bodyMedium)
-                FieldButton("Completar no Wi-Fi", onSync, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.Sync)
+                FieldButton("Completar", onSync, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.Sync)
             }
         }
 
@@ -138,7 +154,7 @@ fun HomeScreen(
         ToolTile(
             "sGis", "Mapa da rede elétrica e satélite; localize elementos da rede, UC, medidor e cliente, com rota pelo Google Maps.",
             Icons.Filled.Map, ShubColors.Gis, enabled = region?.network != null || region?.basemap != null,
-            disabledHint = "Requer os dados da região",
+            disabledHint = "Requer os dados da rede e dos mapas",
         ) { onOpen(Tool.GIS) }
         ToolTile(
             "sFoto", "Câmera técnica de campo com carimbo: UTM, GEO, altitude, azimute, data e hora, endereço e logo.",
@@ -233,8 +249,8 @@ private fun SyncRow(s: HomeStatus, hasData: Boolean, onSync: () -> Unit) {
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                     s.updatesAvailable -> "Há atualização disponível" to ShubColors.Warn
-                    !s.wifi -> "Sem Wi-Fi · trabalhando offline" to MaterialTheme.colorScheme.onSurfaceVariant
-                    !hasData -> "Dados da região disponíveis para baixar" to MaterialTheme.colorScheme.primary
+                    !s.online -> "Sem internet · trabalhando offline" to MaterialTheme.colorScheme.onSurfaceVariant
+                    !hasData -> "Dados disponíveis para baixar" to MaterialTheme.colorScheme.primary
                     s.lastCheck != null -> "Em dia" to MaterialTheme.colorScheme.onSurfaceVariant
                     else -> "Ainda não verificado" to MaterialTheme.colorScheme.onSurfaceVariant
                 }
@@ -246,7 +262,7 @@ private fun SyncRow(s: HomeStatus, hasData: Boolean, onSync: () -> Unit) {
                     )
                 }
             }
-            StatusPill(if (s.wifi) "Wi-Fi" else "Offline", if (s.wifi) StatusLevel.Ok else StatusLevel.Neutral)
+            StatusPill(if (s.online) s.network else "Offline", if (s.online) StatusLevel.Ok else StatusLevel.Neutral)
         }
     }
 }

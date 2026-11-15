@@ -1,5 +1,6 @@
 package com.saile.shub.data.packages
 
+import com.saile.shub.data.device.NetAccess
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncTransport
 import com.saile.shub.data.device.json
@@ -46,13 +47,13 @@ class AppUpdater(
         dir.listFiles()?.forEach { if (prefix == null || !it.name.startsWith("$prefix.")) it.delete() }
     }
 
-    suspend fun download(update: AppUpdate, onWaitingWifi: () -> Unit, onBytes: (Long) -> Unit): File =
+    suspend fun download(update: AppUpdate, access: NetAccess, onWaitingWifi: () -> Unit, onBytes: (Long) -> Unit): File =
         withContext(Dispatchers.IO) {
             dir.mkdirs()
             cleanup(keep = update)
             ready(update)?.let { apk -> if (PackageSync.sha256(apk) == update.manifest.sha256) return@withContext apk else apk.delete() }
             val part = File(dir, baseName(update.manifest) + ".partial")
-            val sha = downloader.download(update.link, part, update.manifest.size, onWaitingWifi, onBytes)
+            val sha = downloader.download(update.link, part, update.manifest.size, access, onWaitingWifi, onBytes)
             if (sha != update.manifest.sha256) {
                 part.delete()
                 throw CorruptDownloadException("APK ${update.manifest.versionName}")

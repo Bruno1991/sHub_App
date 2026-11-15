@@ -2,7 +2,7 @@
 
 ## Produto
 
-Hub de ferramentas de campo para eletricistas, **100% offline**; dados e app atualizados **somente no Wi-Fi**.
+Hub de ferramentas de campo para eletricistas, **100% offline**; dados e app atualizados no Wi-Fi (o que o usuário pede também por dados móveis, com aviso acima de 1 GB).
 
 | Ferramenta | O que é | Referência funcional |
 |---|---|---|
@@ -33,6 +33,9 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   registra as fontes, e cada arquivo do manifesto leva os ids das suas fontes em `sources` (UPDATES.md §7,
   OPERATIONS.md §1.4). Só registra: licença e conferência são campos, sem regra aplicada. Os apps instalados ignoram
   o campo.
+- **App 2.6.0 (14/11/2026, a publicar):** Atualizações curta com seletor de municípios (busca e caixas de marcar), até
+  3 downloads ao mesmo tempo também com a tela bloqueada, dados móveis no download pedido (aviso acima de 1 GB) e Home
+  sem região nem estado (UPDATES.md §8). Pedido do usuário.
 
 - **Travas de origem retiradas pelo usuário para testes (13/11/2026):** o usuário decidiu retirar, por conta própria,
   a verificação de origem/licença das imagens de satélite (`SATELLITE_ORIGINS` em `pipeline/shub_pipeline/areas.py`,
@@ -44,7 +47,7 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 ## Princípios
 
 1. **O servidor prepara, o celular só consome.** Pacotes por região já indexados; o celular baixa, confere e troca o arquivo.
-2. **Offline por padrão.** Nenhuma tela depende de rede. Rede só no Wi-Fi sem cobrança, e o download pausa se o Wi-Fi cair.
+2. **Offline por padrão.** Nenhuma tela depende de rede. Atualização automática só no Wi-Fi sem cobrança; o download que o usuário pede pode usar dados móveis (aviso acima de 1 GB). Se a conexão cair, pausa e continua do mesmo byte.
 3. **Integridade ponta a ponta.** Manifesto assinado (ECDSA P-256/SHA-256) com SHA-256 de cada arquivo; chave pública embutida no app.
 4. **Sem login.** Até o 2.1.0, convite de uso único + chave EC no Keystore; desde o 2.2.0 (fase de testes) sem ativação: quem tem o APK baixa os dados.
 5. **Telas pequenas, lógica testável.** Fluxo de estado unidirecional; MapLibre só dentro de `:feature:gis`.

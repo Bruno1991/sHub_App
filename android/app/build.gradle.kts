@@ -31,8 +31,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 1.x (legado) usou versionCode até 10; 2.x usa major*10000 + minor*100 + patch
-        versionCode = 20500
-        versionName = "2.5.0"
+        versionCode = 20600
+        versionName = "2.6.0"
         buildConfigField("String", "SYNC_SERVER_URL", "\"$syncUrl\"")
         buildConfigField("String", "MANIFEST_PUBLIC_KEY", "\"$manifestKey\"")
     }

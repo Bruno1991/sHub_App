@@ -2,8 +2,10 @@ package com.saile.shub.feature.sync
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,18 +21,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,9 +74,10 @@ import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.designsystem.ShubTopBar
 
 /**
- * Central de atualizações no padrão das lojas de apps: resumo com "Atualizar tudo", progresso com cancelar, lista do
- * que tem versão nova, o que está no aparelho (com remover), municípios para baixar (com busca), armazenamento e os
- * ajustes de atualização automática. Tudo só no Wi-Fi sem cobrança.
+ * Central de atualizações no padrão das lojas de apps, curta: resumo com "Atualizar tudo", o que está baixando (até 3
+ * ao mesmo tempo, cada um com o seu progresso e cancelar), o que tem versão nova, o que está no aparelho (municípios
+ * recolhidos numa linha) e "Adicionar municípios", que abre o seletor com busca e caixas de marcar. O que o usuário
+ * pede pode ir por dados móveis; acima de 1 GB o app pergunta antes (docs/UPDATES.md §8).
  */
 @Composable
 fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = null, onBack: () -> Unit) {
@@ -76,31 +87,35 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
     val model = remember(s.regions, s.appUpdate, s.apkReady, s.lastCheck, activeUf, appVersion) { UpdatesModel.from(s, activeUf, appVersion) }
     val context = LocalContext.current
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    var removing by rememberSaveable { mutableStateOf<String?>(null) }   // id do município a remover (confirmação)
-    var query by rememberSaveable { mutableStateOf("") }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }   // chave do município a remover (confirmação)
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var showAreas by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        if (s.wifi && !s.busy) manager.refresh()
+        if (s.online && !s.working) manager.refresh()
     }
 
-    val canDownload = s.wifi && !s.busy
+    val queued = s.downloads.map { it.key }.toSet()
     fun installApk() {
         val apk = s.apkReady ?: return
         if (!ApkInstaller.canInstall(context)) ApkInstaller.openPermissionSettings(context) else ApkInstaller.install(context, apk)
     }
     fun act(item: UpdateItem) {
-        when (item.kind) {
-            UpdateItem.Kind.APP -> if (item.readyToInstall) installApk() else manager.downloadApp()
-            UpdateItem.Kind.REGION -> item.uf?.let(manager::installRegion)
-            UpdateItem.Kind.AREA -> if (item.uf != null && item.areaId != null) manager.installArea(item.uf, item.areaId)
-        }
+        if (item.readyToInstall) installApk() else item.target?.let { manager.request(listOf(it)) }
     }
 
-    Scaffold(
+    if (picking) {
+        BackHandler { picking = false }
+        AreaPicker(
+            model, s,
+            onBack = { picking = false },
+            onDownload = { targets -> manager.request(targets); picking = false },
+        )
+    } else Scaffold(
         topBar = {
-            ShubTopBar("Atualizações", onBack, subtitle = if (s.wifi) "Wi-Fi conectado" else "Sem Wi-Fi · só baixa no Wi-Fi sem cobrança") {
-                IconButton(onClick = { manager.refresh() }, enabled = canDownload) {
+            ShubTopBar("Atualizações", onBack, subtitle = DownloadText.network(s.net)) {
+                IconButton(onClick = { manager.refresh() }, enabled = s.online && !s.working) {
                     Icon(Icons.Filled.Refresh, contentDescription = "Verificar atualizações")
                 }
             }
@@ -115,18 +130,20 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             item(key = "summary") {
                 SummaryCard(
                     model, s,
-                    onUpdateAll = { manager.updateAll(model.activeRegion?.takeIf { it.installedVersion != null }?.uf) },
+                    onUpdateAll = {
+                        if (model.updates.all { it.readyToInstall }) installApk() else manager.updateAll()
+                    },
                     onCheck = { manager.refresh() },
-                    enabled = canDownload,
                 )
             }
-            if (s.busy) item(key = "progress") { ProgressCard(s, manager::cancel) }
+            if (s.busy) item(key = "task") { TaskCard(s.task ?: "Trabalhando…") }
+            if (s.downloads.isNotEmpty()) item(key = "downloads") { DownloadsCard(s, manager::cancelDownload, manager::cancel) }
             s.message?.let { msg -> item(key = "message") { MessageCard(msg, s.isError, manager::dismissMessage) } }
 
             if (model.updates.isNotEmpty()) {
                 item(key = "h-updates") { Header("Atualizações disponíveis (${model.updates.size})") }
                 items(model.updates, key = { it.key }) { u ->
-                    Row(
+                    ItemRow(
                         icon = when (u.kind) {
                             UpdateItem.Kind.APP -> Icons.Filled.SystemUpdate
                             UpdateItem.Kind.REGION -> Icons.Filled.Map
@@ -134,8 +151,9 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                         },
                         title = u.title, subtitle = u.subtitle,
                     ) {
-                        Button(onClick = { act(u) }, enabled = if (u.readyToInstall) !s.busy else canDownload) {
-                            Text(if (u.readyToInstall) "Instalar" else "Atualizar")
+                        val inQueue = u.target?.key in queued
+                        Button(onClick = { act(u) }, enabled = !inQueue && (u.readyToInstall || !s.busy)) {
+                            Text(when { u.readyToInstall -> "Instalar"; inQueue -> "Na fila"; else -> "Atualizar" })
                         }
                     }
                 }
@@ -145,32 +163,54 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             val installedRegions = listOfNotNull(active?.takeIf { it.installedVersion != null }) + model.otherRegions.filter { it.installedVersion != null }
             val downloadable = (model.otherRegions + listOfNotNull(active)).filter { it.installedVersion == null }
             if (installedRegions.isNotEmpty() || model.installedAreas.isNotEmpty()) item(key = "h-device") { Header("No aparelho") }
-            if (active != null && active.installedVersion != null) {
-                item(key = "region-${active.uf}") {
-                    Row(Icons.Filled.Map, "Dados de ${active.name}", "Versão ${active.installedVersion} · rede, clientes e mapas") {
-                        Text("Em uso", color = ShubColors.Ok, style = MaterialTheme.typography.labelLarge)
+            installedRegions.forEach { r ->
+                item(key = "region-${r.uf}") {
+                    ItemRow(Icons.Filled.Map, "Dados de ${r.name}", "Versão ${r.installedVersion} · rede, clientes e mapas") {
+                        if (r == active) Text("Em uso", color = ShubColors.Ok, style = MaterialTheme.typography.labelLarge)
+                        else OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.working) { Text("Usar") }
                     }
                 }
             }
-            items(model.installedAreas, key = { "inst-${it.id}" }) { a ->
-                val sub = "Versão ${a.installedVersion} · ${Formats.bytes(a.size)}" + if (a.remoteVersion == null) " · saiu do servidor" else ""
-                Row(Icons.Filled.Place, a.name, sub) {
-                    TextButton(onClick = { removing = a.id }, enabled = !s.busy) { Text("Remover", color = ShubColors.Danger) }
+            if (model.installedAreas.isNotEmpty()) {
+                item(key = "areas-line") {
+                    val n = model.installedAreas.size
+                    ItemRow(
+                        Icons.Filled.Place, if (n == 1) "1 município" else "$n municípios",
+                        Formats.bytes(model.installedAreasBytes) + " · satélite detalhado e endereços",
+                        modifier = Modifier.clickable { showAreas = !showAreas },
+                    ) {
+                        Icon(if (showAreas) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showAreas) "Recolher municípios" else "Mostrar municípios")
+                    }
                 }
-            }
-            installedRegions.filter { it != active }.forEach { r ->
-                item(key = "other-${r.uf}") {
-                    Row(Icons.Filled.Map, "Dados de ${r.name}", "Versão ${r.installedVersion}") {
-                        OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.busy) { Text("Usar") }
+                if (showAreas) items(model.installedAreas, key = { "inst-${it.uf}-${it.id}" }) { a ->
+                    val sub = "Versão ${a.installedVersion} · ${Formats.bytes(a.size)}" + if (a.remoteVersion == null) " · saiu do servidor" else ""
+                    ItemRow(Icons.Filled.Place, areaLabel(a, model.manyRegions), sub) {
+                        TextButton(onClick = { removing = "${a.uf}:${a.id}" }, enabled = !s.working) { Text("Remover", color = ShubColors.Danger) }
                     }
                 }
             }
+
+            if (model.availableAreas.isNotEmpty()) {
+                item(key = "add-areas") {
+                    OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Adicionar municípios (${model.availableAreas.size} disponíveis)")
+                    }
+                }
+            }
+
             if (downloadable.isNotEmpty()) {
                 item(key = "h-regions") { Header("Disponível para baixar") }
                 downloadable.forEach { r ->
                     item(key = "dl-${r.uf}") {
-                        Row(Icons.Filled.Map, "Dados de ${r.name}", "Rede, clientes e mapas · ${Formats.bytes(r.pendingBytes)}") {
-                            Button(onClick = { manager.installRegion(r.uf) }, enabled = canDownload) { Text("Baixar") }
+                        val target = DownloadTarget.of(r)
+                        ItemRow(Icons.Filled.Map, "Dados de ${r.name}", "Rede, clientes e mapas · ${Formats.bytes(r.pendingBytes)}") {
+                            val inQueue = target.key in queued
+                            Button(onClick = { manager.request(listOf(target)) }, enabled = !inQueue && !s.busy) {
+                                Text(if (inQueue) "Na fila" else "Baixar")
+                            }
                         }
                     }
                 }
@@ -178,42 +218,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             if (active == null && model.otherRegions.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        if (s.lastCheck == null) "Ligue o Wi-Fi e toque em verificar para ver o que dá para baixar." else "Nenhuma região disponível no servidor.",
+                        if (s.lastCheck == null) "Conecte à internet e toque em verificar para ver o que dá para baixar." else "Nada publicado no servidor.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
-                }
-            }
-
-            if (model.availableAreas.isNotEmpty()) {
-                item(key = "h-areas") { Header("Baixar municípios") }
-                item(key = "areas-help") {
-                    Text(
-                        "Satélite detalhado (CBERS-4A, 2 m) e endereços para o sFoto. Baixe só os que você atende.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (model.availableAreas.size > 8) {
-                    item(key = "search") {
-                        OutlinedTextField(
-                            query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("Buscar município") },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Limpar busca") }
-                            },
-                        )
-                    }
-                }
-                val shown = model.availableAreas.filter { UpdatesModel.matches(it.name, query) }
-                items(shown, key = { "avail-${it.id}" }) { a ->
-                    Row(Icons.Filled.Place, a.name, Formats.bytes(a.size)) {
-                        OutlinedButton(onClick = { manager.installArea(a.uf, a.id) }, enabled = canDownload) {
-                            Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Baixar")
-                        }
-                    }
                 }
             }
 
@@ -221,8 +229,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             item(key = "auto") { AutoUpdateCard(settings, onChange = manager::updateSettings) }
             item(key = "footer") {
                 Text(
-                    "Downloads só no Wi-Fi sem cobrança. Se o Wi-Fi cair, o download continua de onde parou. Tudo é conferido " +
-                        "(assinatura e SHA-256) antes de instalar.",
+                    "O que você manda baixar vai pelo Wi-Fi ou pelos dados móveis; acima de " +
+                        "${MobileData.LIMIT_LABEL} fora do Wi-Fi o app pergunta antes. A atualização automática " +
+                        "só usa Wi-Fi sem cobrança. Até ${SyncManager.MAX_PARALLEL} downloads ao mesmo tempo, mesmo com a tela " +
+                        "bloqueada; se a conexão cair, continua de onde parou. Tudo é conferido (assinatura e SHA-256) antes de instalar.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
@@ -230,31 +240,150 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
         }
     }
 
-    removing?.let { id ->
-        val name = model.installedAreas.firstOrNull { it.id == id }?.name ?: id
+    removing?.let { key ->
+        val area = model.installedAreas.firstOrNull { "${it.uf}:${it.id}" == key }
+        val name = area?.name ?: key
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remover $name?") },
-            text = { Text("O satélite detalhado e os endereços de $name saem do aparelho. Dá para baixar de novo no Wi-Fi.") },
+            text = { Text("O satélite detalhado e os endereços de $name saem do aparelho. Dá para baixar de novo depois.") },
             confirmButton = {
-                TextButton(onClick = { model.activeRegion?.let { manager.removeArea(it.uf, id) }; removing = null }) {
+                TextButton(onClick = { area?.let { manager.removeArea(it.uf, it.id) }; removing = null }) {
                     Text("Remover", color = ShubColors.Danger)
                 }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
         )
     }
+
+    s.confirm?.let { c ->
+        AlertDialog(
+            onDismissRequest = manager::dismissConfirm,
+            icon = { Icon(Icons.Filled.SignalCellularAlt, contentDescription = null) },
+            title = { Text("Baixar ${Formats.bytes(c.bytes)} sem Wi-Fi?") },
+            text = {
+                Text(
+                    "Você está em ${s.net.label.lowercase()}. " +
+                        (if (c.count == 1) "O download" else "Os ${c.count} downloads") +
+                        " somam ${Formats.bytes(c.bytes)}, acima de ${MobileData.LIMIT_LABEL}, e vão consumir o seu " +
+                        "plano de dados. No Wi-Fi não há esse custo.",
+                )
+            },
+            confirmButton = { TextButton(onClick = manager::confirmMobile) { Text("Baixar agora") } },
+            dismissButton = { TextButton(onClick = manager::dismissConfirm) { Text("Agora não") } },
+        )
+    }
+
+    s.mobileAsk?.let { left ->
+        AlertDialog(
+            onDismissRequest = manager::keepWaitingWifi,
+            icon = { Icon(Icons.Filled.WifiOff, contentDescription = null) },
+            title = { Text("O Wi-Fi caiu") },
+            text = { Text("Faltam ${Formats.bytes(left)} para terminar. Continuar pelos dados móveis ou esperar o Wi-Fi voltar?") },
+            confirmButton = { TextButton(onClick = manager::allowMobile) { Text("Usar dados móveis") } },
+            dismissButton = { TextButton(onClick = manager::keepWaitingWifi) { Text("Esperar o Wi-Fi") } },
+        )
+    }
+}
+
+private fun areaLabel(a: AreaRow, withUf: Boolean) = if (withUf) "${a.name} – ${a.uf}" else a.name
+
+/**
+ * Seletor de municípios em tela cheia: busca, caixas de marcar (marcar todos os da busca) e "Baixar N · tamanho"
+ * embaixo. O que já está na fila aparece marcado e travado.
+ */
+@Composable
+private fun AreaPicker(model: UpdatesModel, s: SyncState, onBack: () -> Unit, onDownload: (List<DownloadTarget>) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable(stateSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })) {
+        mutableStateOf(emptySet())
+    }
+    val queued = s.downloads.map { it.key }.toSet()
+    fun target(a: AreaRow) = DownloadTarget.of(a)
+    val shown = model.availableAreas.filter { UpdatesModel.matches(it.name, query) }
+    val chosen = model.availableAreas.filter { target(it).key in selected && target(it).key !in queued }
+    val free = shown.filter { target(it).key !in queued }
+
+    Scaffold(
+        topBar = { ShubTopBar("Adicionar municípios", onBack, subtitle = "${model.availableAreas.size} disponíveis") },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+                Button(
+                    onClick = { onDownload(chosen.map(::target)) },
+                    enabled = chosen.isNotEmpty() && !s.busy,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
+                ) {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (chosen.isEmpty()) "Marque os municípios"
+                        else "Baixar ${chosen.size} · ${Formats.bytes(chosen.sumOf { it.pendingBytes })}",
+                    )
+                }
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { pad ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(pad),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(key = "search") {
+                OutlinedTextField(
+                    query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Buscar município") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Limpar busca") }
+                    },
+                )
+            }
+            item(key = "help") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Satélite detalhado e endereços do sFoto. Baixe só os que você atende.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val keys = free.map { target(it).key }.toSet()
+                    val all = keys.isNotEmpty() && selected.containsAll(keys)
+                    TextButton(onClick = { selected = if (all) selected - keys else selected + keys }, enabled = keys.isNotEmpty()) {
+                        Text(if (all) "Desmarcar" else "Marcar todos")
+                    }
+                }
+            }
+            items(shown, key = { "pick-${it.uf}-${it.id}" }) { a ->
+                val key = target(a).key
+                val inQueue = key in queued
+                val checked = inQueue || key in selected
+                ListItem(
+                    headlineContent = { Text(areaLabel(a, model.manyRegions), style = MaterialTheme.typography.titleSmall) },
+                    supportingContent = { Text(if (inQueue) "Na fila" else Formats.bytes(a.pendingBytes), style = MaterialTheme.typography.bodySmall) },
+                    leadingContent = {
+                        Checkbox(checked = checked, enabled = !inQueue, onCheckedChange = { on -> selected = if (on) selected + key else selected - key })
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = !inQueue) { selected = if (key in selected) selected - key else selected + key },
+                )
+            }
+            if (shown.isEmpty()) item(key = "none") {
+                Text("Nenhum município com esse nome.", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+            }
+        }
+    }
 }
 
 @Composable
-private fun SummaryCard(m: UpdatesModel, s: SyncState, onUpdateAll: () -> Unit, onCheck: () -> Unit, enabled: Boolean) {
+private fun SummaryCard(m: UpdatesModel, s: SyncState, onUpdateAll: () -> Unit, onCheck: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 val noData = m.activeRegion?.installedVersion == null
                 Icon(
                     when {
-                        !s.wifi -> Icons.Filled.WifiOff
+                        !s.online -> Icons.Filled.WifiOff
                         m.hasUpdates -> Icons.Filled.SystemUpdate
                         noData -> Icons.Filled.CloudDownload
                         else -> Icons.Filled.CheckCircle
@@ -275,12 +404,20 @@ private fun SummaryCard(m: UpdatesModel, s: SyncState, onUpdateAll: () -> Unit, 
                 }
             }
             if (m.hasUpdates) {
-                Button(onClick = onUpdateAll, enabled = enabled || (m.updates.all { it.readyToInstall } && !s.busy), modifier = Modifier.fillMaxWidth()) {
-                    Text(if (m.totalBytes > 0) "Atualizar tudo · ${Formats.bytes(m.totalBytes)}" else "Atualizar tudo")
+                val pending = m.updates.mapNotNull { it.target?.key }.filter { it !in s.downloads.map { d -> d.key } }
+                val readyOnly = m.updates.all { it.readyToInstall }
+                Button(onClick = onUpdateAll, enabled = !s.busy && (readyOnly || pending.isNotEmpty()), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        when {
+                            readyOnly -> "Instalar atualização"
+                            m.totalBytes > 0 -> "Atualizar tudo · ${Formats.bytes(m.totalBytes)}"
+                            else -> "Atualizar tudo"
+                        },
+                    )
                 }
             } else {
-                OutlinedButton(onClick = onCheck, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (s.wifi) "Verificar agora" else "Verificar (precisa de Wi-Fi)")
+                OutlinedButton(onClick = onCheck, enabled = s.online && !s.working, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (s.online) "Verificar agora" else "Verificar (precisa de internet)")
                 }
             }
         }
@@ -288,22 +425,53 @@ private fun SummaryCard(m: UpdatesModel, s: SyncState, onUpdateAll: () -> Unit, 
 }
 
 @Composable
-private fun ProgressCard(s: SyncState, onCancel: () -> Unit) {
+private fun TaskCard(task: String) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s.task ?: "Trabalhando…", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                s.progress?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.titleSmall) }
+            Text(task, style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Fila de downloads: cada um com barra, detalhe e "x"; os da fila esperam a vez. */
+@Composable
+private fun DownloadsCard(s: SyncState, onCancel: (String) -> Unit, onCancelAll: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val running = s.downloads.count { it.running }
+                Text(
+                    (if (s.downloads.size == 1) "Baixando" else "Baixando $running de ${s.downloads.size}") +
+                        (DownloadText.progress(s.downloads)?.let { " · ${(it * 100).toInt()}%" } ?: ""),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCancelAll) { Text(if (s.downloads.size == 1) "Cancelar" else "Cancelar tudo") }
             }
-            val p = s.progress
-            if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-            else LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(
-                s.detail ?: "Aguarde…",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (s.waitingWifi) ShubColors.Warn else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) { Text("Cancelar") }
+            s.downloads.forEach { d ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row {
+                            Text(d.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            d.progress?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium) }
+                        }
+                        when {
+                            !d.running -> Text("Na fila · ${Formats.bytes(d.bytes)}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else -> {
+                                val p = d.progress
+                                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(
+                                    d.detail ?: "Começando…", style = MaterialTheme.typography.bodySmall,
+                                    color = if (d.waiting) ShubColors.Warn else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = { onCancel(d.key) }) { Icon(Icons.Filled.Close, contentDescription = "Cancelar ${d.title}") }
+                }
+            }
         }
     }
 }
@@ -314,7 +482,7 @@ private fun MessageCard(text: String, isError: Boolean, onDismiss: () -> Unit) {
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
         color = if (isError) ShubColors.Danger.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        androidx.compose.foundation.layout.Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text, Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium,
                 color = if (isError) ShubColors.Danger else MaterialTheme.colorScheme.onSurface,
@@ -330,7 +498,7 @@ private fun StorageCard(s: SyncState) {
     val free = s.storageFree
     Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Storage, contentDescription = null)
                 Spacer(Modifier.width(10.dp))
                 Text("Armazenamento", style = MaterialTheme.typography.titleSmall)
@@ -350,7 +518,7 @@ private fun StorageCard(s: SyncState) {
 private fun AutoUpdateCard(s: SyncSettings, onChange: ((SyncSettings) -> SyncSettings) -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(vertical = 4.dp)) {
-            SwitchRow("Atualizar automaticamente", "Baixa e instala sozinho, no Wi-Fi, o que você já tem (região e municípios).", s.autoUpdate) { v ->
+            SwitchRow("Atualizar automaticamente", "Baixa e instala sozinho, só no Wi-Fi sem cobrança, o que você já tem (região e municípios).", s.autoUpdate) { v ->
                 onChange { it.copy(autoUpdate = v) }
             }
             if (s.autoUpdate) {
@@ -381,13 +549,15 @@ private fun Header(text: String) {
 }
 
 @Composable
-private fun Row(icon: ImageVector, title: String, subtitle: String, action: @Composable () -> Unit) {
+private fun ItemRow(
+    icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier, action: @Composable () -> Unit,
+) {
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.titleSmall) },
         supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
         leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         trailingContent = action,
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }

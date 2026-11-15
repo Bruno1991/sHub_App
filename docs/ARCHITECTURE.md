@@ -8,7 +8,7 @@
 :feature:sync        SyncManager, SyncService (foreground dataSync), verificação e download de atualizações
 :feature:gis         sGis (MapLibre 12.3, estilo gerado em runtime, ícones SVG do sGis original)
 :feature:camera      sFoto (CameraX + OverlayEffect: carimbo na prévia, foto e vídeo; galeria)
-:data:device         HTTP só no Wi-Fi, GPS e bússola
+:data:device         HTTP (Wi-Fi; dados móveis no que o usuário pede), GPS e bússola
 :data:packages       manifestos assinados, download com retomada, leitores dos bancos da região
 :core:geo            UTM/SIRGAS 2000, geodésia, leitura de coordenadas (JVM puro, testado)
 :core:common         formatação pt-BR (JVM puro)
@@ -61,11 +61,11 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 (média ~500 m de diferença). O pipeline mantém 1 por (livro, rota, CDC): a coordenada de **melhor precisão** e a
 **menor conta** (posição mais cedo na sequência).
 
-## Sincronização (só Wi-Fi)
+## Sincronização
 
 1. `GET /regions/<uf>` → manifesto (bytes exatos em Base64) + assinatura + links. O app verifica a assinatura com a chave embutida.
 2. Compara o SHA-256 de cada arquivo com o instalado → lista do que baixar.
-3. Baixa **todos** para `.partial/` (HTTP Range, retoma do mesmo byte; sem Wi-Fi pausa e espera) e confere o SHA-256.
+3. Baixa **todos** para `.partial/` (HTTP Range, retoma do mesmo byte; sem rede permitida pausa e espera) e confere o SHA-256.
 4. Só então renomeia todos para o lugar e grava o manifesto **por último**. Uma interrupção nunca deixa a região meio trocada.
 5. `OfflineData.reload()` reabre os bancos; os antigos são fechados depois que o novo estado é publicado.
 
@@ -76,7 +76,8 @@ servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Ba
 download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
 removida: dados só chegam pelo download.
 
-O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`), via `Network.openConnection`.
+O tráfego sai pela rede Wi-Fi **sem cobrança** (`NET_CAPABILITY_NOT_METERED`) ou, nos downloads que o usuário pediu,
+pelos dados móveis (`NetAccess`, UPDATES.md §8), sempre via `Network.openConnection` na rede escolhida.
 Dados móveis e hotspot nunca são usados. Downloads longos rodam no `SyncService` (foreground `dataSync`).
 
 A atualização do app usa o mesmo caminho (manifesto assinado + SHA-256). Quem instala é o instalador do Android,

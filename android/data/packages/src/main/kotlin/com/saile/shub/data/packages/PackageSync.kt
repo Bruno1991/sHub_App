@@ -1,6 +1,7 @@
 package com.saile.shub.data.packages
 
 import com.saile.shub.data.device.HttpStatusException
+import com.saile.shub.data.device.NetAccess
 import com.saile.shub.data.device.SyncTransport
 import com.saile.shub.data.device.json
 import com.saile.shub.data.device.text
@@ -166,8 +167,8 @@ class PackageSync(
     /** Esquece o catálogo guardado (ex.: troca de canal). */
     fun clearCatalogCache() = cache.clear()
 
-    suspend fun regions(force: Boolean = false): List<RemoteRegion> {
-        val arr = http.json("GET", "/regions" + query(force)).getJSONArray("regions")
+    suspend fun regions(force: Boolean = false, access: NetAccess = NetAccess.WIFI_ONLY): List<RemoteRegion> {
+        val arr = http.json("GET", "/regions" + query(force), access = access).getJSONArray("regions")
         return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
             RemoteRegion(it.getString("uf").uppercase(), it.getString("name"), it.getString("version"), it.getLong("size"))
         }
@@ -178,18 +179,18 @@ class PackageSync(
      * contradizem. Com o catálogo guardado, manda `If-None-Match`: 304 (nada mudou) reaproveita o corpo guardado.
      * Worker antigo (sem `/catalog`) → cai para `/regions` + `/regions/<uf>` + `/app`.
      */
-    suspend fun catalog(force: Boolean = false): Catalog {
+    suspend fun catalog(force: Boolean = false, access: NetAccess = NetAccess.WIFI_ONLY): Catalog {
         val selected = channel()   // lido uma vez: o corpo guardado e o pedido são sempre do mesmo canal
         val ch = selected ?: "prod"
         val q = query(force, selected)
         val text = try {
-            val r = http.text("/catalog$q", cache.etagOf(ch))
-            if (r.notModified) cache.bodyOf(ch) ?: http.text("/catalog$q").body.also { cache.save(ch, it, null) }
+            val r = http.text("/catalog$q", cache.etagOf(ch), access)
+            if (r.notModified) cache.bodyOf(ch) ?: http.text("/catalog$q", access = access).body.also { cache.save(ch, it, null) }
             else r.body.also { cache.save(ch, it, r.etag) }
         } catch (e: HttpStatusException) {
             if (e.status != 404) throw e
-            val regions = keepValidRegions(regions(force)) { region(it.uf) }
-            val app = runCatching { http.json("GET", "/app$q") }.getOrNull()
+            val regions = keepValidRegions(regions(force, access)) { region(it.uf, access = access) }
+            val app = runCatching { http.json("GET", "/app$q", access = access) }.getOrNull()
             return Catalog(regions, app)
         }
         return parseCatalog(JSONObject(text))
@@ -206,11 +207,9 @@ class PackageSync(
         return Catalog(regions, o.optJSONObject("app"))
     }
 
-    suspend fun check(uf: String, force: Boolean = false): RegionUpdate = region(uf, force).update
-
     /** `/regions/<uf>`: pacote base e áreas da região numa leitura só. */
-    suspend fun region(uf: String, force: Boolean = false): CatalogRegion {
-        val o = http.json("GET", "/regions/${uf.lowercase()}" + query(force))
+    suspend fun region(uf: String, force: Boolean = false, access: NetAccess = NetAccess.WIFI_ONLY): CatalogRegion {
+        val o = http.json("GET", "/regions/${uf.lowercase()}" + query(force), access = access)
         val update = parseRegion(uf, o)
         val m = update.manifest
         return CatalogRegion(RemoteRegion(m.region, m.name, m.version, m.totalSize), update, parseAreas(uf, o))
@@ -254,19 +253,33 @@ class PackageSync(
         }.sortedBy { it.name.lowercase() }
     }
 
-    /** Espaço livre necessário para aplicar [update] agora (0 se não há nada a baixar). */
-    fun requiredSpace(update: RegionUpdate): Long = SpaceRule.required(update.pending, update::transportFor) { f ->
+    /**
+     * Espaço livre necessário para aplicar [update] agora (0 se não há nada a baixar). Arquivo já pronto em `.partial/`
+     * (baixado e descomprimido) não conta: já ocupa o disco.
+     */
+    fun requiredSpace(update: RegionUpdate): Long = SpaceRule.required(
+        update.pending.filterNot { f -> store.partialFile(update.manifest, f).let { it.exists() && it.length() == f.size } },
+        update::transportFor,
+    ) { f ->
         val t = update.transportFor(f)
         val part = if (t != null) store.transportPartialFile(update.manifest, f) else store.partialFile(update.manifest, f)
         if (part.exists()) part.length() else 0L
     }
 
-    /** Falta espaço para [update]? Lança [NoSpaceException] com o necessário e o livre. */
+    /** Pacotes sendo aplicados agora (downloads em paralelo): o que eles ainda vão ocupar conta para o próximo. */
+    private val applying = mutableListOf<RegionUpdate>()
+
+    /**
+     * Falta espaço para [update]? Lança [NoSpaceException] com o necessário e o livre. Com downloads em paralelo, soma o
+     * que os outros ainda vão ocupar (a margem fixa da [SpaceRule] conta uma vez só).
+     */
     fun checkSpace(update: RegionUpdate) {
         val need = requiredSpace(update)
         if (need == 0L) return
+        val others = synchronized(applying) { applying.filter { it !== update } }
+            .sumOf { (requiredSpace(it) - SpaceRule.MARGIN_BYTES).coerceAtLeast(0) }
         val free = freeSpace()
-        if (free < need) throw NoSpaceException(need, free)
+        if (free < need + others) throw NoSpaceException(need + others, free)
     }
 
     /**
@@ -276,17 +289,32 @@ class PackageSync(
      * Com `transport` gzip, baixa o `.gz` (retomável), confere o SHA dele, descomprime conferindo o SHA final.
      * Link que sumiu (404, publicação nova) é trocado pelo do catálogo atual se o arquivo ainda for o mesmo.
      */
-    suspend fun apply(update: RegionUpdate, onProgress: (SyncProgress) -> Unit): Int = withContext(Dispatchers.IO) {
-        checkSpace(update)
+    suspend fun apply(
+        update: RegionUpdate,
+        access: NetAccess = NetAccess.WIFI_ONLY,
+        onProgress: (SyncProgress) -> Unit,
+    ): Int = withContext(Dispatchers.IO) {
+        synchronized(applying) {   // conferir e reservar juntos: dois downloads não contam o mesmo espaço livre
+            checkSpace(update)
+            applying += update
+        }
+        try {
+            applyReserved(update, access, onProgress)
+        } finally {
+            synchronized(applying) { applying.removeAll { it === update } }
+        }
+    }
+
+    private suspend fun applyReserved(update: RegionUpdate, access: NetAccess, onProgress: (SyncProgress) -> Unit): Int {
         val m = update.manifest
         val total = update.pending.size
         var links = update.links
         suspend fun fetch(name: String, part: File, size: Long, onBytes: (Long) -> Unit): String = try {
-            downloader.download(links[name] ?: throw IOException("Arquivo ausente no servidor: $name"), part, size,
+            downloader.download(links[name] ?: throw IOException("Arquivo ausente no servidor: $name"), part, size, access,
                 onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, onBytes = onBytes)
         } catch (e: LinkGoneException) {
-            links = freshLinks(m) ?: throw e
-            downloader.download(links[name] ?: throw e, part, size,
+            links = freshLinks(m, access) ?: throw e
+            downloader.download(links[name] ?: throw e, part, size, access,
                 onWaitingWifi = { onProgress(SyncProgress.WaitingWifi) }, onBytes = onBytes)
         }
         val staged = update.pending.mapIndexed { i, f ->
@@ -315,12 +343,12 @@ class PackageSync(
         }
         onProgress(SyncProgress.Installing)
         store.install(m, update.signature, staged)
-        staged.size
+        return staged.size
     }
 
     /** Links atuais do servidor para o MESMO manifesto (mesma versão), ou null se a publicação mudou. */
-    private suspend fun freshLinks(m: RegionManifest): Map<String, String>? {
-        val region = region(m.region, force = true)
+    private suspend fun freshLinks(m: RegionManifest, access: NetAccess): Map<String, String>? {
+        val region = region(m.region, force = true, access = access)
         val update = if (m.area == null) region.update else region.areas.firstOrNull { it.id == m.area }?.update
         return update?.takeIf { it.manifest.version == m.version && it.manifest.raw.contentEquals(m.raw) }?.links
     }

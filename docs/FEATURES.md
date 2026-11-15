@@ -1,7 +1,7 @@
 # Funções do sHub
 
 O sHub é único e objetivo: **localizar elementos da rede elétrica e clientes, mostrar suas informações e gerar rota
-no Google Maps**, além da câmera de campo sFoto. Tudo offline; atualização só no Wi-Fi.
+no Google Maps**, além da câmera de campo sFoto. Tudo offline; atualização automática só no Wi-Fi (o que o usuário pede também por dados móveis).
 
 Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não feito.
 
@@ -11,7 +11,7 @@ Legenda: ✅ feito e testado no Galaxy A23 · 🟡 feito em parte · ⬜ não fe
 |---|---|---|
 | Mapa base offline: Padrão e Satélite | ✅ | engrenagem → **Configurações** → Mapas (mesmo padrão das configurações do sFoto) |
 | Satélite detalhado por município (2.4) | 🟡 | cada município baixado traz `satelite-cbers4a_<uf>_<município>_z12-16.pmtiles` (CBERS-4A 2 m, sMosaic), desenhado por cima do Sentinel-2; fora dos municípios baixados e abaixo do zoom 12 continua o Sentinel-2. A validar no A23 |
-| Escolha de municípios (2.4) | 🟡 | Atualizações → **Municípios**: Baixar / Atualizar / Remover por município (satélite detalhado e endereços), com busca quando há mais de 8. Só baixa no Wi-Fi sem cobrança; atualizações só dos municípios já baixados. A validar no A23 |
+| Escolha de municípios (2.4; seletor 2.6) | 🟡 | Atualizações → **Adicionar municípios**: seletor em tela cheia com busca, caixas de marcar ("Marcar todos" da busca) e **Baixar N · tamanho**; os baixados ficam numa linha recolhida em "No aparelho", com Remover. Atualizações só dos municípios já baixados. Botão visto no A23 em 14/11/2026; seletor a validar |
 | Nomes das ruas no satélite (2.1) | 🟡 | rótulos de ruas, rodovias, bairros e cidades do mapa padrão em branco com halo escuro sobre a imagem; Configurações → **Nomes das ruas no satélite** (padrão ligado). A validar no A23 |
 | Escolha de região (2.1) | 🟡 | Configurações → **Região**: regiões instaladas; ao trocar, recarrega os bancos e leva o mapa ao centro da região. A validar no A23 |
 | Versões dos bancos (2.1) | 🟡 | Configurações → **Dados da região**: um submenu por banco (Rede elétrica, Clientes, Municípios, Mapa padrão, Satélite, Satélite detalhado) com versão, data de geração, tamanho, início do SHA-256, fonte e, nos mapas, zoom mín./máx., tipo de tile e descrição do PMTiles. A validar no A23 |
@@ -31,12 +31,14 @@ sobre o satélite voltaram a pedido do usuário (10/11/2026) como um ajuste do m
 
 | Função | Estado | Observação |
 |---|---|---|
-| Versões na Home | ✅ | "App 2.2.0 · Dados <versão>" no topo; aviso discreto quando os dados têm mais de 30 dias |
-| Verificar atualizações (2.2) | ✅ | Botão na Home e em Atualizações (só no Wi-Fi). Se o servidor tiver arquivos mais recentes que os instalados, a Home avisa ("Há arquivos mais recentes que os seus: app X e dados Y") com **Baixar atualização**, que já baixa e mostra o progresso. O resultado (ou o erro) aparece dentro do próprio cartão "Atualizações", com "Verificado em dd/mm/aaaa hh:mm" embaixo (2.2.2, sem cartão separado no topo). Validado no A23 em 12/11/2026 |
+| Versões na Home | ✅ | Desde o 2.6, embaixo do "sHub": "App x · N municípios · tamanho no aparelho", sem região nem estado (visto no A23 em 14/11/2026); aviso discreto quando os dados têm mais de 30 dias |
+| Verificar atualizações (2.2) | ✅ | Botão na Home e em Atualizações (Wi-Fi ou dados móveis). Se o servidor tiver arquivos mais recentes que os instalados, a Home avisa ("Há arquivos mais recentes que os seus: app X e dados Y") com **Baixar atualização**, que já baixa e mostra o progresso. O resultado (ou o erro) aparece dentro do próprio cartão "Atualizações", com "Verificado em dd/mm/aaaa hh:mm" embaixo (2.2.2, sem cartão separado no topo). Validado no A23 em 12/11/2026 |
 | Home como hub de ferramentas (2.5) | 🟡 | "Ferramentas" (sGis, sFoto), engrenagem de **Configurações** no topo (com ponto quando há atualização), aviso compacto e a linha de Atualizações. Validado no emulador (Android 14) em 13/11/2026; falta o A23 |
 | Configurações do app (2.5) | 🟡 | Atualizações, Armazenamento, Sobre (versão, dados, fontes). Tocar 7 vezes na versão liga o **modo de testes** e o **Canal de teste** (docs/UPDATES.md §3). Validado no emulador |
 | Atualizações no padrão de loja (2.5) | 🟡 | Resumo com **Atualizar tudo · X MB** (dados e app numa tarefa), progresso com cancelar, "Atualizações disponíveis" (versão atual → nova, tamanho), "No aparelho" (remover com confirmação), "Disponível para baixar", "Baixar municípios" com busca, armazenamento e ajustes de atualização automática. Download de RO (763 MB) e de Cacoal validados no emulador contra o Worker de produção |
 | Atualização automática (2.5) | 🟡 | WorkManager a cada 6 h, só no Wi-Fi sem cobrança e com espaço; baixa e instala o que o usuário já tem (padrão: só carregando) e avisa por notificação; o APK fica pronto e a notificação leva à instalação (o Android exige o toque). Worker executado no emulador (SUCCESS) |
+| Downloads em paralelo e em segundo plano (2.6) | 🟡 | Até 3 ao mesmo tempo, cada um com progresso e "x"; continuam com a tela bloqueada ou o app minimizado (notificação com progresso e Cancelar). Base de RO (763 MB) baixada no A23 em 14/11/2026; paralelo e tela bloqueada a validar |
+| Dados móveis (2.6) | 🟡 | O que o usuário manda baixar pode ir por dados móveis; acima de 1 GB o app pergunta antes; se o Wi-Fi cair num download grande, pergunta se continua pelos dados (tela e notificação). Automática e endereço do sFoto só no Wi-Fi. A validar no A23 |
 | Entrega mais leve e robusta (2.5) | 🟡 | Bancos baixados comprimidos (gzip: rede 380 → ~101 MB) quando o servidor oferece; catálogo com ETag (verificar sem mudança é quase grátis); confere espaço antes de baixar; retoma depois de quedas; portal de Wi-Fi (hotel) não apaga o que já foi baixado; erros sempre em português |
 | Sem ativação (2.2) | ✅ | Convite, ativação e importação por pasta removidos; quem tem o APK baixa os dados pelo Worker (fase de testes, ver SECURITY.md) |
 

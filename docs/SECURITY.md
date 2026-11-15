@@ -15,7 +15,9 @@
   no Keystore e requisições assinadas existiu até o 2.1.0 / Worker v4 (ver histórico do git) e pode voltar quando a
   distribuição definitiva for decidida.
 - **Só HTTPS, só CAs do sistema** (`network_security_config`); CAs instaladas pelo usuário não são aceitas.
-- **Só Wi-Fi sem cobrança**; dados móveis nunca são usados, nem por engano.
+- **Rede**: a atualização automática e o endereço do sFoto só usam Wi-Fi sem cobrança; dados móveis só no download
+  que o usuário pede, com aviso antes acima de 1 GB (UPDATES.md §8). Cada conexão é aberta na rede escolhida
+  (`Network.openConnection`), então um pedido só de Wi-Fi nunca cai para o 4G.
 - **Segredos fora do repositório**: `.env` e `.secrets/` ficam fora do Git (ver `.gitignore`); o CI não recebe
   segredos (usa uma URL fictícia e não gera release).
 - **Bancos da região abertos somente leitura.** O app nunca escreve neles.

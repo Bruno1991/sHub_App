@@ -4,7 +4,7 @@
 
 | Onde | Comando | Cobre |
 |---|---|---|
-| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, manifesto atual com linhagem (`sources`) aceito e lido igual, tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, texto do resultado de "Verificar atualizações", regra do endereço offline (`AddressRules`: lote do CNEFE, em cima da rua, zona rural, distância à linha), estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
+| Android | `cd android && ./gradlew test lint :app:assembleRelease` | UTM e geodésia (comparado com pyproj), leitura de coordenadas, manifesto assinado pelo pipeline aceito e adulterado rejeitado, manifesto atual com linhagem (`sources`) aceito e lido igual, fila de downloads e regra dos dados móveis (`DownloadsTest`), download parado sem Wi-Fi que retoma quando os dados móveis são liberados (`DownloaderHttpTest`), cabeçalho da Home sem região (`HomeHeaderTest`), tipo `satellite_detail` e data de geração do manifesto, cabeçalho e metadados PMTiles v3, linhas do submenu de versão dos bancos, texto do resultado de "Verificar atualizações", regra do endereço offline (`AddressRules`: lote do CNEFE, em cima da rua, zona rural, distância à linha), estilo do mapa (detalhe por cima do Sentinel-2, só rótulos sobre o satélite, rede no topo), aviso de versão da Home, codec de geometria, normalização da busca, ordem natural, rótulos de atributos, carimbo do sFoto (inclusive linha de endereço), EXIF ASCII, lixeira do sFoto (dias restantes, nome original), índice de mídia (poda, JSON corrompido, data de captura); lint sem erros; release com R8 |
 | Pipeline | `cd pipeline && .venv/Scripts/python -m pytest -q tests` | normalização, codec, rede em 3 sistemas de referência, clientes (ordem e mescla de duplicatas), assinatura, satélite detalhado no pacote com atribuição CBERS-4A, registro de fontes (`config/fontes.toml`) e linhagem no manifesto, manifesto do município mantido só sem mudança além da versão, padrão de nomes do Drive, banco de endereço (grafia de logradouros e rodovias, código de rodovia sem nome, um ponto por logradouro a cada ~25 m, esquema) |
 | Worker | `cd server/worker && npm test` | rotas abertas sem ativação, `/catalog` completo, catálogo em 2 listagens do Drive, `force` limitado, cache no KV entre isolates, ID novo relido antes de 404, download só de arquivos dos manifestos (com Range), rotas antigas do v4 recusadas |
 
@@ -58,6 +58,19 @@ seletor de fotos remove a localização do EXIF (agora pergunta); cópia carimba
 Problemas encontrados no aparelho e corrigidos: SQLite do sistema sem R*Tree (agora SQLite embutido); UCs
 duplicadas na base (mescladas no pipeline); foto em 1440×1080 (agora resolução máxima); toque pegando o poste em
 vez do transformador; texto EXIF com `?`; elemento selecionado escondido atrás do painel.
+
+## Versão 2.6.0 — fila de downloads, dados móveis e Home sem região (14/11/2026, A23)
+
+`./gradlew test lint :app:assembleDebug :app:assembleRelease` verde (135 testes JVM, lint sem erros). No A23 (app
+debug ao lado do 2.5.0 de produção, Worker de produção, só leitura):
+
+| Teste | Resultado |
+|---|---|
+| Home: "App 2.6.0-debug · sem dados baixados", sem estado embaixo do "sHub" | ✅ |
+| Atualizações: rede no subtítulo ("Wi-Fi"), "Disponível para baixar" | ✅ |
+| Baixar a base de RO (763 MB) pela fila, com o serviço em primeiro plano e a notificação de progresso | ✅ |
+| "Adicionar municípios (15 disponíveis)" depois da base | ✅ |
+| Seletor, 3 downloads ao mesmo tempo, tela bloqueada, aviso de dados móveis acima de 1 GB | ⏳ celular em uso pelo usuário durante o teste |
 
 ## Versão 2.5.0 — Home hub, Atualizações estilo loja, atualização automática (13/11/2026, emulador)
 

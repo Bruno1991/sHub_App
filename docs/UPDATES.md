@@ -47,11 +47,13 @@ No manifesto assinado, cada arquivo pode ter `transport`:
 - WorkManager, trabalho periódico (a cada 6 h; a primeira rodada assim que as condições forem atendidas) com `NetworkType.UNMETERED`: verifica o catálogo (ETag).
 - Se o usuário ligou "Atualizar automaticamente" (padrão: ligado), baixa e instala sozinho só o que ele já tem
   (pacote base da região ativa + municípios baixados), com `UNMETERED` + `requiresCharging` + `storageNotLow`
-  (padrão "só carregando": ajuste "Também sem carregar"). O APK nunca é instalado sozinho (o Android exige toque):
+  (padrão: "Só quando estiver carregando" ligado). O APK nunca é instalado sozinho (o Android exige toque):
   é baixado e uma notificação "Atualização do sHub pronta" leva à instalação.
-- Download iniciado pelo usuário: trabalho expresso/longo do WorkManager em primeiro plano (`dataSync`), com tratamento
-  de recusa do sistema (Android 12+: `ForegroundServiceStartNotAllowedException`; Android 15: limite diário de 6 h)
-  — se não puder ir para primeiro plano, roda enquanto o app está visível e pede para manter o app aberto.
+- Só Wi-Fi sem cobrança (`NetAccess.WIFI_ONLY`), mesmo com dados móveis por perto; não roda com download do usuário
+  na fila (fica para a próxima rodada).
+- Download iniciado pelo usuário: fila do `SyncManager` com o `SyncService` em primeiro plano (§8), com tratamento de
+  recusa do sistema (Android 12+: `ForegroundServiceStartNotAllowedException`; Android 15: limite diário de 6 h): sem
+  o serviço, o download continua enquanto o processo do app vive.
 - Antes de baixar: espaço livre (`StorageManager`/`usableSpace`) ≥ pendente (tamanho de transporte + tamanho final
   quando comprimido) + 10 % + 200 MB; senão, mensagem clara em pt-BR com quanto falta.
 
@@ -59,14 +61,14 @@ No manifesto assinado, cada arquivo pode ter `transport`:
 
 - Tentativas: zera a contagem quando a rodada avançou bytes; erro permanente (404/410/416) não é repetido; 404 → relê o
   catálogo e continua o mesmo parcial pelo link novo se o SHA-256 for o mesmo.
-- Wi-Fi exige `NET_CAPABILITY_VALIDATED` (portal cativo não conta como Wi-Fi). Resposta 200 a um pedido com Range só
+- Toda rede exige `NET_CAPABILITY_VALIDATED` (portal cativo não conta). Resposta 200 a um pedido com Range só
   zera o parcial se `Content-Length` == tamanho esperado e o tipo não for texto/HTML.
 - SHA-256 calculado durante o download (sem reler o arquivo); `fsync` antes de instalar.
 - Erros mostrados ao usuário sempre em pt-BR.
 
 ## 6. Versões
 
-App 2.5.0 (versionCode 20500). Worker v8. Manifesto continua `schema: 1` (campos novos são opcionais).
+App 2.6.0 (versionCode 20600; 2.5.0 = 20500). Worker v8. Manifesto continua `schema: 1` (campos novos são opcionais).
 
 ## 7. Linhagem das fontes (passo 1 da estrutura de dados, 14/11/2026)
 
@@ -93,3 +95,26 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
   ganha versão nova uma vez, com os mesmos arquivos; no app ela aparece uma vez com "nada a baixar".
 - Versão sempre maior que a anterior (o app compara o texto e só aceita versão maior): gerado de novo no mesmo
   minuto, o manifesto ganha os segundos (`aaaa.mm.dd.hhmmss`), o que mantém ordem de texto = ordem de data.
+
+## 8. Downloads pedidos pelo usuário (app 2.6.0, 14/11/2026)
+
+- **Fila.** O `SyncManager` põe cada pacote (base de uma região, município, APK) numa fila e baixa até 3 ao mesmo
+  tempo (`MAX_PARALLEL`), cada um com o seu progresso e um "x" para cancelar; o mesmo pacote nunca entra duas vezes.
+  Verificação e remoção são exclusivas: não começam com download na fila, e a fila espera elas terminarem (a limpeza de
+  parciais nunca corre junto com um download). O espaço livre é conferido somando o que os downloads em andamento ainda
+  vão ocupar (`PackageSync.checkSpace`). Municípios da mesma região leem `/regions/<uf>` uma vez (2 min).
+- **Segundo plano.** `SyncService` em primeiro plano (`dataSync`) com WakeLock parcial enquanto houver fila: o
+  download continua com a tela bloqueada ou o app minimizado. A notificação mostra o progresso total, "Cancelar" e,
+  quando o Wi-Fi cai num download grande, "Usar dados móveis". Android 15: no limite diário de 6 h do `dataSync`
+  (`onTimeout`) a fila para e retoma depois, do mesmo byte.
+- **Rede por pedido** (`NetAccess`). O Wi-Fi sem cobrança vale sempre; dados móveis (ou outra rede com cobrança) só nos
+  downloads e verificações que o usuário pediu. Regra (`MobileData`, testada em `DownloadsTest`):
+  - numa rede com cobrança, se o total (com o que já está na fila) passa de 1 GB, o app pergunta antes de começar;
+  - pedido de até 1 GB começado no Wi-Fi segue pelos dados se o Wi-Fi cair; acima disso, para e pergunta ("O Wi-Fi
+    caiu: faltam X"), na tela e na notificação;
+  - a liberação vale até a fila esvaziar.
+  A atualização automática (§4) e o endereço do sFoto (Geocoder, `UnmeteredWifi`) continuam só no Wi-Fi sem cobrança.
+- **Tela.** Atualizações ficou curta: resumo, downloads, atualizações, "No aparelho" (municípios numa linha recolhida,
+  com Remover) e "Adicionar municípios", que abre um seletor com busca, caixas de marcar ("Marcar todos" da busca) e
+  "Baixar N · tamanho". Os municípios de todas as regiões instaladas aparecem juntos. A Home não mostra região nem
+  estado: só "App x · N municípios · tamanho no aparelho".

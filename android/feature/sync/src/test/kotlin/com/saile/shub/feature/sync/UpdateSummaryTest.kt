@@ -84,7 +84,8 @@ class UpdateSummaryTest {
         assertEquals(listOf("Ji-Paraná"), m.availableAreas.map { it.name })
         assertEquals(listOf("Cacoal", "Ariquemes"), m.updates.map { it.title })
         assertEquals("1 → 2 · 2,0 MB", m.updates[0].subtitle)
-        assertEquals(listOf("Vilhena", "Cacoal", "Ariquemes", "Porto Velho"), m.installedAreas.map { it.name })
+        // municípios de todas as regiões instaladas juntos, em ordem de nome (2.6.0)
+        assertEquals(listOf("Ariquemes", "Cacoal", "Porto Velho", "Vilhena"), m.installedAreas.map { it.name })
     }
 
     @Test
