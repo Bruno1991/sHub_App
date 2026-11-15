@@ -25,10 +25,22 @@ BY_KIND: dict[str, tuple[str, ...]] = {
     "clients": ("distribuidora-clientes",),
     "municipalities": ("ibge-malhas",),
     "basemap": ("osm-protomaps",),
-    "satellite": ("copernicus-sentinel2",),
+    "world_basemap": ("osm-protomaps",),
     "addresses": ("ibge-censo-2022", "osm-protomaps"),
 }
 BY_ORIGIN = "satellite_detail"
+# satélite da UF (satelite_<uf>.pmtiles): a origem vem do que o próprio arquivo declara nos metadados
+# (satellite_origin); sem declaração reconhecível, sai sem linhagem — nada de palpite
+BY_METADATA = "satellite"
+# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem)
+DECLARED_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
+                    ("google", "google"), ("esri", "esri"))
+
+
+def satellite_origin(metadata: dict) -> str | None:
+    """Origem declarada pelo PMTiles do satélite (attribution, description, name), ou None."""
+    text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name")).lower()
+    return next((origin for term, origin in DECLARED_ORIGINS if term in text), None)
 
 
 @dataclass(frozen=True)
@@ -87,8 +99,11 @@ def load(path: Path = CONFIG) -> dict[str, Source]:
     return parse(path.read_text(encoding="utf-8-sig"))  # aceita o BOM que o PowerShell 5.1 grava
 
 
-def source_ids(registry: dict[str, Source], kind: str, name: str = "") -> tuple[str, ...]:
-    """Fontes de um arquivo entregue. Satélite por município: a fonte com a origem do nome padrão; sem ela, nenhuma."""
+def source_ids(registry: dict[str, Source], kind: str, name: str = "", origin: str | None = None) -> tuple[str, ...]:
+    """Fontes de um arquivo entregue. Satélite por município: a fonte com a origem do nome padrão; satélite da UF: a
+    da origem declarada nos metadados ([origin]); sem origem, nenhuma."""
+    if kind == BY_METADATA:
+        return tuple(sid for sid, s in registry.items() if origin and s.origin == origin)
     if kind == BY_ORIGIN:
         m = SATELLITE_NAME.match(name)
         return tuple(sid for sid, s in registry.items() if m and s.origin == m["origin"])
@@ -97,9 +112,11 @@ def source_ids(registry: dict[str, Source], kind: str, name: str = "") -> tuple[
     return BY_KIND[kind]
 
 
-def attribution(registry: dict[str, Source], files) -> list[str]:
-    """Créditos dos arquivos [(kind, nome)]: os das fontes de cada um, na ordem do registro, sem vazios nem repetidos."""
-    ids = {sid for kind, name in files for sid in source_ids(registry, kind, name)}
+def attribution(registry: dict[str, Source], files, origins: dict[str, str | None] | None = None) -> list[str]:
+    """Créditos dos arquivos [(kind, nome)]: os das fontes de cada um, na ordem do registro, sem vazios nem repetidos.
+    [origins]: nome do arquivo → origem declarada (satélite da UF)."""
+    origins = origins or {}
+    ids = {sid for kind, name in files for sid in source_ids(registry, kind, name, origins.get(name))}
     out: list[str] = []
     for sid, s in registry.items():
         if sid in ids and s.attribution and s.attribution not in out:
@@ -107,11 +124,12 @@ def attribution(registry: dict[str, Source], files) -> list[str]:
     return out
 
 
-def annotate(m: dict, registry: dict[str, Source]) -> list[str]:
+def annotate(m: dict, registry: dict[str, Source], origins: dict[str, str | None] | None = None) -> list[str]:
     """Grava `sources` em cada arquivo do manifesto (antes de assinar); devolve os que ficaram sem fonte registrada."""
     unregistered = []
+    origins = origins or {}
     for f in m["files"]:
-        f["sources"] = list(source_ids(registry, f["kind"], f["name"]))
+        f["sources"] = list(source_ids(registry, f["kind"], f["name"], origins.get(f["name"])))
         if not f["sources"]:
             unregistered.append(f["name"])
     return unregistered

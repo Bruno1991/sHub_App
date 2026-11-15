@@ -59,9 +59,23 @@ def copy_maps(uf: str, src: Path, out: Path, skip=()) -> list[tuple[str, Path]]:
     return [(k, out / n) for k, n in map_files(uf) if (out / n).exists()]
 
 
-def attribution(kinds: set[str], registry: dict[str, provenance.Source] | None = None) -> list[str]:
-    """Créditos do pacote base: os das fontes (config/fontes.toml) dos arquivos que fazem parte dele."""
-    return provenance.attribution(registry if registry is not None else provenance.load(), [(k, "") for k in kinds])
+def attribution(files: list[tuple[str, str]], registry: dict[str, provenance.Source] | None = None,
+                origins: dict[str, str | None] | None = None) -> list[str]:
+    """Créditos do pacote base: os das fontes (config/fontes.toml) dos arquivos [(kind, nome)] que fazem parte dele;
+    [origins]: origem declarada do satélite da UF (nome → origem)."""
+    return provenance.attribution(registry if registry is not None else provenance.load(), files, origins)
+
+
+def satellite_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
+    """Origem que o satélite da UF declara nos metadados (Sentinel-2, Google, Esri, CBERS); sem declaração, aviso."""
+    out = {}
+    for kind, p in files:
+        if kind == "satellite":
+            out[p.name] = provenance.satellite_origin(checks.pmtiles_metadata(p))
+            if out[p.name] is None:
+                print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
+                      "sai sem linhagem nem crédito", flush=True)
+    return out
 
 
 def fit_camera(bounds, width_dp: int = 400, height_dp: int = 700) -> list[float]:
@@ -186,15 +200,16 @@ def main() -> int:
         checks.check_files(files, area_bounds=cover.bounds)   # banco pela metade ou PMTiles errado não é assinado
     except checks.PackageCheckError as e:
         raise SystemExit(f"{e}. Nada foi assinado.") from e
+    origins = satellite_origins(files)
     info = {
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],
         "center": fit_camera(cover.bounds),
-        "attribution": attribution({k for k, _ in files}, registry),
+        "attribution": attribution([(k, p.name) for k, p in files], registry, origins),
     }
     sk = manifest.load_signing_key()
     m = manifest.build(info, files, manifest.next_version(manifest.previous_version(out / f"manifest_{uf}.json")))
-    provenance.annotate(m, registry)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
+    provenance.annotate(m, registry, origins)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
     m = manifest.validate(m)
     body, sig = manifest.sign(m, sk)
     manifest.check_signature(body, sig, sk)

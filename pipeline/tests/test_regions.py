@@ -202,10 +202,15 @@ def test_mapa_padrao_que_nao_pode_ser_recortado_para_antes_de_assinar(tmp_path, 
 
 def test_atribuicao_so_das_fontes_presentes():
     osm, malhas = "© OpenStreetMap (ODbL) · Protomaps", "Malhas © IBGE"
-    assert build_region.attribution({"municipalities", "basemap"}) == [osm, malhas]
-    full = build_region.attribution({"network", "clients", "municipalities", "basemap", "satellite"})
+    def files(*kinds):
+        return [(k, f"{k}_ro") for k in kinds]
+    assert build_region.attribution(files("municipalities", "basemap")) == [osm, malhas]
+    full = build_region.attribution(files("network", "clients", "municipalities", "basemap", "satellite"),
+                                    origins={"satellite_ro": "sentinel2"})
     assert full == [osm, "Contém dados modificados Copernicus Sentinel", malhas], "mesma lista e ordem de antes do registro"
-    assert build_region.attribution({"basemap"}) == [osm], "sem a malha, sem crédito do IBGE"
+    google = build_region.attribution(files("basemap", "satellite"), origins={"satellite_ro": "google"})
+    assert google == [osm, "Imagens © Google"], "satélite da UF creditado pela origem declarada"
+    assert build_region.attribution(files("basemap")) == [osm], "sem a malha, sem crédito do IBGE"
 
 
 @pytest.mark.parametrize("bounds, zoom", [

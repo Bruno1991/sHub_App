@@ -10,7 +10,8 @@
 #               ordem dos créditos no manifesto do pacote base
 #   licenca     licença declarada pela fonte; "" = ainda não registrada
 #   conferida   true só depois de o usuário revisar e registrar a licença para uso offline nos celulares
-#   origem      só satélite por município: o <origem> do nome satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles
+#   origem      só satélite: no município, o <origem> do nome satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles;
+#               na UF (satelite_<uf>.pmtiles), a origem que o arquivo declara nos metadados (provenance.satellite_origin)
 #
 # Chave desconhecida é recusada. Toda fonte que o pipeline usa (pipeline/shub_pipeline/provenance.py, BY_KIND) precisa
 # estar aqui. Satélite por município com origem sem registro, ou com nome fora do padrão satelite-<origem>_…, sai sem
@@ -29,6 +30,7 @@ provedor   = "Copernicus (ESA)"
 atribuicao = "Contém dados modificados Copernicus Sentinel"
 licenca    = ""
 conferida  = false  # pendente em s_Mosaic_Sat/docs/LICENSING.md
+origem     = "sentinel2"
 
 [fonte.inpe-cbers4a]
 nome       = "Mosaico CBERS-4A 2 m por município (sMosaic)"
@@ -37,6 +39,22 @@ atribuicao = "Imagem CBERS-4A © INPE (CC BY 4.0)"
 licenca    = "CC BY 4.0"
 conferida  = false  # pendente em s_Mosaic_Sat/docs/LICENSING.md
 origem     = "cbers4a"
+
+[fonte.google-satelite]
+nome       = "Imagens de satélite do Google Maps (recorte para uso operacional interno da equipe de campo)"
+provedor   = "Google"
+atribuicao = "Imagens © Google"
+licenca    = ""
+conferida  = false  # uso interno autorizado pelo operador; termos do provedor não revisados
+origem     = "google"
+
+[fonte.esri-satelite]
+nome       = "Imagens de satélite Esri World Imagery (recorte para uso operacional interno da equipe de campo)"
+provedor   = "Esri"
+atribuicao = "Imagens © Esri"
+licenca    = ""
+conferida  = false  # uso interno autorizado pelo operador; termos do provedor não revisados
+origem     = "esri"
 
 [fonte.ibge-malhas]
 nome       = "Malha municipal (API de malhas do IBGE)"

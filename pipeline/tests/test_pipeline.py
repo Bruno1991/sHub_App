@@ -138,7 +138,7 @@ def test_base_package_has_no_detail_or_addresses(tmp_path):
     maps = build_region.copy_maps("xx", src, out)
     assert [k for k, _ in maps] == ["basemap", "satellite"]
     assert not (out / "detalhe_xx.pmtiles").exists()
-    assert "Imagem CBERS-4A © INPE (CC BY 4.0)" not in build_region.attribution({k for k, _ in maps})
+    assert "Imagem CBERS-4A © INPE (CC BY 4.0)" not in build_region.attribution([(k, p.name) for k, p in maps])
 
 
 # ---------- pacotes por município (áreas) ----------

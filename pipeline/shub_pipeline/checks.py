@@ -125,6 +125,17 @@ def read_header(path: Path) -> PmtilesHeader:
                          tile_type, min_z, max_z, (w, s, e, n))
 
 
+def pmtiles_metadata(path: Path) -> dict:
+    """Metadados JSON do PMTiles (attribution, description, name…); {} se ilegíveis."""
+    from pmtiles.reader import MmapSource, Reader
+
+    try:
+        with open(path, "rb") as f:
+            return dict(Reader(MmapSource(f)).metadata())
+    except Exception:  # noqa: BLE001 — metadado é informativo: a conferência do arquivo é o check_pmtiles
+        return {}
+
+
 def _intersects(a, b) -> bool:
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 

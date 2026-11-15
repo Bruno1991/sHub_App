@@ -173,6 +173,24 @@ def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = 
     return validate(m)
 
 
+def build_world(info: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
+    """Manifesto do mapa padrão mundial (raiz do Drive, mapa_manifest.json): mesmo formato canônico e mesma chave do
+    pacote da região, com `map` no lugar de `region` (o app lê pelo mesmo verificador). info = {name, bounds, center,
+    attribution}; kind world_basemap."""
+    now = datetime.now(timezone.utc)
+    return validate({
+        "schema": 1,
+        "map": "mundi",
+        "name": info["name"],
+        "version": version or next_version(now=now),
+        "createdAt": now.isoformat(timespec="seconds"),
+        "bounds": info["bounds"],
+        "center": info["center"],
+        "attribution": info.get("attribution", []),
+        "files": [_entry(kind, p) for kind, p in files],
+    })
+
+
 VOLATILE = ("version", "createdAt")
 
 

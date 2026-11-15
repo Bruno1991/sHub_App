@@ -4,6 +4,7 @@ Padrão de nomes da pasta de distribuição no Drive (energisa-data) e os README
     energisa-data/
       README.md                          gerado por render_root()
       sHub_latest.apk, app_manifest.json(.sig)
+      mapa_mundi_osm.pmtiles, mapa_manifest.json(.sig)   mapa padrão mundial (camada Padrão, build_mundi.py)
       <uf>/                              sigla minúscula de 2 letras
         README.md                        gerado por render_uf() a cada publicação da região
         manifest_<uf>.json(.sig)         manifesto assinado (gravado por último)
@@ -40,6 +41,13 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "addresses": ("enderecos_{uf}.sqlite", "Endereço offline do carimbo do sFoto: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
 }
 BASE_KINDS = ("network", "clients", "municipalities", "basemap", "satellite")
+
+# arquivos da raiz (energisa-data/) entregues a todas as regiões: kind → (nome, responsabilidade)
+ROOT_DELIVERED: dict[str, tuple[str, str]] = {
+    "world_basemap": ("mapa_mundi_osm.pmtiles",
+                      "Mapa padrão mundial (OpenStreetMap): camada Padrão do app ao abrir, em qualquer região; detalhe até "
+                      "z15 nas regiões do regioes.toml. Manifesto assinado próprio: mapa_manifest.json."),
+}
 
 # arquivos da pasta de um município: kind → (nome, responsabilidade)
 AREA_DELIVERED: dict[str, tuple[str, str]] = {
@@ -130,6 +138,8 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         f"| `sHub_latest.apk` | App sHub em uso{f' (versão {app_version})' if app_version else ''}. É o link compartilhado para instalar; o app também se atualiza por ele. |",
         "| `app_manifest.json` | Versão, tamanho e SHA-256 do APK. O app só aceita a atualização se conferir. |",
         "| `app_manifest.json.sig` | Assinatura (ECDSA P-256) do `app_manifest.json`. |",
+        f"| `{ROOT_DELIVERED['world_basemap'][0]}` | {ROOT_DELIVERED['world_basemap'][1]} |",
+        "| `mapa_manifest.json(.sig)` | Manifesto assinado do mapa padrão mundial (versão, tamanho e SHA-256). |",
         "| `README.md` | Este arquivo. |",
         "| `<uf>/` | Uma pasta por estado (sigla minúscula). Cada uma tem o próprio `README.md`. |",
         "| `<uf>/<município>/` | Um pacote por município (satélite de alta resolução e endereços). O usuário escolhe no app quais baixar. |",
