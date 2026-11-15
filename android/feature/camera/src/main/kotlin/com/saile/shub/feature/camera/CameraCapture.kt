@@ -1,6 +1,7 @@
 package com.saile.shub.feature.camera
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -100,6 +101,8 @@ internal class CaptureActions(
         })
     }
 
+    /** Áudio só com a permissão do microfone, conferida por [granted] (o lint não enxerga a conferência). */
+    @SuppressLint("MissingPermission")
     fun toggleRecording(videoCapture: VideoCapture<Recorder>?, prefs: PhotoPrefs) {
         ui.recording?.let { it.stop(); return }
         val d = stamp.data

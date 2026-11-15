@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,14 +53,14 @@ internal fun GisSettingsScreen(
 ) {
     SettingsScreen(onBack) {
         val options = regions.ifEmpty { listOf(InstalledRegion(region.uf, region.manifest.name, region.manifest.version)) }
-        SettingsChoice("Região", options.map { "${it.name} (${it.uf})" to it.uf }, region.uf, onSelect = { uf ->
+        SettingsChoice(stringResource(R.string.gis_regiao), options.map { "${it.name} (${it.uf})" to it.uf }, region.uf, onSelect = { uf ->
             if (!uf.equals(region.uf, ignoreCase = true)) onSelectRegion(uf)
         })
         val hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty()
         val modes = BaseMode.entries.filter {
             if (it == BaseMode.STANDARD) region.worldBasemap != null || region.basemap != null else hasSatellite
         }
-        SettingsChoice("Mapas", modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
+        SettingsChoice(stringResource(R.string.gis_mapas), modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
         if (region.satellite == null && region.manifest.file(PackageKind.SATELLITE) != null) {
             Text(
                 "Camada satélite de ${region.manifest.name}: baixe em Atualizações para mesclar com o mapa padrão.",
@@ -69,10 +70,10 @@ internal fun GisSettingsScreen(
         }
         val vectorLabels = (region.worldBasemap != null && !region.worldBasemapRaster) || region.basemap != null
         if (vectorLabels && hasSatellite) {
-            SettingsSwitch("Nomes das ruas no satélite", ui.streetNames, controller::setStreetNames)
+            SettingsSwitch(stringResource(R.string.gis_nomes_das_ruas_no_satelite), ui.streetNames, controller::setStreetNames)
         }
-        SettingsSection("Elementos GPKG") {
-            if (ui.layers.isEmpty()) Text("Sem elementos da rede nesta região.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SettingsSection(stringResource(R.string.gis_elementos_gpkg)) {
+            if (ui.layers.isEmpty()) Text(stringResource(R.string.gis_sem_elementos_da_rede_nesta_regiao), color = MaterialTheme.colorScheme.onSurfaceVariant)
             ui.layers.forEach { l ->
                 SettingsCheckbox(
                     label = l.name,
@@ -91,7 +92,7 @@ internal fun GisSettingsScreen(
 @Composable
 private fun RegionDataSection(region: ActiveRegion) {
     val m = region.manifest
-    SettingsSection("Dados da região", supporting = "${m.name} · versão ${m.version}") {
+    SettingsSection(stringResource(R.string.gis_dados_da_regiao), supporting = "${m.name} · versão ${m.version}") {
         val installed = PackageKind.entries.mapNotNull { k -> m.file(k)?.takeIf { region.has(k) } }
         val pmtiles by rememberLoaded(emptyMap<PackageKind, PmtilesInfo>(), region) {
             withContext(Dispatchers.IO) {
@@ -99,7 +100,7 @@ private fun RegionDataSection(region: ActiveRegion) {
                     .mapNotNull { (k, f) -> f?.let { PmtilesInfo.read(it) }?.let { k to it } }.toMap()
             }
         }
-        if (installed.isEmpty()) Text("Nenhum banco instalado.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (installed.isEmpty()) Text(stringResource(R.string.gis_nenhum_banco_instalado), color = MaterialTheme.colorScheme.onSurfaceVariant)
         installed.forEach { f ->
             SettingsSection(f.kind.title, supporting = "${Formats.bytes(f.size)} · ${m.version}", nested = true) {
                 PackageDetails.rows(m, f, pmtiles[f.kind]).forEach { (k, v) -> KeyValueRow(k, v) }
@@ -107,7 +108,7 @@ private fun RegionDataSection(region: ActiveRegion) {
         }
         val missing = region.missing
         if (missing.isNotEmpty()) {
-            Text("Não instalados: " + missing.joinToString { it.title }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.gis_nao_instalados, missing.joinToString { it.title }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AreasDataSection(region)
     }
@@ -123,13 +124,13 @@ private fun AreasDataSection(region: ActiveRegion) {
         }
     }
     SettingsSection(
-        "Municípios baixados",
+        stringResource(R.string.gis_municipios_baixados),
         supporting = if (areas.isEmpty()) "Nenhum · escolha em Atualizações" else areas.joinToString { it.manifest.name },
         nested = true,
     ) {
         if (areas.isEmpty()) {
             Text(
-                "Satélite detalhado e endereços são baixados por município, em Atualizações.",
+                stringResource(R.string.gis_satelite_detalhado_e_enderecos_sao_baixa),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

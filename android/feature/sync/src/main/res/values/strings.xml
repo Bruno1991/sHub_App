@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos das telas (pt-BR). Textos de funções puras testadas na JVM ficam no código. -->
+<resources>
+    <string name="sync_adicionar_municipios">Adicionar municípios</string>
+    <string name="sync_agora_nao">Agora não</string>
+    <string name="sync_armazenamento">Armazenamento</string>
+    <string name="sync_atualizacoes">Atualizações</string>
+    <string name="sync_baixar_agora">Baixar agora</string>
+    <string name="sync_buscar_municipio">Buscar município</string>
+    <string name="sync_cancelar">Cancelar</string>
+    <string name="sync_em_uso">Em uso</string>
+    <string name="sync_esperar_o_wi_fi">Esperar o Wi-Fi</string>
+    <string name="sync_limpar_busca">Limpar busca</string>
+    <string name="sync_nenhum_municipio_com_esse_nome">Nenhum município com esse nome.</string>
+    <!-- %1$s = limite dos dados móveis (1 GB), %2$s = downloads ao mesmo tempo -->
+    <string name="sync_footer">O que você manda baixar vai pelo Wi-Fi ou pelos dados móveis; acima de %1$s fora do Wi-Fi o app pergunta antes. A atualização automática só usa Wi-Fi sem cobrança. Até %2$s downloads ao mesmo tempo, mesmo com a tela bloqueada; se a conexão cair, continua de onde parou. Tudo é conferido (assinatura e SHA-256) antes de instalar.</string>
+    <string name="sync_o_wi_fi_caiu">O Wi-Fi caiu</string>
+    <string name="sync_ok">OK</string>
+    <string name="sync_remover">Remover</string>
+    <string name="sync_satelite_detalhado_e_enderecos_do_sfoto">Satélite detalhado e endereços do sFoto. Baixe só os que você atende.</string>
+    <string name="sync_usar">Usar</string>
+    <string name="sync_usar_dados_moveis">Usar dados móveis</string>
+    <string name="sync_verificar_atualizacoes">Verificar atualizações</string>
+</resources>

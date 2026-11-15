@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -81,20 +82,20 @@ internal fun TrashScreen(repo: MediaRepository, trash: MediaTrash, onBack: () ->
     Scaffold(topBar = {
         if (selected.isNotEmpty()) TopAppBar(
             title = { Text(if (selected.size == 1) "1 selecionado" else "${selected.size} selecionados") },
-            navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancelar seleção") } },
+            navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, stringResource(R.string.camera_cancelar_selecao)) } },
             actions = {
                 IconButton(onClick = { selected = if (selected.size == list.size) emptySet() else list.map { it.uri }.toSet() }) {
-                    Icon(Icons.Filled.SelectAll, "Selecionar tudo")
+                    Icon(Icons.Filled.SelectAll, stringResource(R.string.camera_selecionar_tudo))
                 }
                 IconButton(onClick = { run(chosen, plural(chosen.size, "1 arquivo de volta à galeria.", "${chosen.size} arquivos de volta à galeria."), trash::restore) }) {
-                    Icon(Icons.Filled.RestoreFromTrash, "Restaurar")
+                    Icon(Icons.Filled.RestoreFromTrash, stringResource(R.string.camera_restaurar))
                 }
-                IconButton(onClick = { confirm = chosen }) { Icon(Icons.Filled.DeleteForever, "Excluir de vez") }
+                IconButton(onClick = { confirm = chosen }) { Icon(Icons.Filled.DeleteForever, stringResource(R.string.camera_excluir_de_vez)) }
             },
         ) else TopAppBar(
-            title = { Text("Lixeira") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
-            actions = { if (list.isNotEmpty()) TextButton(onClick = { confirm = list }) { Text("Esvaziar") } },
+            title = { Text(stringResource(R.string.camera_lixeira)) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.camera_voltar)) } },
+            actions = { if (list.isNotEmpty()) TextButton(onClick = { confirm = list }) { Text(stringResource(R.string.camera_esvaziar)) } },
         )
     }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
@@ -106,7 +107,7 @@ internal fun TrashScreen(repo: MediaRepository, trash: MediaTrash, onBack: () ->
             when {
                 items == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 list.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("A lixeira está vazia.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.camera_a_lixeira_esta_vazia), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> LazyVerticalGrid(
                     GridCells.Fixed(3), Modifier.fillMaxSize().padding(2.dp),
@@ -135,10 +136,10 @@ internal fun TrashScreen(repo: MediaRepository, trash: MediaTrash, onBack: () ->
             text = { Text(plural(targets.size, "1 arquivo será apagado", "${targets.size} arquivos serão apagados") + " do aparelho. Não dá para desfazer.") },
             confirmButton = {
                 TextButton(onClick = { confirm = null; run(targets, plural(targets.size, "1 arquivo apagado de vez.", "${targets.size} arquivos apagados de vez."), trash::deleteForever) }) {
-                    Text("Excluir de vez")
+                    Text(stringResource(R.string.camera_excluir_de_vez))
                 }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancelar") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.camera_cancelar)) } },
         )
     }
 }

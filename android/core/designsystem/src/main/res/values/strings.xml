@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos dos componentes compartilhados (pt-BR). -->
+<resources>
+    <string name="ds_settings">Configurações</string>
+    <string name="ds_collapse">Recolher</string>
+    <string name="ds_expand">Expandir</string>
+</resources>

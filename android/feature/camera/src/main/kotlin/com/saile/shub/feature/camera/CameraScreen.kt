@@ -153,7 +153,7 @@ private fun CameraPage(
     // câmera + efeito de sobreposição (o carimbo vai para prévia, foto e vídeo), como no sFoto original:
     // foto = Preview + ImageCapture (resolução máxima 4:3); vídeo = Preview + VideoCapture com áudio.
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    val bound = BindCamera(hasCamera, ui.videoMode, prefs, deviceRotation, previewView, painter, stamp, lifecycleOwner) {
+    val bound = rememberBoundCamera(hasCamera, ui.videoMode, prefs, deviceRotation, previewView, painter, stamp, lifecycleOwner) {
         ui.message = context.getString(R.string.camera_open_failed)
     }
     DisposableEffect(Unit) { onDispose { sound.release() } }
@@ -248,7 +248,7 @@ private class BoundCamera {
  */
 @SuppressLint("MissingPermission")
 @Composable
-private fun BindCamera(
+private fun rememberBoundCamera(
     hasCamera: Boolean,
     videoMode: Boolean,
     prefs: PhotoPrefs,

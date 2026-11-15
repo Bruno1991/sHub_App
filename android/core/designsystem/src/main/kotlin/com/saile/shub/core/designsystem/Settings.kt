@@ -30,6 +30,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -40,19 +44,21 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(topBar = { ShubTopBar("Configurações", onBack) }, containerColor = MaterialTheme.colorScheme.background) { inner ->
+    Scaffold(topBar = { ShubTopBar(stringResource(R.string.ds_settings), onBack) }, containerColor = MaterialTheme.colorScheme.background) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), content = content)
     }
 }
 
+/** Linha com chave: a linha toda é UM alvo (toque e leitor de tela: "chave, ligada/desligada"). */
 @Composable
 fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -81,7 +87,8 @@ fun SettingsSection(
             )
             if (supporting != null) Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Recolher" else "Expandir")
+        Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            stringResource(if (open) R.string.ds_collapse else R.string.ds_expand))
     }
     if (open) Column(Modifier.padding(horizontal = if (nested) 0.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
@@ -102,7 +109,8 @@ fun <T> SettingsChoice(
             label,
             Modifier.fillMaxWidth()
                 .background(if (isSelected) colors.secondaryContainer else colors.surface, RoundedCornerShape(50))
-                .clickable { onSelect(value) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(value) })
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
         )
@@ -119,7 +127,7 @@ fun SettingsCheckbox(
     leading: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() }).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }

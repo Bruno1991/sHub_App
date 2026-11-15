@@ -1,6 +1,7 @@
 package com.saile.shub.feature.gis
 
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.stateDescription
 import android.Manifest
 import android.annotation.SuppressLint
@@ -22,7 +23,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -246,8 +247,11 @@ fun GisScreen(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SmallFloatingActionButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, "Configurações") }
-                SmallFloatingActionButton(
+                // 56 dp: alvo de toque para mão de luva / sol forte (docs/ARCHITECTURE.md)
+                FloatingActionButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, stringResource(R.string.gis_configuracoes)) }
+                val following = stringResource(R.string.gis_following)
+                val notFollowing = stringResource(R.string.gis_not_following)
+                FloatingActionButton(
                     onClick = {
                         if (!hasLocation) {
                             permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -262,8 +266,8 @@ fun GisScreen(
                         }
                     },
                     containerColor = if (ui.following) ShubColors.Primary else MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.semantics { stateDescription = if (ui.following) "Seguindo sua posição" else "Não está seguindo" },
-                ) { Icon(Icons.Filled.MyLocation, "Minha localização") }
+                    modifier = Modifier.semantics { stateDescription = if (ui.following) following else notFollowing },
+                ) { Icon(Icons.Filled.MyLocation, stringResource(R.string.gis_my_location)) }
             }
             // escala no canto inferior esquerdo (onde ficava o balão de GPS), variando com o zoom
             ScaleBar(metersPerDp, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 14.dp, bottom = 28.dp))

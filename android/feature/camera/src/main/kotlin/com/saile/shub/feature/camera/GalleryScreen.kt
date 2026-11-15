@@ -77,6 +77,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -167,20 +168,20 @@ fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
     Scaffold(topBar = {
         if (selecting) TopAppBar(
             title = { Text(if (selected.size == 1) "1 selecionado" else "${selected.size} selecionados") },
-            navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancelar seleção") } },
+            navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, stringResource(R.string.camera_cancelar_selecao)) } },
             actions = {
                 IconButton(onClick = { selected = if (selected.size == list.orEmpty().size) emptySet() else list.orEmpty().map { it.uri }.toSet() }) {
-                    Icon(Icons.Filled.SelectAll, "Selecionar tudo")
+                    Icon(Icons.Filled.SelectAll, stringResource(R.string.camera_selecionar_tudo))
                 }
-                IconButton(onClick = { shareAll(context, list.orEmpty().filter { it.uri in selected }) }) { Icon(Icons.Filled.Share, "Compartilhar") }
-                IconButton(onClick = { confirmTrash = true }) { Icon(Icons.Filled.Delete, "Mover para a lixeira") }
+                IconButton(onClick = { shareAll(context, list.orEmpty().filter { it.uri in selected }) }) { Icon(Icons.Filled.Share, stringResource(R.string.camera_compartilhar)) }
+                IconButton(onClick = { confirmTrash = true }) { Icon(Icons.Filled.Delete, stringResource(R.string.camera_mover_para_a_lixeira_2)) }
             },
         ) else TopAppBar(
-            title = { Text("Galeria sHub") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+            title = { Text(stringResource(R.string.camera_galeria_shub)) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.camera_voltar)) } },
             actions = {
                 IconButton(onClick = { showTrash = true }) {
-                    BadgedBox(badge = { if (trashCount > 0) Badge { Text("$trashCount") } }) { Icon(Icons.Outlined.Delete, "Lixeira") }
+                    BadgedBox(badge = { if (trashCount > 0) Badge { Text("$trashCount") } }) { Icon(Icons.Outlined.Delete, stringResource(R.string.camera_lixeira)) }
                 }
             },
         )
@@ -188,7 +189,7 @@ fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
         when {
             list == null -> Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
-                Text("Nenhuma foto ou vídeo ainda.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.camera_nenhuma_foto_ou_video_ainda), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             else -> LazyVerticalGrid(
                 GridCells.Fixed(3), Modifier.fillMaxSize().padding(inner).padding(2.dp),
@@ -212,15 +213,15 @@ fun GalleryScreen(repo: MediaRepository, onBack: () -> Unit) {
         val chosen = list.orEmpty().filter { it.uri in selected }
         AlertDialog(
             onDismissRequest = { confirmTrash = false },
-            title = { Text("Mover para a lixeira?") },
+            title = { Text(stringResource(R.string.camera_mover_para_a_lixeira)) },
             text = {
                 Text(plural(chosen.size, "1 arquivo vai para a Lixeira e pode ser restaurado", "${chosen.size} arquivos vão para a Lixeira e podem ser restaurados") +
                     " por ${MediaTrash.RETENTION_DAYS} dias.")
             },
             confirmButton = {
-                TextButton(onClick = { confirmTrash = false; toTrash(chosen) { selected = emptySet() } }) { Text("Mover") }
+                TextButton(onClick = { confirmTrash = false; toTrash(chosen) { selected = emptySet() } }) { Text(stringResource(R.string.camera_mover)) }
             },
-            dismissButton = { TextButton(onClick = { confirmTrash = false }) { Text("Cancelar") } },
+            dismissButton = { TextButton(onClick = { confirmTrash = false }) { Text(stringResource(R.string.camera_cancelar)) } },
         )
     }
 }
@@ -263,7 +264,7 @@ internal fun plural(n: Int, one: String, many: String) = if (n == 1) one else ma
 private fun movedText(n: Int) = plural(n, "1 arquivo movido para a lixeira.", "$n arquivos movidos para a lixeira.")
 
 @Composable
-private fun PlayBadge(size: Dp) = Icon(Icons.Filled.PlayCircle, "Vídeo", tint = Color.White, modifier = Modifier.size(size))
+private fun PlayBadge(size: Dp) = Icon(Icons.Filled.PlayCircle, stringResource(R.string.camera_video), tint = Color.White, modifier = Modifier.size(size))
 
 /** Visualizador: deslize para os lados para passar as fotos e vídeos. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -284,11 +285,11 @@ private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startInde
                     containerColor = Color.Black, titleContentColor = Color.White,
                     navigationIconContentColor = Color.White, actionIconContentColor = Color.White,
                 ),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.camera_voltar)) } },
                 actions = {
-                    IconButton(onClick = { infoFor = current() }) { Icon(Icons.Filled.Info, "Metadados") }
-                    IconButton(onClick = { shareAll(context, listOf(current())) }) { Icon(Icons.Filled.Share, "Compartilhar") }
-                    IconButton(onClick = { trashFor = current() }) { Icon(Icons.Filled.Delete, "Mover para a lixeira") }
+                    IconButton(onClick = { infoFor = current() }) { Icon(Icons.Filled.Info, stringResource(R.string.camera_metadados)) }
+                    IconButton(onClick = { shareAll(context, listOf(current())) }) { Icon(Icons.Filled.Share, stringResource(R.string.camera_compartilhar)) }
+                    IconButton(onClick = { trashFor = current() }) { Icon(Icons.Filled.Delete, stringResource(R.string.camera_mover_para_a_lixeira_2)) }
                 },
             )
         },
@@ -313,10 +314,10 @@ private fun MediaViewer(repo: MediaRepository, items: List<MediaItem>, startInde
     trashFor?.let { item ->
         AlertDialog(
             onDismissRequest = { trashFor = null },
-            title = { Text("Mover para a lixeira?") },
+            title = { Text(stringResource(R.string.camera_mover_para_a_lixeira)) },
             text = { Text("${item.name} vai para a Lixeira e pode ser restaurado por ${MediaTrash.RETENTION_DAYS} dias.") },
-            confirmButton = { TextButton(onClick = { trashFor = null; onTrash(item) }) { Text("Mover") } },
-            dismissButton = { TextButton(onClick = { trashFor = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(onClick = { trashFor = null; onTrash(item) }) { Text(stringResource(R.string.camera_mover)) } },
+            dismissButton = { TextButton(onClick = { trashFor = null }) { Text(stringResource(R.string.camera_cancelar)) } },
         )
     }
 }
@@ -335,14 +336,14 @@ private fun MetadataDialog(repo: MediaRepository, item: MediaItem, onClose: () -
     AlertDialog(
         onDismissRequest = onClose,
         icon = { Icon(Icons.Filled.Info, null) },
-        title = { Text("Metadados") },
+        title = { Text(stringResource(R.string.camera_metadados)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 header.forEach { Text(it) }
                 val lines = info?.lines.orEmpty()
                 if (lines.isNotEmpty()) {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text("Dados do overlay", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.camera_dados_do_overlay), fontWeight = FontWeight.SemiBold)
                     lines.forEach { Text(it) }
                 }
             }
@@ -353,15 +354,15 @@ private fun MetadataDialog(repo: MediaRepository, item: MediaItem, onClose: () -
                     val text = (header + info?.lines.orEmpty()).joinToString("\n")
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Metadados", text))
                     Toast.makeText(context, "Metadados copiados", Toast.LENGTH_SHORT).show()
-                }, Modifier.fillMaxWidth()) { Text("Copiar metadados") }
+                }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.camera_copiar_metadados)) }
                 info?.position?.let { p ->
                     Button(onClick = { ExternalApps.openRoute(context, p.lat, p.lon) }, Modifier.fillMaxWidth()) {
-                        Text("Gerar rota no Google Maps")
+                        Text(stringResource(R.string.camera_gerar_rota_no_google_maps))
                     }
                 }
                 TextButton(onClick = onClose, Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Close, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text("Fechar")
+                        Icon(Icons.Filled.Close, null, Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text(stringResource(R.string.camera_fechar))
                     }
                 }
             }

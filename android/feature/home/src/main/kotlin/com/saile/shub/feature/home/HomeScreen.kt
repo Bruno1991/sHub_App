@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -106,7 +107,7 @@ fun HomeScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("sHub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
+                Text(stringResource(R.string.home_shub), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text(
                     HomeHeader.line(appVersion, status.installedAreas, status.storageUsed),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -119,7 +120,7 @@ fun HomeScreen(
             }
             Box {
                 IconButton(onClick = onSettings, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Configurações", modifier = Modifier.size(28.dp))
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.home_configuracoes), modifier = Modifier.size(28.dp))
                 }
                 if (status.updatesAvailable) {
                     Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(10.dp).clip(CircleShape).background(ShubColors.Warn))
@@ -132,23 +133,22 @@ fun HomeScreen(
         notice?.let { NoticeCard(it, onSync, onDownloadUpdate) }
 
         if (region == null) {
-            SectionCard(title = "Primeiro uso") {
+            SectionCard(title = stringResource(R.string.home_primeiro_uso)) {
                 Text(
-                    "Baixe os dados que você usa (rede, clientes e mapas). Depois, tudo funciona sem internet. " +
-                        "O sFoto já funciona sem os dados.",
+                    stringResource(R.string.home_primeiro_uso_texto),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 FieldButton("Baixar dados", onSync, Modifier.fillMaxWidth(), icon = Icons.Filled.CloudDownload)
             }
         } else if (region.missing.isNotEmpty()) {
-            SectionCard(title = "Dados incompletos") {
-                Text("Faltam: " + region.missing.joinToString { it.title } + ".", style = MaterialTheme.typography.bodyMedium)
+            SectionCard(title = stringResource(R.string.home_dados_incompletos)) {
+                Text(stringResource(R.string.home_faltam, region.missing.joinToString { it.title }), style = MaterialTheme.typography.bodyMedium)
                 FieldButton("Completar", onSync, Modifier.fillMaxWidth(), tonal = true, icon = Icons.Filled.Sync)
             }
         }
 
         Text(
-            "Ferramentas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            stringResource(R.string.home_ferramentas), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 4.dp).semantics { heading() },
         )
         ToolTile(

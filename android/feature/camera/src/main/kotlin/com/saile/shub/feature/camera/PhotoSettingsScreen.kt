@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.saile.shub.core.designsystem.SettingsChoice
@@ -23,30 +24,30 @@ fun PhotoSettingsScreen(prefs: PhotoPrefs, onChange: (PhotoPrefs) -> Unit, onBac
     val context = LocalContext.current
     val logos = remember { StampPainter.logos(context) }
     SettingsScreen(onBack) {
-        SettingsSwitch("Exibir UTM", prefs.showUtm) { onChange(prefs.copy(showUtm = it)) }
-        SettingsSwitch("Exibir GEO", prefs.showGeo) { onChange(prefs.copy(showGeo = it)) }
-        SettingsSwitch("Exibir Altitude / Cota", prefs.showAltitude) { onChange(prefs.copy(showAltitude = it)) }
-        SettingsSwitch("Exibir Azimute / Bússola", prefs.showAzimuth) { onChange(prefs.copy(showAzimuth = it)) }
-        SettingsSwitch("Exibir Data e Hora", prefs.showDateTime) { onChange(prefs.copy(showDateTime = it)) }
-        SettingsSwitch("Exibir Endereço", prefs.showAddress) { onChange(prefs.copy(showAddress = it)) }
-        SettingsSwitch("Adicionar Nome do Usuário", prefs.showName) { onChange(prefs.copy(showName = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_utm), prefs.showUtm) { onChange(prefs.copy(showUtm = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_geo), prefs.showGeo) { onChange(prefs.copy(showGeo = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_altitude_cota), prefs.showAltitude) { onChange(prefs.copy(showAltitude = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_azimute_bussola), prefs.showAzimuth) { onChange(prefs.copy(showAzimuth = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_data_e_hora), prefs.showDateTime) { onChange(prefs.copy(showDateTime = it)) }
+        SettingsSwitch(stringResource(R.string.camera_exibir_endereco), prefs.showAddress) { onChange(prefs.copy(showAddress = it)) }
+        SettingsSwitch(stringResource(R.string.camera_adicionar_nome_do_usuario), prefs.showName) { onChange(prefs.copy(showName = it)) }
         if (prefs.showName) {
             var name by remember { mutableStateOf(prefs.userName) }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it; onChange(prefs.copy(userName = it)) },
-                label = { Text("Nome do Usuário") },
+                label = { Text(stringResource(R.string.camera_nome_do_usuario)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        SettingsSwitch("Fundo de Alto Contraste", prefs.showBackgroundBox) { onChange(prefs.copy(showBackgroundBox = it)) }
-        SettingsSwitch("Grade de Enquadramento 3x3", prefs.showGrid) { onChange(prefs.copy(showGrid = it)) }
-        SettingsSwitch("Som do Obturador", prefs.playShutterSound) { onChange(prefs.copy(playShutterSound = it)) }
+        SettingsSwitch(stringResource(R.string.camera_fundo_de_alto_contraste), prefs.showBackgroundBox) { onChange(prefs.copy(showBackgroundBox = it)) }
+        SettingsSwitch(stringResource(R.string.camera_grade_de_enquadramento_3x3), prefs.showGrid) { onChange(prefs.copy(showGrid = it)) }
+        SettingsSwitch(stringResource(R.string.camera_som_do_obturador), prefs.playShutterSound) { onChange(prefs.copy(playShutterSound = it)) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        SettingsChoice("Posição", StampPosition.entries.map { it.label to it }, prefs.position) { onChange(prefs.copy(position = it)) }
-        SettingsChoice("Cor da fonte", OverlayColor.entries.map { it.label to it }, prefs.overlayColor) { onChange(prefs.copy(overlayColor = it)) }
-        SettingsChoice("Selecionar Logo", listOf<Pair<String, String?>>("Nenhuma" to null) + logos.map { it to it }, prefs.selectedLogo) {
+        SettingsChoice(stringResource(R.string.camera_posicao), StampPosition.entries.map { it.label to it }, prefs.position) { onChange(prefs.copy(position = it)) }
+        SettingsChoice(stringResource(R.string.camera_cor_da_fonte), OverlayColor.entries.map { it.label to it }, prefs.overlayColor) { onChange(prefs.copy(overlayColor = it)) }
+        SettingsChoice(stringResource(R.string.camera_selecionar_logo), listOf<Pair<String, String?>>("Nenhuma" to null) + logos.map { it to it }, prefs.selectedLogo) {
             onChange(prefs.copy(selectedLogo = it))
         }
     }

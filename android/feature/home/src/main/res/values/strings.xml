@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos das telas (pt-BR). Textos de funções puras testadas na JVM ficam no código. -->
+<resources>
+    <string name="home_primeiro_uso_texto">Baixe os dados que você usa (rede, clientes e mapas). Depois, tudo funciona sem internet. O sFoto já funciona sem os dados.</string>
+    <string name="home_configuracoes">Configurações</string>
+    <string name="home_dados_incompletos">Dados incompletos</string>
+    <!-- %1$s = arquivos que faltam, separados por vírgula -->
+    <string name="home_faltam">Faltam: %1$s.</string>
+    <string name="home_ferramentas">Ferramentas</string>
+    <string name="home_primeiro_uso">Primeiro uso</string>
+    <string name="home_shub">sHub</string>
+</resources>

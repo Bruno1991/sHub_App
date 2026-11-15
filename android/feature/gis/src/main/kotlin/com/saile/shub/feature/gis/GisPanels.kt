@@ -1,6 +1,7 @@
 package com.saile.shub.feature.gis
 
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
@@ -60,12 +61,12 @@ private val PanelShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 internal fun SearchBar(ui: GisUi, onBack: () -> Unit, onQuery: (String) -> Unit, onClear: () -> Unit) {
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.gis_voltar)) }
             TextField(
                 value = ui.query,
                 onValueChange = onQuery,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("UC, medidor, cliente, ativo ou coordenada", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(stringResource(R.string.gis_uc_medidor_cliente_ativo_ou_coordenada), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 colors = TextFieldDefaults.colors(
@@ -73,7 +74,7 @@ internal fun SearchBar(ui: GisUi, onBack: () -> Unit, onQuery: (String) -> Unit,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
-            if (ui.query.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Filled.Close, "Limpar") }
+            if (ui.query.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Filled.Close, stringResource(R.string.gis_limpar)) }
             else Icon(Icons.Filled.Search, null, Modifier.padding(end = 14.dp))
         }
     }
@@ -125,7 +126,7 @@ internal fun SelectionPanel(selection: Selection, canNavigate: Boolean, onClose:
                         Text(selection.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, stringResource(R.string.gis_fechar)) }
             }
             Spacer(Modifier.size(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

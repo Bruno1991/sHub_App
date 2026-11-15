@@ -63,6 +63,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -116,9 +117,9 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
         )
     } else Scaffold(
         topBar = {
-            ShubTopBar("Atualizações", onBack, subtitle = DownloadText.network(s.net)) {
+            ShubTopBar(stringResource(R.string.sync_atualizacoes), onBack, subtitle = DownloadText.network(s.net)) {
                 IconButton(onClick = { manager.refresh() }, enabled = s.online && !s.working) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Verificar atualizações")
+                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.sync_verificar_atualizacoes))
                 }
             }
         },
@@ -176,8 +177,8 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             installedRegions.forEach { r ->
                 item(key = "region-${r.uf}") {
                     ItemRow(Icons.Filled.Map, "Dados de ${r.name}", "Versão ${r.installedVersion} · rede, clientes e mapas") {
-                        if (r == active) Text("Em uso", color = ShubColors.Ok, style = MaterialTheme.typography.labelLarge)
-                        else OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.working) { Text("Usar") }
+                        if (r == active) Text(stringResource(R.string.sync_em_uso), color = ShubColors.Ok, style = MaterialTheme.typography.labelLarge)
+                        else OutlinedButton(onClick = { manager.setActiveRegion(r.uf) }, enabled = !s.working) { Text(stringResource(R.string.sync_usar)) }
                     }
                 }
                 r.satellite?.let { sat ->
@@ -185,7 +186,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                         val inQueue = "regiao:${r.uf.lowercase()}" in queued
                         if (sat.installed) {
                             ItemRow(Icons.Filled.SatelliteAlt, "Camada satélite", "${Formats.bytes(sat.size)} · mesclada com o mapa padrão no sGis") {
-                                TextButton(onClick = { removing = "sat:${r.uf}" }, enabled = !s.working) { Text("Remover", color = ShubColors.Danger) }
+                                TextButton(onClick = { removing = "sat:${r.uf}" }, enabled = !s.working) { Text(stringResource(R.string.sync_remover), color = ShubColors.Danger) }
                             }
                         } else {
                             ItemRow(Icons.Filled.SatelliteAlt, "Camada satélite (opcional)", "${Formats.bytes(sat.pendingBytes)} a baixar") {
@@ -212,7 +213,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                 if (showAreas) items(model.installedAreas, key = { "inst-${it.uf}-${it.id}" }) { a ->
                     val sub = "Versão ${a.installedVersion} · ${Formats.bytes(a.size)}" + if (a.remoteVersion == null) " · saiu do servidor" else ""
                     ItemRow(Icons.Filled.Place, areaLabel(a, model.manyRegions), sub) {
-                        TextButton(onClick = { removing = "${a.uf}:${a.id}" }, enabled = !s.working) { Text("Remover", color = ShubColors.Danger) }
+                        TextButton(onClick = { removing = "${a.uf}:${a.id}" }, enabled = !s.working) { Text(stringResource(R.string.sync_remover), color = ShubColors.Danger) }
                     }
                 }
             }
@@ -267,10 +268,7 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
             item(key = "auto") { AutoUpdateCard(settings, onChange = manager::updateSettings) }
             item(key = "footer") {
                 Text(
-                    "O que você manda baixar vai pelo Wi-Fi ou pelos dados móveis; acima de " +
-                        "${MobileData.LIMIT_LABEL} fora do Wi-Fi o app pergunta antes. A atualização automática " +
-                        "só usa Wi-Fi sem cobrança. Até ${SyncManager.MAX_PARALLEL} downloads ao mesmo tempo, mesmo com a tela " +
-                        "bloqueada; se a conexão cair, continua de onde parou. Tudo é conferido (assinatura e SHA-256) antes de instalar.",
+                    stringResource(R.string.sync_footer, MobileData.LIMIT_LABEL, SyncManager.MAX_PARALLEL.toString()),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
@@ -297,10 +295,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                     if (satUf != null) manager.removeSatellite(satUf) else area?.let { manager.removeArea(it.uf, it.id) }
                     removing = null
                 }) {
-                    Text("Remover", color = ShubColors.Danger)
+                    Text(stringResource(R.string.sync_remover), color = ShubColors.Danger)
                 }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.sync_cancelar)) } },
         )
     }
 
@@ -317,8 +315,8 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                         "plano de dados. No Wi-Fi não há esse custo.",
                 )
             },
-            confirmButton = { TextButton(onClick = manager::confirmMobile) { Text("Baixar agora") } },
-            dismissButton = { TextButton(onClick = manager::dismissConfirm) { Text("Agora não") } },
+            confirmButton = { TextButton(onClick = manager::confirmMobile) { Text(stringResource(R.string.sync_baixar_agora)) } },
+            dismissButton = { TextButton(onClick = manager::dismissConfirm) { Text(stringResource(R.string.sync_agora_nao)) } },
         )
     }
 
@@ -326,10 +324,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
         AlertDialog(
             onDismissRequest = manager::keepWaitingWifi,
             icon = { Icon(Icons.Filled.WifiOff, contentDescription = null) },
-            title = { Text("O Wi-Fi caiu") },
+            title = { Text(stringResource(R.string.sync_o_wi_fi_caiu)) },
             text = { Text("Faltam ${Formats.bytes(left)} para terminar. Continuar pelos dados móveis ou esperar o Wi-Fi voltar?") },
-            confirmButton = { TextButton(onClick = manager::allowMobile) { Text("Usar dados móveis") } },
-            dismissButton = { TextButton(onClick = manager::keepWaitingWifi) { Text("Esperar o Wi-Fi") } },
+            confirmButton = { TextButton(onClick = manager::allowMobile) { Text(stringResource(R.string.sync_usar_dados_moveis)) } },
+            dismissButton = { TextButton(onClick = manager::keepWaitingWifi) { Text(stringResource(R.string.sync_esperar_o_wi_fi)) } },
         )
     }
 }
@@ -353,7 +351,7 @@ private fun AreaPicker(model: UpdatesModel, s: SyncState, onBack: () -> Unit, on
     val free = shown.filter { target(it).key !in queued }
 
     Scaffold(
-        topBar = { ShubTopBar("Adicionar municípios", onBack, subtitle = "${model.availableAreas.size} disponíveis") },
+        topBar = { ShubTopBar(stringResource(R.string.sync_adicionar_municipios), onBack, subtitle = "${model.availableAreas.size} disponíveis") },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
                 Button(
@@ -380,17 +378,17 @@ private fun AreaPicker(model: UpdatesModel, s: SyncState, onBack: () -> Unit, on
             item(key = "search") {
                 OutlinedTextField(
                     query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("Buscar município") },
+                    placeholder = { Text(stringResource(R.string.sync_buscar_municipio)) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
-                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Limpar busca") }
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.sync_limpar_busca)) }
                     },
                 )
             }
             item(key = "help") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Satélite detalhado e endereços do sFoto. Baixe só os que você atende.",
+                        stringResource(R.string.sync_satelite_detalhado_e_enderecos_do_sfoto),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
@@ -416,7 +414,7 @@ private fun AreaPicker(model: UpdatesModel, s: SyncState, onBack: () -> Unit, on
                 )
             }
             if (shown.isEmpty()) item(key = "none") {
-                Text("Nenhum município com esse nome.", style = MaterialTheme.typography.bodyMedium,
+                Text(stringResource(R.string.sync_nenhum_municipio_com_esse_nome), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
             }
         }
@@ -535,7 +533,7 @@ private fun MessageCard(text: String, isError: Boolean, onDismiss: () -> Unit) {
                 text, Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium,
                 color = if (isError) ShubColors.Danger else MaterialTheme.colorScheme.onSurface,
             )
-            TextButton(onClick = onDismiss) { Text("OK") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.sync_ok)) }
         }
     }
 }
@@ -549,7 +547,7 @@ private fun StorageCard(s: SyncState) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Storage, contentDescription = null)
                 Spacer(Modifier.width(10.dp))
-                Text("Armazenamento", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.sync_armazenamento), style = MaterialTheme.typography.titleSmall)
             }
             if (free != null && used + free > 0) {
                 LinearProgressIndicator(progress = { (used.toFloat() / (used + free)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
