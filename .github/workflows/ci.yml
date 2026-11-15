@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["app-v*", "worker-*"]
   pull_request:
 
 permissions:
@@ -14,24 +15,32 @@ concurrency:
 
 jobs:
   android:
-    name: Android (testes, lint, debug)
+    name: Android (testes, lint, debug e release)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: android
     env:
-      # URL pública fictícia: o CI não fala com o servidor. Segredos de assinatura nunca vão para o CI.
+      # URL pública fictícia: o CI não fala com o servidor. Segredos de assinatura nunca vão para o CI:
+      # o release sai sem assinatura, só para pegar problemas de R8/minify antes do PC de publicação.
       SHUB_CLOUD_SYNC_URL: https://ci.invalid
     steps:
       - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
       - run: echo "sdk.dir=$ANDROID_HOME" > local.properties
-      - run: ./gradlew --no-daemon test lint :app:assembleDebug
+      - run: ./gradlew --no-daemon test lint :app:assembleDebug :app:assembleRelease
+      - if: startsWith(github.ref, 'refs/tags/app-v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: shub-release-unsigned
+          path: android/app/build/outputs/apk/release/*.apk
+          retention-days: 30
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -39,7 +48,7 @@ jobs:
           path: android/**/build/reports/lint-results-*.html
 
   worker:
-    name: Worker (testes)
+    name: Worker (testes e empacotamento)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -49,11 +58,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: server/worker/package-lock.json
+      - run: npm ci --no-audit --no-fund
       - run: npm test
+      # empacota como no deploy (wrangler do package-lock), sem publicar nada
+      - run: npx --no-install wrangler deploy --dry-run --outdir dist
 
   pipeline:
-    name: Pipeline (testes)
+    name: Pipeline (testes e checagem estática)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -64,5 +78,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
       - run: pip install -r requirements.txt
+      - run: python -m pyflakes shub_pipeline tests build_region.py build_area.py build_uf.py drive_layout.py ingest.py ../tools/shub.py
       - run: python -m pytest -q tests

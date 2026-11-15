@@ -3,5 +3,11 @@ ecdsa==0.19.2
 numpy==2.5.4
 pyproj==3.8.0
 shapely==2.2.0
-# testes
+# PMTiles (leitura/escrita do satélite e do mapa padrão) e tiles vetoriais (ruas do mapa padrão → endereços)
+pmtiles==3.8.1
+mapbox-vector-tile==2.2.0
+protobuf==6.33.6
+pyclipper==1.4.0
+# testes e checagem estática
 pytest==9.2.0
+pyflakes==4.1.0

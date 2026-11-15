@@ -7,8 +7,11 @@ Credenciais em C:/dev/.env (nunca versionado):
 Chave de assinatura dos manifestos: C:/dev/.secrets/shub-manifest-signing.pem
 
   python tools/shub.py status                           regiões e versão do app que o Worker está servindo
-  python tools/shub.py deploy                           testes + deploy do Worker
+  python tools/shub.py deploy                           testes + deploy do Worker (wrangler do package-lock)
   python tools/shub.py publish-app <apk>                manifesto assinado + upload do APK (use pipeline/.venv)
+
+Tags de versão (locais; o push só com autorização): publish-app cria app-v<versionName> e deploy cria
+worker-deploy-<data> no commit atual. Assim dá para saber de que commit saiu o que está no ar.
 """
 from __future__ import annotations
 
@@ -40,14 +43,30 @@ def env() -> dict[str, str]:
 
 
 def wrangler(args: list[str], stdin: str | None = None) -> int:
+    """wrangler da versão fixada no package-lock.json (npm ci se faltar); nunca o que o npx baixar na hora."""
+    if not (WORKER / "node_modules" / ".bin" / "wrangler.cmd").exists():
+        if subprocess.run(["cmd.exe", "/c", "npm", "ci", "--no-audit", "--no-fund"], cwd=WORKER).returncode:
+            sys.exit("npm ci falhou no server/worker")
     e = env()
     proc_env = {**os.environ, "CLOUDFLARE_API_TOKEN": e.get("CloudeFlareAPIToken", ""), "CLOUDFLARE_ACCOUNT_ID": e.get("CloudeFlareAccountID", "")}
-    p = subprocess.run(["cmd.exe", "/c", "npx", "wrangler", *args], cwd=WORKER, env=proc_env, input=stdin,
+    p = subprocess.run(["cmd.exe", "/c", "npx", "--no-install", "wrangler", *args], cwd=WORKER, env=proc_env, input=stdin,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(p.stdout.strip())
     if p.returncode:
         print(p.stderr.strip(), file=sys.stderr)
     return p.returncode
+
+
+def git_tag(name: str, message: str) -> None:
+    """Tag anotada local no commit atual. Não envia (push só com autorização) e não move tag existente."""
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{name}"], cwd=REPO, capture_output=True).returncode == 0:
+        print(f"tag {name} já existe; mantida")
+        return
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO, capture_output=True,
+                           text=True).stdout.strip()
+    note = " (atenção: havia mudanças não commitadas)" if dirty else ""
+    subprocess.run(["git", "tag", "-a", name, "-m", message + note], cwd=REPO, check=True)
+    print(f"tag {name} criada{note}")
 
 
 def get(path: str) -> dict:
@@ -73,7 +92,9 @@ def publish_app(apk: Path, canal: str = "prod") -> None:
     m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badge)
     if not m or m.group(1) != "com.saile.shub":
         sys.exit("APK inválido")
-    zipfile.ZipFile(apk).testzip()
+    bad = zipfile.ZipFile(apk).testzip()   # devolve o 1º arquivo com CRC ruim (não lança exceção)
+    if bad:
+        sys.exit(f"APK corrompido ({bad})")
     body_obj = {"package": m.group(1), "versionCode": int(m.group(2)), "versionName": m.group(3),
                 "size": apk.stat().st_size, "sha256": sha256(apk)}
     body, sig = manifest.sign(body_obj, manifest.load_signing_key())
@@ -88,6 +109,8 @@ def publish_app(apk: Path, canal: str = "prod") -> None:
     d.upload(out / "app_manifest.json", root)
     d.upload(out / "app_manifest.json.sig", root)
     print(f"Publicado sHub {body_obj['versionName']} (versionCode {body_obj['versionCode']}) no canal {canal}")
+    if canal == "prod":
+        git_tag(f"app-v{body_obj['versionName']}", f"sHub {body_obj['versionName']} publicado (sha256 {body_obj['sha256'][:12]})")
 
 
 def main() -> int:
@@ -109,7 +132,12 @@ def main() -> int:
     elif a.cmd == "deploy":
         if subprocess.run(["cmd.exe", "/c", "npm", "test"], cwd=WORKER).returncode:
             sys.exit("Testes do Worker falharam; deploy cancelado.")
-        return wrangler(["deploy"])
+        rc = wrangler(["deploy"])
+        if rc == 0:
+            from datetime import datetime
+            version = json.loads((WORKER / "package.json").read_text(encoding="utf-8"))["version"]
+            git_tag(f"worker-deploy-{datetime.now():%Y.%m.%d.%H%M}", f"Worker {version} publicado")
+        return rc
     elif a.cmd == "publish-app":
         publish_app(Path(a.apk), a.canal)
     return 0

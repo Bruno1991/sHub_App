@@ -40,3 +40,4 @@ __pycache__/
 # SO
 .DS_Store
 Thumbs.db
+server/worker/dist/
