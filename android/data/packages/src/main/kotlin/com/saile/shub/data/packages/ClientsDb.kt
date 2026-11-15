@@ -31,13 +31,5 @@ class ClientsDb(file: File) : Closeable {
         return hits.values.toList()
     }
 
-    fun byId(id: Long): Uc? = db.firstOf("SELECT $cols FROM uc u WHERE u.id = ?", id, row = ::uc)
-
-    /** UCs com coordenada dentro da área (desenho no mapa em zoom de rua). */
-    fun inArea(v: Viewport, limit: Int = 3000): List<Uc> = db.query(
-        "SELECT $cols FROM uc u WHERE u.lon BETWEEN ? AND ? AND u.lat BETWEEN ? AND ? LIMIT $limit",
-        v.minLon, v.maxLon, v.minLat, v.maxLat, row = ::uc,
-    )
-
     override fun close() = db.close()
 }

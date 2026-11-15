@@ -18,7 +18,7 @@ class AndroidFeatureConventionPlugin : Plugin<Project> {
             for (lib in listOf(
                 "androidx-compose-ui", "androidx-compose-material3", "androidx-compose-icons",
                 "androidx-compose-ui-tooling-preview", "androidx-lifecycle-runtime-compose",
-                "androidx-lifecycle-viewmodel-compose", "androidx-activity-compose", "androidx-core-ktx"
+                "androidx-activity-compose", "androidx-core-ktx"
             )) add("implementation", libs.findLibrary(lib).get())
             add("debugImplementation", libs.findLibrary("androidx-compose-ui-tooling").get())
         }

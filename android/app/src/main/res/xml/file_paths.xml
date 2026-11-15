@@ -2,6 +2,4 @@
 <paths>
     <!-- APK de atualização baixado (entregue ao instalador do Android). -->
     <files-path name="updates" path="updates/" />
-    <!-- Exportações de registros (GeoJSON/KML/CSV) compartilhadas pelo usuário. -->
-    <cache-path name="exports" path="exports/" />
 </paths>
