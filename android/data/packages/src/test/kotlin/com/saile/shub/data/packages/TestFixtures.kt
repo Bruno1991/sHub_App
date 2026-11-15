@@ -48,3 +48,11 @@ internal object TestKeys {
         java.security.Signature.getInstance("SHA256withECDSA").run { initSign(kp.private); update(raw); sign() }
     )
 }
+
+/** Transporte que nunca deve ser usado (testes de parse e de disco). */
+internal class FakeTransport : com.saile.shub.data.device.SyncTransport {
+    override fun open(method: String, pathAndQuery: String, body: ByteArray, access: com.saile.shub.data.device.NetAccess) =
+        throw AssertionError("rede não esperada: $method $pathAndQuery")
+    override fun usable(access: com.saile.shub.data.device.NetAccess) = false
+    override fun observeUsable(access: com.saile.shub.data.device.NetAccess) = kotlinx.coroutines.flow.flowOf(false)
+}

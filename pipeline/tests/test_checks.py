@@ -143,3 +143,20 @@ def test_check_signature_recusa_assinatura_que_nao_confere(tmp_path):
     manifest.check_signature(body, sig, sk)
     with pytest.raises(manifest.SigningKeyError):
         manifest.check_signature(body + b" ", sig, sk)
+
+
+def test_chave_de_publicacao_aceita_qualquer_chave_do_app(tmp_path):
+    """Troca de chave (docs/RUNBOOKS.md): com as duas públicas no app, assinar com a nova ou a antiga vale."""
+    old = manifest.load_or_create_key(tmp_path / "old.pem")
+    new = manifest.load_or_create_key(tmp_path / "new.pem")
+    other = manifest.load_or_create_key(tmp_path / "other.pem")
+    pub = tmp_path / "manifest_public_key.txt"
+    lines = ["# chave atual", manifest.public_key_b64(old), manifest.public_key_b64(new), ""]
+    pub.write_text("\n".join(lines))
+    assert manifest.app_public_keys(pub) == [manifest.public_key_b64(old), manifest.public_key_b64(new)]
+    assert manifest.load_signing_key(tmp_path / "old.pem", pub).to_pem() == old.to_pem()
+    assert manifest.load_signing_key(tmp_path / "new.pem", pub).to_pem() == new.to_pem()
+    assert manifest.public_key_b64(other) not in manifest.app_public_keys(pub)
+    with pytest.raises(manifest.SigningKeyError, match="nenhuma chave"):
+        manifest.load_signing_key(tmp_path / "other.pem", pub)
+

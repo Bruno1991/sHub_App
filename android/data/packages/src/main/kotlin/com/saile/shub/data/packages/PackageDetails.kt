@@ -48,8 +48,8 @@ object PackageDetails {
             PackageKind.NETWORK -> "Base GPKG da distribuidora"
             PackageKind.CLIENTS -> "Cadastro de clientes (UCs) da distribuidora"
             PackageKind.MUNICIPALITIES -> find("IBGE")
-            PackageKind.BASEMAP -> find("OpenStreetMap", "Protomaps")
-            PackageKind.SATELLITE -> find("Sentinel", "Copernicus")
+            PackageKind.BASEMAP, PackageKind.WORLD_BASEMAP -> find("OpenStreetMap", "Protomaps")
+            PackageKind.SATELLITE -> find("Sentinel", "Copernicus", "Google", "Esri", "CBERS")
             PackageKind.SATELLITE_DETAIL -> find("CBERS", "INPE")
             PackageKind.ADDRESSES -> "Ruas do OpenStreetMap e setores censitários/endereços do IBGE (Censo 2022)"
         }

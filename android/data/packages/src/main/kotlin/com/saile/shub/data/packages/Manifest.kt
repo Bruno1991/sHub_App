@@ -15,7 +15,9 @@ enum class PackageKind(val code: String, val title: String) {
     /** Mosaico de alta resolução de parte da região (ex.: CBERS-4A 2 m de um município), por cima do satélite. */
     SATELLITE_DETAIL("satellite_detail", "Satélite detalhado"),
     /** Endereço offline (rua, bairro, urbano/rural) para o carimbo do sFoto sem internet. */
-    ADDRESSES("addresses", "Endereços");
+    ADDRESSES("addresses", "Endereços"),
+    /** Mapa padrão mundial (raiz do Drive, mapa_manifest.json): a camada Padrão em qualquer região (2.7.0). */
+    WORLD_BASEMAP("world_basemap", "Mapa padrão");
 
     companion object {
         fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code }
@@ -38,9 +40,10 @@ data class PackageFile(
 data class Transport(val encoding: String, val name: String, val size: Long, val sha256: String)
 
 /**
- * Manifesto (já verificado) do pacote base de uma região ou de uma ÁREA (município) dela. [raw] guarda os bytes exatos
- * assinados. Área (2.4.0): pasta `<uf>/<slug>/` no Drive com `manifest_<uf>_<slug>.json`; traz [area] (o slug) e
- * [code] (código IBGE do município) e é instalada à parte, só se o usuário escolher.
+ * Manifesto (já verificado) do pacote base de uma região, de uma ÁREA (município) dela ou de um MAPA da raiz. [raw]
+ * guarda os bytes exatos assinados. Área (2.4.0): pasta `<uf>/<slug>/` no Drive com `manifest_<uf>_<slug>.json`; traz
+ * [area] (o slug) e [code] (código IBGE do município) e é instalada à parte, só se o usuário escolher. Mapa (2.7.0):
+ * `mapa_manifest.json` na raiz, com [map] (ex.: "mundi") no lugar da região ([region] vazio).
  */
 data class RegionManifest(
     val region: String,
@@ -57,6 +60,8 @@ data class RegionManifest(
     val area: String? = null,
     /** Código IBGE do município da área (ex.: "1100049"). */
     val code: String? = null,
+    /** Mapa da raiz (ex.: "mundi"); null = pacote de região ou área. */
+    val map: String? = null,
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
     fun file(kind: PackageKind) = files.firstOrNull { it.kind == kind }
@@ -67,6 +72,9 @@ data class RegionManifest(
     companion object {
         /** Nome de arquivo seguro (sem barra nem ".."): ex. rede_ro.sqlite, satelite-cbers4a_ro_cacoal_z12-16.pmtiles. */
         private val NAME = Regex("^[a-z0-9]+(?:[-_][a-z0-9]+)*\\.(sqlite|pmtiles)$")
+        /** Mapa padrão mundial na raiz do Drive (mapa_manifest.json; Worker v9). */
+        const val WORLD_MAP = "mundi"
+
         /** Slug de área: vira nome de pasta no aparelho, então só minúsculas, dígitos e hífens. */
         val AREA_ID = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
         /** Código IBGE de município: 7 dígitos. */
@@ -108,8 +116,12 @@ data class RegionManifest(
             val code = o.optString("code").takeIf { it.isNotBlank() }?.also { require(IBGE_CODE.matches(it)) { "código IBGE inválido: $it" } }
             val attr = o.optJSONArray("attribution")
             val area = o.optString("area").takeIf { it.isNotBlank() }?.also { require(AREA_ID.matches(it)) { "área inválida: $it" } }
+            val map = o.optString("map").takeIf { it.isNotBlank() }?.also {
+                require(AREA_ID.matches(it)) { "mapa inválido: $it" }
+                require(area == null && !o.has("region")) { "manifesto de mapa com região ou área" }
+            }
             return RegionManifest(
-                region = o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
+                region = if (map != null) "" else o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
                 name = o.getString("name"),
                 version = o.getString("version"),
                 createdAt = o.optString("createdAt").takeIf { it.isNotBlank() },
@@ -120,6 +132,7 @@ data class RegionManifest(
                 raw = raw,
                 area = area,
                 code = code,
+                map = map,
             )
         }
 
@@ -147,15 +160,33 @@ data class AppManifest(val versionCode: Long, val versionName: String, val size:
     }
 }
 
-/** Verifica a assinatura ECDSA P-256 (DER/Base64) dos manifestos com a chave pública embutida no app. */
-class ManifestVerifier(publicKeySpkiBase64: String) {
-    private val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(publicKeySpkiBase64.trim())))
+/**
+ * Verifica a assinatura ECDSA P-256 (DER/Base64) dos manifestos com as chaves públicas embutidas no app.
+ *
+ * Aceita MAIS DE UMA chave (separadas por vírgula, espaço ou linha; `config/manifest_public_key.txt` tem uma por linha):
+ * um manifesto vale se qualquer uma conferir. É o que permite TROCAR a chave de assinatura sem deixar a frota órfã:
+ * 1. a chave nova entra no arquivo ao lado da atual e sai um app com as duas;
+ * 2. depois que os aparelhos atualizaram, o pipeline passa a assinar com a nova;
+ * 3. por fim, a antiga sai do arquivo. Roteiro completo: docs/RUNBOOKS.md.
+ */
+class ManifestVerifier(publicKeysSpkiBase64: String) {
+    private val keys = publicKeysSpkiBase64.split(',', ' ', '\n', '\r', '\t').map { it.trim() }.filter { it.isNotEmpty() }
+        .map { KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(it))) }
+        .also { require(it.isNotEmpty()) { "nenhuma chave pública de manifesto" } }
 
-    fun verify(raw: ByteArray, signatureBase64: String): Boolean = runCatching {
-        Signature.getInstance("SHA256withECDSA").run {
-            initVerify(key)
-            update(raw)
-            verify(Base64.getDecoder().decode(signatureBase64.trim()))
+    /** Quantas chaves o app aceita (diagnóstico). */
+    val keyCount: Int get() = keys.size
+
+    fun verify(raw: ByteArray, signatureBase64: String): Boolean {
+        val sig = runCatching { Base64.getDecoder().decode(signatureBase64.trim()) }.getOrNull() ?: return false
+        return keys.any { key ->
+            runCatching {
+                Signature.getInstance("SHA256withECDSA").run {
+                    initVerify(key)
+                    update(raw)
+                    verify(sig)
+                }
+            }.getOrDefault(false)
         }
-    }.getOrDefault(false)
+    }
 }

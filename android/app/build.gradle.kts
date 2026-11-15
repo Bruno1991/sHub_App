@@ -19,7 +19,10 @@ fun secret(name: String): String? =
     System.getenv(name)?.takeIf { it.isNotBlank() } ?: env.getProperty(name)?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotBlank() }
 
 val syncUrl = secret("SHUB_CLOUD_SYNC_URL")?.trimEnd('/') ?: "https://shub.invalid"
-val manifestKey = rootDir.resolve("../config/manifest_public_key.txt").readText().trim()
+// uma ou mais chaves públicas (uma por linha; "#" comenta): o app aceita qualquer uma (troca de chave, RUNBOOKS.md)
+val manifestKey = rootDir.resolve("../config/manifest_public_key.txt").readLines().map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") }.joinToString(",")
+    .also { require(it.isNotEmpty()) { "config/manifest_public_key.txt sem chave" } }
 require(syncUrl.startsWith("https://")) { "SHUB_CLOUD_SYNC_URL deve ser https" }
 
 android {

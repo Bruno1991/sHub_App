@@ -95,8 +95,11 @@ data class CatalogArea(val update: RegionUpdate) {
 /** Uma região do catálogo, já com o manifesto conferido, o que falta baixar e as áreas oferecidas (2.4.0). */
 data class CatalogRegion(val remote: RemoteRegion, val update: RegionUpdate, val areas: List<CatalogArea> = emptyList())
 
-/** Resultado de uma verificação: regiões e o JSON do app (`null` se não há app publicado). */
-data class Catalog(val regions: List<CatalogRegion>, val app: JSONObject?)
+/**
+ * Resultado de uma verificação: regiões, o JSON do app (`null` se não há app publicado) e o mapa padrão mundial
+ * (`null` se não publicado, se não confere ou com Worker antigo).
+ */
+data class Catalog(val regions: List<CatalogRegion>, val app: JSONObject?, val map: RegionUpdate? = null)
 
 /** Regra de espaço livre antes de baixar (docs/UPDATES.md §4), pura e testada. */
 object SpaceRule {
@@ -204,7 +207,22 @@ class PackageSync(
             val remote = RemoteRegion(r.getString("uf").uppercase(), r.getString("name"), r.getString("version"), r.getLong("size"))
             CatalogRegion(remote, parseRegion(remote.uf, r), parseAreas(remote.uf, r))
         }
-        return Catalog(regions, o.optJSONObject("app"))
+        // mapa que não confere fica de fora sozinho: não derruba as regiões nem o app
+        val map = o.optJSONObject("map")?.let { runCatching { parseMap(it) }.getOrNull() }
+        return Catalog(regions, o.optJSONObject("app"), map)
+    }
+
+    /** `map` do catálogo (Worker v9) → mapa padrão mundial conferido (assinatura) e o que falta para o instalado. */
+    fun parseMap(o: JSONObject): RegionUpdate {
+        val raw = Base64.getDecoder().decode(o.getString("manifest"))
+        val sig = o.getString("signature")
+        if (!verifier.verify(raw, sig)) throw ManifestRejectedException()
+        val m = RegionManifest.parse(raw)
+        require(m.map == RegionManifest.WORLD_MAP) { "Manifesto que não é do mapa padrão (${m.map ?: m.region})" }
+        val linksObj = o.getJSONObject("links")
+        val links = linksObj.keys().asSequence().associateWith { linksObj.getString(it) }
+        val installed = store.installedMap(m.map)
+        return RegionUpdate(m, sig, links, if (isDowngrade(m, installed)) emptyList() else store.pending(m, installed), installed)
     }
 
     /** `/regions/<uf>`: pacote base e áreas da região numa leitura só. */
@@ -224,7 +242,7 @@ class PackageSync(
         val linksObj = o.getJSONObject("links")
         val links = linksObj.keys().asSequence().associateWith { linksObj.getString(it) }
         require(m.region.equals(uf, ignoreCase = true)) { "Manifesto de outra região (${m.region})" }
-        require(m.area == null) { "Manifesto de área no lugar da região" }
+        require(m.area == null && m.map == null) { "Manifesto de área ou de mapa no lugar da região" }
         val installed = store.installed(m.region)
         return RegionUpdate(m, sig, links, if (isDowngrade(m, installed)) emptyList() else store.pending(m, installed), installed)
     }
@@ -348,6 +366,10 @@ class PackageSync(
 
     /** Links atuais do servidor para o MESMO manifesto (mesma versão), ou null se a publicação mudou. */
     private suspend fun freshLinks(m: RegionManifest, access: NetAccess): Map<String, String>? {
+        if (m.map != null) {
+            return catalog(force = true, access = access).map
+                ?.takeIf { it.manifest.version == m.version && it.manifest.raw.contentEquals(m.raw) }?.links
+        }
         val region = region(m.region, force = true, access = access)
         val update = if (m.area == null) region.update else region.areas.firstOrNull { it.id == m.area }?.update
         return update?.takeIf { it.manifest.version == m.version && it.manifest.raw.contentEquals(m.raw) }?.links

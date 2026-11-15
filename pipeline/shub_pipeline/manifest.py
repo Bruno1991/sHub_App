@@ -28,17 +28,23 @@ class SigningKeyError(RuntimeError):
     pass
 
 
+def app_public_keys(public: Path = APP_PUBLIC_KEY) -> list[str]:
+    """Chaves públicas que o app aceita (uma por linha; "#" comenta). Mais de uma = troca de chave em andamento."""
+    return [ln.strip() for ln in public.read_text(encoding="utf-8-sig").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]
+
+
 def load_signing_key(path: Path = DEFAULT_KEY, public: Path = APP_PUBLIC_KEY) -> SigningKey:
-    """Chave de PUBLICAÇÃO: precisa existir e ser o par da chave pública embutida no app.
+    """Chave de PUBLICAÇÃO: precisa existir e ser o par de uma das chaves públicas embutidas no app.
 
     Nunca cria chave nova: um manifesto assinado com outra chave seria recusado por todos os apps, inclusive a
-    atualização do app (sem conserto pela própria atualização).
+    atualização do app (sem conserto pela própria atualização). Troca de chave: docs/RUNBOOKS.md.
     """
     if not path.exists():
         raise SigningKeyError(f"chave de assinatura ausente: {path} (restaure o backup; NÃO gere outra)")
     sk = SigningKey.from_pem(path.read_text())
-    if public_key_b64(sk) != public.read_text().strip():
-        raise SigningKeyError(f"{path} não corresponde à chave pública do app ({public}); publicação abortada")
+    if public_key_b64(sk) not in app_public_keys(public):
+        raise SigningKeyError(f"{path} não corresponde a nenhuma chave pública do app ({public}); publicação abortada")
     return sk
 
 

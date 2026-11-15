@@ -30,6 +30,12 @@ data class ActiveRegion(
     val addresses: AddressDb? = null,
     /** Municípios baixados pelo usuário, em ordem de nome. */
     val areas: List<ActiveArea> = emptyList(),
+    /** Mapa padrão mundial (raiz do Drive, 2.7.0); quando instalado, é a camada Padrão no lugar do [basemap]. */
+    val worldBasemap: File? = null,
+    /** O mapa mundial é imagem (raster) e não vetorial: sem rótulos próprios (lido do cabeçalho do PMTiles). */
+    val worldBasemapRaster: Boolean = false,
+    /** O usuário pediu a camada satélite desta UF (opcional desde o 2.7.0). */
+    val satelliteWanted: Boolean = true,
 ) {
     /** Mosaicos de alta resolução a desenhar por cima do Sentinel-2: o do base (legado) e o de cada área. */
     val satelliteDetails: List<File> get() = listOfNotNull(satelliteDetail) + areas.mapNotNull { it.satelliteDetail }
@@ -42,7 +48,10 @@ data class ActiveRegion(
         AreaChoice.pick(areas.filter { it.addresses != null }, code, lat, lon, { it.code }, { it.manifest.bounds })?.addresses ?: addresses
 
     val uf: String get() = manifest.region
-    val missing: List<PackageKind> get() = PackageKind.entries.filter { k -> manifest.file(k) != null && !has(k) }
+
+    /** Arquivos do pacote base que faltam no aparelho (a camada satélite só conta se o usuário a pediu). */
+    val missing: List<PackageKind>
+        get() = PackageKind.entries.filter { k -> manifest.file(k) != null && !has(k) && (k != PackageKind.SATELLITE || satelliteWanted) }
 
     fun has(kind: PackageKind): Boolean = when (kind) {
         PackageKind.BASEMAP -> basemap != null
@@ -52,6 +61,7 @@ data class ActiveRegion(
         PackageKind.CLIENTS -> clients != null
         PackageKind.MUNICIPALITIES -> municipalities != null
         PackageKind.ADDRESSES -> addresses != null
+        PackageKind.WORLD_BASEMAP -> worldBasemap != null
     }
 }
 
@@ -74,6 +84,7 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         val m = uf?.let { store.installed(it, verifier) }
         // um manifesto lido e verificado, reaproveitado para todos os arquivos do pacote base
         fun file(kind: PackageKind) = store.file(m!!, kind)
+        val world = store.installedMap(RegionManifest.WORLD_MAP, verifier)?.let { store.file(it, PackageKind.WORLD_BASEMAP) }
         _active.value = if (uf == null || m == null) null else ActiveRegion(
             manifest = m,
             basemap = file(PackageKind.BASEMAP),
@@ -91,6 +102,9 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
                     addresses = store.file(am, PackageKind.ADDRESSES)?.let { runCatching { AddressDb(it) }.getOrNull() },
                 )
             }.sortedBy { it.manifest.name.lowercase() },
+            worldBasemap = world,
+            worldBasemapRaster = world?.let(Pmtiles::isRaster) ?: false,
+            satelliteWanted = store.wantsSatellite(uf),
         )
         previous?.databases()?.forEach { runCatching { it.close() } }
     }

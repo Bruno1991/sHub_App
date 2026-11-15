@@ -12,6 +12,9 @@ import java.nio.file.StandardCopyOption
  *   files/regions/<uf>/manifest.json (+ .sig)   manifesto verificado da versão instalada do pacote base
  *   files/regions/<uf>/<arquivos do manifesto>
  *   files/regions/<uf>/areas/<slug>/...          áreas (municípios) escolhidas pelo usuário, no mesmo formato (2.4.0)
+ *   files/regions/_mapas/<mapa>/...               mapas da raiz do Drive (ex.: mundi, o mapa padrão; 2.7.0)
+ *   files/regions/_satelite/<uf>                  marca: o usuário pediu a camada satélite da UF (opcional, 2.7.0)
+ * As pastas que começam com "_" não têm manifest.json: nunca contam como região.
  * Downloads parciais ficam em `.partial/` dentro da pasta do pacote (mesmo volume → troca atômica por rename).
  *
  * [root] e [activePref] separados do Context para os testes rodarem na JVM.
@@ -41,6 +44,7 @@ class RegionStore(private val root: File, private val activePref: Pref) {
             recover(region)
             File(region, AREAS).listFiles()?.filter { it.isDirectory }?.forEach(::recover)
         }
+        File(root, MAPS).listFiles()?.filter { it.isDirectory }?.forEach(::recover)
     }
 
     fun dir(uf: String) = File(root, uf.lowercase()).apply { mkdirs() }
@@ -55,8 +59,18 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         return File(areasDir(uf), id)
     }
 
-    /** Pasta do pacote do manifesto: a região ou a área dele. */
-    private fun dirOf(m: RegionManifest): File = m.area?.let { areaDir(m.region, it) } ?: dir(m.region)
+    /** Pasta de um mapa da raiz (ex.: "mundi"). */
+    fun mapDir(id: String): File {
+        require(RegionManifest.AREA_ID.matches(id)) { "mapa inválido: $id" }
+        return File(File(root, MAPS), id)
+    }
+
+    /** Pasta do pacote do manifesto: o mapa, a área ou a região dele. */
+    private fun dirOf(m: RegionManifest): File = when {
+        m.map != null -> mapDir(m.map)
+        m.area != null -> areaDir(m.region, m.area)
+        else -> dir(m.region)
+    }
 
     /** `.partial/` do pacote do manifesto (área ou base). */
     fun partialDirFor(m: RegionManifest) = File(dirOf(m), ".partial").apply { mkdirs() }
@@ -87,6 +101,37 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     /** Manifesto instalado (re-verificado a cada leitura). */
     fun installed(uf: String, verifier: ManifestVerifier? = null): RegionManifest? = readManifest(dir(uf), verifier)
 
+    /** Manifesto do mapa instalado (re-verificado); null se não está instalado ou não confere. */
+    fun installedMap(id: String, verifier: ManifestVerifier? = null): RegionManifest? =
+        readManifest(mapDir(id), verifier)?.takeIf { it.map == id }
+
+    // ---------- camada satélite opcional (2.7.0) ----------
+
+    private fun satelliteMark(uf: String) = File(File(root, SATELLITE_WISH), uf.lowercase())
+
+    /** O usuário pediu a camada satélite da UF? Sem o pedido ela fica fora do que baixar e atualizar. */
+    fun wantsSatellite(uf: String): Boolean = satelliteMark(uf).exists()
+
+    fun setWantsSatellite(uf: String, want: Boolean) {
+        val mark = satelliteMark(uf)
+        if (want) {
+            mark.parentFile?.mkdirs()
+            mark.createNewFile()
+        } else {
+            mark.delete()
+        }
+    }
+
+    /** Arquivo opcional que o usuário não pediu: hoje só a camada satélite do pacote base da UF. */
+    fun isOptedOut(m: RegionManifest, f: PackageFile): Boolean =
+        f.kind == PackageKind.SATELLITE && m.area == null && m.map == null && !wantsSatellite(m.region)
+
+    /** Tira a camada satélite da UF do aparelho (e do que baixar). O resto do pacote fica. */
+    fun deleteSatellite(uf: String) {
+        setWantsSatellite(uf, false)
+        installed(uf)?.file(PackageKind.SATELLITE)?.let { File(dir(uf), it.name).delete() }
+    }
+
     /** Slugs das áreas instaladas da região, em ordem. */
     fun installedAreas(uf: String): List<String> =
         areasDir(uf).listFiles()?.filter { it.isDirectory && RegionManifest.AREA_ID.matches(it.name) && File(it, MANIFEST).exists() }
@@ -106,13 +151,20 @@ class RegionStore(private val root: File, private val activePref: Pref) {
     }
 
     /** Arquivos de [manifest] (base ou área) que ainda não estão instalados com o mesmo SHA-256 e tamanho. */
-    fun pending(manifest: RegionManifest): List<PackageFile> =
-        pending(manifest, if (manifest.area != null) installedArea(manifest.region, manifest.area) else installed(manifest.region))
+    fun pending(manifest: RegionManifest): List<PackageFile> = pending(manifest, when {
+        manifest.map != null -> installedMap(manifest.map)
+        manifest.area != null -> installedArea(manifest.region, manifest.area)
+        else -> installed(manifest.region)
+    })
 
-    /** Como [pending], com o manifesto instalado já lido pelo chamador ([current], null = não instalado). */
+    /**
+     * Como [pending], com o manifesto instalado já lido pelo chamador ([current], null = não instalado). O que o
+     * usuário não pediu ([isOptedOut]: a camada satélite) não entra.
+     */
     fun pending(manifest: RegionManifest, current: RegionManifest?): List<PackageFile> {
         val dir = dirOf(manifest)
         return manifest.files.filter { f ->
+            if (isOptedOut(manifest, f)) return@filter false
             val have = current?.files?.firstOrNull { it.name == f.name }
             val local = File(dir, f.name)
             have == null || have.sha256 != f.sha256 || !local.exists() || local.length() != f.size
@@ -125,11 +177,26 @@ class RegionStore(private val root: File, private val activePref: Pref) {
      */
     fun install(manifest: RegionManifest, signature: String, staged: List<Pair<PackageFile, File>>) {
         val dir = dirOf(manifest).apply { mkdirs() }
+        val previous = readManifest(dir, null)
         for ((f, part) in staged) move(part, File(dir, f.name))
         commitManifest(dir, manifest.raw, signature)
+        dropStale(dir, manifest, previous, staged.mapTo(HashSet()) { it.first.name })
         cleanupDir(dir, manifest)
         File(dir, ".partial").deleteRecursively()
-        if (manifest.area == null && activeRegion == null) activeRegion = manifest.region
+        if (manifest.area == null && manifest.map == null && activeRegion == null) activeRegion = manifest.region
+    }
+
+    /**
+     * Arquivo do manifesto novo que não veio nesta instalação (opcional não pedido, ex.: satélite) e cujo conteúdo
+     * mudou desde a versão anterior: o que está no aparelho é de outra versão e não vale mais (seria só lixo).
+     */
+    private fun dropStale(dir: File, m: RegionManifest, previous: RegionManifest?, installedNow: Set<String>) {
+        for (f in m.files) {
+            if (f.name in installedNow) continue
+            val old = previous?.files?.firstOrNull { it.name == f.name }
+            val local = File(dir, f.name)
+            if (local.exists() && (old == null || old.sha256 != f.sha256 || local.length() != f.size)) local.delete()
+        }
     }
 
     /** Grava o manifesto do pacote base por último: só então a nova versão passa a valer. */
@@ -219,6 +286,18 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         return freed
     }
 
+    /** Como [cleanupPartials], para os parciais de um mapa da raiz. */
+    fun cleanupMapPartials(id: String, pending: Collection<PackageFile> = emptyList(), now: Long = System.currentTimeMillis()): Long {
+        val keep = pending.flatMapTo(HashSet()) { f -> listOfNotNull(partialName(f), f.transport?.let(::transportPartialName)) }
+        var freed = 0L
+        File(mapDir(id), ".partial").listFiles()?.forEach { f ->
+            if (now - f.lastModified() > if (f.name in keep) PARTIAL_MAX_AGE_MS else ORPHAN_MIN_AGE_MS) {
+                f.walkBottomUp().forEach { if (it.isFile) freed += it.length(); it.delete() }
+            }
+        }
+        return freed
+    }
+
     /** Remove a região inteira (base e áreas). */
     fun delete(uf: String) {
         dir(uf).deleteRecursively()
@@ -250,6 +329,8 @@ class RegionStore(private val root: File, private val activePref: Pref) {
         const val S_TMP = "manifest.json.sig.tmp"
         const val S_NEW = "manifest.json.sig.new"
         const val AREAS = "areas"
+        const val MAPS = "_mapas"
+        const val SATELLITE_WISH = "_satelite"
         const val PARTIAL_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         const val ORPHAN_MIN_AGE_MS = 2L * 24 * 60 * 60 * 1000
     }
