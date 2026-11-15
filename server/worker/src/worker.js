@@ -60,7 +60,7 @@ export default {
     try {
       return await route(request, env, ctx);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      if (e instanceof HttpError) return json({ error: e.message }, e.status, e.headers);
       console.error("sHub worker:", e?.stack || String(e));
       return json({ error: "Erro interno" }, 500);
     }

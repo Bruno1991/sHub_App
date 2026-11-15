@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import worker from "../src/worker.js";
 import * as catalog from "../src/catalog.js";
+import * as drive from "../src/drive.js";
 
 const { privateKey: saKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -40,15 +41,29 @@ const CONTENT = {
   manRO_12345678: MANIFEST, sigRO_12345678: "SIG-RO", appMan_12345678: '{"versionCode":20}', appSig_12345678: "SIG-APP",
   redeRO_1234567: "data", apkFile_1234567: "apk", redeRO_novo_123: "novo"
 };
-const stats = { lists: 0, reads: 0, ranges: [] };
+const stats = { lists: 0, reads: 0, ranges: [], tokens: 0 };
+// comportamento do Drive simulado em cada teste: tokens revogados, status forçado, página, travamento
+const drv = { revoked: new Set(), status: null, page: 0, hang: false };
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url));
-  if (u.hostname === "oauth2.googleapis.com") return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }));
+  if (u.hostname === "oauth2.googleapis.com") {
+    stats.tokens++;
+    return new Response(JSON.stringify({ access_token: `t${stats.tokens}`, expires_in: 3600 }));
+  }
+  if (drv.hang) {   // Drive que não responde: só o tempo limite do Worker encerra
+    return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+  }
+  const auth = (init.headers?.get?.("Authorization") || "").replace("Bearer ", "");
+  if (drv.revoked.has(auth)) return new Response("{}", { status: 401 });
+  if (drv.status) return new Response("{}", { status: drv.status });
   if (u.pathname.endsWith("/files")) {
     stats.lists++;
     const ids = [...(u.searchParams.get("q") || "").matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
-    const files = ids.flatMap((id) => (FILES[id] || []).map((f) => ({ ...f, parents: [id] })));
-    return new Response(JSON.stringify({ files }));
+    const all = ids.flatMap((id) => (FILES[id] || []).map((f) => ({ ...f, parents: [id] })));
+    if (!drv.page) return new Response(JSON.stringify({ files: all }));
+    const start = Number(u.searchParams.get("pageToken") || 0);
+    const next = start + drv.page < all.length ? String(start + drv.page) : undefined;
+    return new Response(JSON.stringify({ files: all.slice(start, start + drv.page), nextPageToken: next }));
   }
   const media = u.pathname.match(/files\/([^/]+)$/);
   if (media && u.searchParams.get("alt") === "media" && CONTENT[media[1]] !== undefined) {
@@ -69,8 +84,10 @@ const call = (path, init = {}, e = env()) => worker.fetch(new Request(`https://w
 
 test.beforeEach(() => {
   catalog._reset();
+  drive._resetToken();
   FILES = BASE_FILES();
-  Object.assign(stats, { lists: 0, reads: 0, ranges: [] });
+  Object.assign(stats, { lists: 0, reads: 0, ranges: [], tokens: 0 });
+  Object.assign(drv, { revoked: new Set(), status: null, page: 0, hang: false });
 });
 
 test("health não expõe nada", async () => {
@@ -434,3 +451,64 @@ test("transporte com nome diferente de <arquivo>.gz não ganha link", async () =
     CONTENT.manRO_12345678 = MANIFEST;
   }
 });
+
+// ---------- Drive: token, tempo limite, paginação e erros (P1 da avaliação de 15/11/2026) ----------
+
+test("401 do Drive (token revogado): pede outro token e tenta de novo uma vez", async () => {
+  await call("/catalog");                       // aquece: token t1 em cache
+  drv.revoked.add("t1");                        // chave da Service Account trocada: t1 deixa de valer
+  const r = await call("/download/redeRO_1234567");
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), "data");
+  assert.equal(stats.tokens, 2, "um token novo, não um por tentativa");
+  drv.revoked.add("t2");
+  drv.revoked.add("t3");
+  assert.equal((await call("/download/redeRO_1234567")).status, 502, "401 de novo: não fica em laço");
+});
+
+test("arquivo apagado do Drive volta 404 (o app relê o catálogo), não 502", async () => {
+  await call("/catalog");
+  drv.status = 404;
+  const r = await call("/download/redeRO_1234567");
+  assert.equal(r.status, 404);
+  assert.match((await r.json()).error, /não encontrado/);
+});
+
+test("cota ou limite de taxa do Drive: 503 com Retry-After", async () => {
+  await call("/catalog");
+  for (const status of [403, 429]) {
+    drv.status = status;
+    const r = await call("/download/redeRO_1234567");
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get("Retry-After"), "60");
+  }
+});
+
+test("Drive que não responde: 504 pelo tempo limite, sem prender a requisição", async () => {
+  await call("/catalog");
+  const saved = { ...drive.TIMEOUT_MS };
+  drive.TIMEOUT_MS.stream = 30;
+  try {
+    drv.hang = true;
+    const t0 = Date.now();
+    const r = await call("/download/redeRO_1234567");
+    assert.equal(r.status, 504);
+    assert.ok(Date.now() - t0 < 2000);
+  } finally {
+    Object.assign(drive.TIMEOUT_MS, saved);
+  }
+});
+
+test("listagem paginada: pasta com mais itens que uma página não sai truncada", async () => {
+  drv.page = 2;   // a raiz tem 5 itens: 3 páginas
+  const body = await (await call("/catalog")).json();
+  assert.equal(body.regions.length, 1);
+  assert.equal(body.app?.signature, "SIG-APP", "app_manifest está na última página");
+});
+
+test("isolate frio: pedidos simultâneos dividem um só pedido de token", async () => {
+  const rs = await Promise.all([call("/regions"), call("/app"), call("/regions/ro")]);
+  assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
+  assert.equal(stats.tokens, 1);
+});
+

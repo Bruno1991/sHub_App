@@ -9,9 +9,11 @@ export const BASE_HEADERS = {
 };
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  /** `headers`: cabeçalhos extras da resposta de erro (ex.: Retry-After). */
+  constructor(status, message, headers = {}) {
     super(message);
     this.status = status;
+    this.headers = headers;
   }
 }
 

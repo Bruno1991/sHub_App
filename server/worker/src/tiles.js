@@ -8,10 +8,9 @@
  *   GET /tiles/:slug                 Streaming PMTiles (suporta Range: bytes=...)
  *   GET /tiles/:slug.pmtiles
  */
-import { BASE_HEADERS, HttpError, json } from "./http.js";
-import { accessToken } from "./drive.js";
+import { BASE_HEADERS, json } from "./http.js";
+import { media } from "./drive.js";
 
-const API = "https://www.googleapis.com/drive/v3";
 
 export const MOSAICS = {
   "cacoal": {
@@ -223,18 +222,7 @@ export function catalogResponse(baseUrl) {
 
 /** Streaming de PMTiles com suporte total a HTTP Range Requests (RFC 7233). */
 export async function streamTile(env, request, mosaic) {
-  const headers = new Headers({ Authorization: `Bearer ${await accessToken(env)}` });
-  const range = request.headers.get("Range");
-  if (range) headers.set("Range", range);
-
-  const up = await fetch(`${API}/files/${encodeURIComponent(mosaic.driveId)}?alt=media&supportsAllDrives=true`, {
-    method: request.method === "HEAD" ? "HEAD" : "GET",
-    headers
-  });
-
-  if (!up.ok && up.status !== 206) {
-    throw new HttpError(up.status === 416 ? 416 : 502, "Falha no streaming do mosaico");
-  }
+  const up = await media(env, request, mosaic.driveId, "Falha no streaming do mosaico");
 
   const out = new Headers(BASE_HEADERS);
   out.set("Content-Type", "application/vnd.pmtiles");
