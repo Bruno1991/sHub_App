@@ -1,4 +1,4 @@
-// Testes do Worker v8 (Node >= 18): npm test
+// Testes do Worker v9 (Node >= 18): npm test
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -510,5 +510,30 @@ test("isolate frio: pedidos simultâneos dividem um só pedido de token", async 
   const rs = await Promise.all([call("/regions"), call("/app"), call("/regions/ro")]);
   assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
   assert.equal(stats.tokens, 1);
+});
+
+// ---------- v9: mapa padrão mundial na raiz ----------
+
+test("mapa mundial: manifesto assinado da raiz no /catalog; baixável só o que ele declara", async () => {
+  const MAP = JSON.stringify({ schema: 1, map: "mundi", name: "Mapa padrão (mundo)", version: "2026.11.15.1500",
+    files: [{ kind: "world_basemap", name: "mapa_mundi_osm.pmtiles", size: 4, sha256: "x" }] });
+  FILES.rootFolder_123456.push(
+    { id: "mapMan_1234567", name: "mapa_manifest.json", size: "10", mimeType: "application/json" },
+    { id: "mapSig_1234567", name: "mapa_manifest.json.sig", size: "10", mimeType: "text/plain" },
+    { id: "mapaPm_1234567", name: "mapa_mundi_osm.pmtiles", size: "4", mimeType: "application/octet-stream" },
+    { id: "mundoRaster_12", name: "mapa_mundi_osm.mbtiles", size: "9", mimeType: "application/octet-stream" });
+  Object.assign(CONTENT, { mapMan_1234567: MAP, mapSig_1234567: "SIG-MAP", mapaPm_1234567: "mapa", mundoRaster_12: "raster" });
+  const body = await (await call("/catalog")).json();
+  assert.equal(Buffer.from(body.map.manifest, "base64").toString(), MAP, "bytes exatos do manifesto");
+  assert.equal(body.map.signature, "SIG-MAP");
+  assert.deepEqual(body.map.links, { "mapa_mundi_osm.pmtiles": "/download/mapaPm_1234567" });
+  assert.equal(await (await call("/download/mapaPm_1234567")).text(), "mapa");
+  assert.equal((await call("/download/mundoRaster_12")).status, 404, "arquivo solto na raiz não é servido");
+});
+
+test("mapa mundial ausente: map null e o resto do catálogo igual", async () => {
+  const body = await (await call("/catalog")).json();
+  assert.equal(body.map, null);
+  assert.equal(body.regions.length, 1);
 });
 

@@ -3,6 +3,7 @@
  * em Base64) e a assinatura; o app verifica com a chave pública embutida e confere o SHA-256 de cada arquivo.
  *
  * Drive:  <raiz>/sHub_latest.apk, app_manifest.json(.sig)
+ *         <raiz>/mapa_mundi_osm.pmtiles, mapa_manifest.json(.sig)                      (mapa padrão mundial, v9)
  *         <raiz>/<uf>/manifest_<uf>.json(.sig) + arquivos listados no manifesto       (pacote base)
  *         <raiz>/<uf>/areas_<uf>.json  índice dos municípios (áreas: v7, app 2.4.0), gerado pelo pipeline a partir
  *                                      de <uf>/<município>/manifest_<uf>_<município>.json(.sig) + arquivos
@@ -79,7 +80,8 @@ async function readAreas(env, fileId) {
 }
 
 /**
- * Uma árvore de distribuição (raiz de produção ou pasta teste/) → { regions: {uf: {base|null, areas}}, app|null }.
+ * Uma árvore de distribuição (raiz de produção ou pasta teste/) → { regions: {uf: {base|null, areas}}, app|null,
+ * map|null }.
  * `base` null = UF sem manifesto nessa árvore (no teste, só os municípios podem estar lá).
  */
 async function readTree(env, top) {
@@ -121,7 +123,21 @@ async function readTree(env, top) {
     const [manifest, signature] = await Promise.all([readSmall(env, am.id).then(bytesToB64), text(as.id, 4096)]);
     app = { manifest, signature, id: apk.id, name: apk.name };
   }
-  return { regions: Object.fromEntries(regionEntries.filter(Boolean)), app };
+
+  // mapa padrão mundial (v9): manifesto assinado na raiz; baixável só o que ele declara
+  let map = null;
+  const mm = top.find((f) => !f.folder && f.name === "mapa_manifest.json");
+  const ms = top.find((f) => !f.folder && f.name === "mapa_manifest.json.sig");
+  if (mm && ms) {
+    const [bytes, signature] = await Promise.all([readSmall(env, mm.id), text(ms.id, 4096)]);
+    const wanted = declaredNames(bytes);
+    if (wanted) {
+      const links = {};
+      for (const f of top) if (!f.folder && wanted.has(f.name)) links[f.name] = f.id;
+      map = { manifest: bytesToB64(bytes), signature, links };
+    }
+  }
+  return { regions: Object.fromEntries(regionEntries.filter(Boolean)), app, map };
 }
 
 /** Lê o Drive e devolve o catálogo serializável { at, prod: árvore, teste: árvore|null }. */
@@ -151,7 +167,7 @@ function overlay(prod, teste) {
       areas: [...areas.values()].sort((x, y) => x.name.localeCompare(y.name, "pt-BR"))
     };
   }
-  return { regions, app: teste.app || prod.app };
+  return { regions, app: teste.app || prod.app, map: teste.map || prod.map };
 }
 
 /** Catálogo serializável → visões por canal (links /download/<id>) e IDs permitidos (união dos canais). */
@@ -176,7 +192,9 @@ function hydrate(raw) {
       app = { manifest: tree.app.manifest, signature: tree.app.signature, link: `/download/${tree.app.id}` };
       downloads.set(tree.app.id, tree.app.name);
     }
-    return { regions, app };
+    // catálogo guardado no KV antes do v9 não tem `map`
+    const map = tree.map ? { manifest: tree.map.manifest, signature: tree.map.signature, links: toLinks(tree.map.links) } : null;
+    return { regions, app, map };
   };
   const views = { prod: view(raw.prod), teste: view(overlay(raw.prod, raw.teste)) };
   // `at` é a idade real do conteúdo (vinda do KV), não a hora em que este isolate o leu
@@ -250,13 +268,14 @@ export async function app(env, opts) {
 
 /**
  * Tudo de uma vez (app 2.2.1+): regiões com manifesto assinado e links, e o app. Uma verificação = um pedido.
- * Desde o v7 cada região traz `areas` (municípios, app 2.4.0+; apps antigos ignoram o campo).
+ * Desde o v7 cada região traz `areas` (municípios, app 2.4.0+; apps antigos ignoram o campo); desde o v9, `map` (mapa
+ * padrão mundial: manifesto assinado + links; null se não publicado).
  * `etag` (v8) identifica o conteúdo, sem a data de geração: o app manda If-None-Match e recebe 304 se nada mudou.
  */
 export async function all(env, opts) {
   const c = await load(env, opts);
   const v = viewOf(c, opts);
-  const content = { regions: [...v.regions.values()].map(full), app: v.app };
+  const content = { regions: [...v.regions.values()].map(full), app: v.app, map: v.map };
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(content)));
   const etag = `"${[...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
   return { body: { ...content, generatedAt: c.at }, etag };

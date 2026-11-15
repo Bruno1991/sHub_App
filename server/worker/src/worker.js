@@ -1,8 +1,9 @@
 /**
- * sHub Sync Worker v8 — distribuição aberta (fase de testes, sem ativação de aparelho)
+ * sHub Sync Worker v9 — distribuição aberta (fase de testes, sem ativação de aparelho)
  *
  *   GET  /health                  status mínimo
- *   GET  /catalog                 tudo de uma vez: regiões (manifesto, links, municípios) e app   (app 2.2.1+)
+ *   GET  /catalog                 tudo de uma vez: regiões (manifesto, links, municípios), app e mapa padrão
+ *                                 mundial (`map`, v9)                                              (app 2.2.1+)
  *                                 ETag/If-None-Match → 304 (v8); ?canal=teste → canal de teste (docs/UPDATES.md)
  *   GET  /regions                 regiões publicadas (resumo)
  *   GET  /regions/<uf>            manifesto assinado + links de download + municípios (`areas`, app 2.4.0+)
