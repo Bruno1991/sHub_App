@@ -81,5 +81,5 @@ jobs:
           cache: pip
           cache-dependency-path: pipeline/requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m pyflakes shub_pipeline tests build_region.py build_area.py build_uf.py drive_layout.py ingest.py ../tools/shub.py
+      - run: python -m pyflakes shub_pipeline tests experimental build_region.py build_area.py build_uf.py build_mundi.py drive_layout.py ingest.py ../tools/shub.py
       - run: python -m pytest -q tests

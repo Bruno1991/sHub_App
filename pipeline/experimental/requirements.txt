@@ -1,0 +1,2 @@
+# Ferramentas experimentais (além de ../requirements.txt)
+urllib3==2.8.0
