@@ -25,22 +25,26 @@ BY_KIND: dict[str, tuple[str, ...]] = {
     "clients": ("distribuidora-clientes",),
     "municipalities": ("ibge-malhas",),
     "basemap": ("osm-protomaps",),
-    "world_basemap": ("osm-protomaps",),
     "addresses": ("ibge-censo-2022", "osm-protomaps"),
 }
 BY_ORIGIN = "satellite_detail"
-# satélite da UF (satelite_<uf>.pmtiles): a origem vem do que o próprio arquivo declara nos metadados
-# (satellite_origin); sem declaração reconhecível, sai sem linhagem — nada de palpite
-BY_METADATA = "satellite"
+# arquivos cuja fonte vem do que o próprio PMTiles declara nos metadados (declared_origin): o satélite da UF e o
+# mapa padrão mundial (pode ser o recorte do Protomaps ou um mapa pronto); sem declaração reconhecível, sai sem
+# linhagem — nada de palpite
+BY_METADATA_SATELLITE = "satellite_uf"
+BY_METADATA = {BY_METADATA_SATELLITE, "world_basemap"}
 # termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem)
 DECLARED_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
-                    ("google", "google"), ("esri", "esri"))
+                    ("google", "google"), ("esri", "esri"), ("protomaps", "protomaps"), ("openstreetmap", "osm"))
 
 
-def satellite_origin(metadata: dict) -> str | None:
-    """Origem declarada pelo PMTiles do satélite (attribution, description, name), ou None."""
+def declared_origin(metadata: dict) -> str | None:
+    """Origem declarada pelo PMTiles (attribution, description, name), ou None."""
     text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name")).lower()
     return next((origin for term, origin in DECLARED_ORIGINS if term in text), None)
+
+
+satellite_origin = declared_origin   # nome antigo (2.7.0, satélite da UF)
 
 
 @dataclass(frozen=True)
@@ -102,7 +106,7 @@ def load(path: Path = CONFIG) -> dict[str, Source]:
 def source_ids(registry: dict[str, Source], kind: str, name: str = "", origin: str | None = None) -> tuple[str, ...]:
     """Fontes de um arquivo entregue. Satélite por município: a fonte com a origem do nome padrão; satélite da UF: a
     da origem declarada nos metadados ([origin]); sem origem, nenhuma."""
-    if kind == BY_METADATA:
+    if kind in BY_METADATA:
         return tuple(sid for sid, s in registry.items() if origin and s.origin == origin)
     if kind == BY_ORIGIN:
         m = SATELLITE_NAME.match(name)

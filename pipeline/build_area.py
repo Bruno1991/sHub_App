@@ -126,9 +126,16 @@ def main() -> int:
     sk = manifest.load_signing_key()
     out_root = DATA_ROOT / "packages" / uf / "areas"
     built = []
+    failed = []
     for code in a.areas:
-        m = build_one(uf, code, names.get(code, code), geoms[code], DATA_ROOT / "sources" / uf / "areas", out_root,
-                      WORK / uf / f"enderecos_{uf}.sqlite", sk, registry)
+        try:
+            m = build_one(uf, code, names.get(code, code), geoms[code], DATA_ROOT / "sources" / uf / "areas", out_root,
+                          WORK / uf / f"enderecos_{uf}.sqlite", sk, registry)
+        except checks.PackageCheckError as e:
+            # um município com problema não derruba os outros: fica fora (nada dele é assinado) e o resto segue
+            print(f"   ERRO {names.get(code, code)}: {e}. Nada deste município foi assinado.", flush=True)
+            failed.append(code)
+            continue
         if m:
             built.append(m)
     if a.publish and built:
@@ -141,8 +148,9 @@ def main() -> int:
             entries[m["area"]] = publish.publish_area(d, uf, uf_folder, m, out_root / m["area"])
             publish.write_index(d, uf, uf_folder, sorted(entries.values(), key=lambda e: e["name"]))
         publish.write_readme(d, uf, uf_folder, sorted(entries.values(), key=lambda e: e["name"]))
-    print(f"[ok] {len(built)} município(s) · {time.time() - t0:.0f} s", flush=True)
-    return 0
+    print(f"[ok] {len(built)} município(s) · {time.time() - t0:.0f} s"
+          + (f" · {len(failed)} com erro: {' '.join(failed)}" if failed else ""), flush=True)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

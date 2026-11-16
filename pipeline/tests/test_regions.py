@@ -205,10 +205,10 @@ def test_atribuicao_so_das_fontes_presentes():
     def files(*kinds):
         return [(k, f"{k}_ro") for k in kinds]
     assert build_region.attribution(files("municipalities", "basemap")) == [osm, malhas]
-    full = build_region.attribution(files("network", "clients", "municipalities", "basemap", "satellite"),
-                                    origins={"satellite_ro": "sentinel2"})
+    full = build_region.attribution(files("network", "clients", "municipalities", "basemap", "satellite_uf"),
+                                    origins={"satellite_uf_ro": "sentinel2"})
     assert full == [osm, "Contém dados modificados Copernicus Sentinel", malhas], "mesma lista e ordem de antes do registro"
-    google = build_region.attribution(files("basemap", "satellite"), origins={"satellite_ro": "google"})
+    google = build_region.attribution(files("basemap", "satellite_uf"), origins={"satellite_uf_ro": "google"})
     assert google == [osm, "Imagens © Google"], "satélite da UF creditado pela origem declarada"
     assert build_region.attribution(files("basemap")) == [osm], "sem a malha, sem crédito do IBGE"
 
@@ -234,11 +234,11 @@ def test_opcional_sem_fonte_e_mantido_ate_ser_removido(tmp_path, capsys):
     sat.write_bytes(b"x")
     build_region.optional_db("network", src, "mt", rede, set(), builder=None)
     assert rede.exists() and "--remover network" in capsys.readouterr().out
-    build_region.remove("mt", out, ["network", "satellite"])
+    build_region.remove("mt", out, ["network", "satellite_uf"])
     assert not rede.exists() and not sat.exists()
     (src / "satelite_mt.pmtiles").write_bytes(b"novo")
-    assert build_region.copy_maps("mt", src, out, skip={"satellite"}) == [], "removido não volta pela fonte"
-    assert build_region.copy_maps("mt", src, out) == [("satellite", sat)]
+    assert build_region.copy_maps("mt", src, out, skip={"satellite_uf"}) == [], "removido não volta pela fonte"
+    assert build_region.copy_maps("mt", src, out) == [("satellite_uf", sat)]
 
 
 def test_ruas_so_dos_tiles_que_existem_e_tocam_a_zona(tmp_path):

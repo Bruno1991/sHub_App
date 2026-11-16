@@ -40,13 +40,13 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
-OPTIONAL = ("network", "clients", "satellite")   # sem fonte, o já gerado é mantido; --remover tira do pacote
+OPTIONAL = ("network", "clients", "satellite_uf")   # sem fonte, o já gerado é mantido; --remover tira do pacote
 
 
 def map_files(uf: str) -> list[tuple[str, str]]:
     """(kind, arquivo) dos mapas PMTiles do pacote base, na ordem do manifesto; cada um entra só se existir.
     O satélite de alta resolução é por município (build_area.py)."""
-    return [(k, layout.delivered_name(uf, k)) for k in ("basemap", "satellite")]
+    return [(k, layout.delivered_name(uf, k)) for k in ("basemap", "satellite_uf")]
 
 
 def copy_maps(uf: str, src: Path, out: Path, skip=()) -> list[tuple[str, Path]]:
@@ -70,8 +70,8 @@ def satellite_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
     """Origem que o satélite da UF declara nos metadados (Sentinel-2, Google, Esri, CBERS); sem declaração, aviso."""
     out = {}
     for kind, p in files:
-        if kind == "satellite":
-            out[p.name] = provenance.satellite_origin(checks.pmtiles_metadata(p))
+        if kind == provenance.BY_METADATA_SATELLITE:
+            out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p))
             if out[p.name] is None:
                 print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
                       "sai sem linhagem nem crédito", flush=True)
@@ -138,7 +138,7 @@ def main() -> int:
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--canal", choices=["prod", "teste"], default="prod",
                     help="teste publica em energisa-data/teste/ (canal de teste, docs/UPDATES.md §3)")
-    ap.add_argument("--skip", nargs="*", default=[], help="network clients satellite municipalities addresses")
+    ap.add_argument("--skip", nargs="*", default=[], help="network clients satellite_uf municipalities addresses")
     ap.add_argument("--remover", nargs="*", default=[], choices=OPTIONAL,
                     help="tira do pacote (apaga o já gerado); os celulares apagam o deles na próxima atualização")
     ap.add_argument("--refazer-padrao", action="store_true",
@@ -207,14 +207,20 @@ def main() -> int:
         "center": fit_camera(cover.bounds),
         "attribution": attribution([(k, p.name) for k, p in files], registry, origins),
     }
-    sk = manifest.load_signing_key()
-    m = manifest.build(info, files, manifest.next_version(manifest.previous_version(out / f"manifest_{uf}.json")))
+    man_path = out / f"manifest_{uf}.json"
+    previous = json.loads(man_path.read_bytes()) if man_path.exists() else None
+    m = manifest.build(info, files, manifest.next_version(previous.get("version") if previous else None))
     provenance.annotate(m, registry, origins)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
     m = manifest.validate(m)
-    body, sig = manifest.sign(m, sk)
-    manifest.check_signature(body, sig, sk)
-    (out / f"manifest_{uf}.json").write_bytes(body)
-    (out / f"manifest_{uf}.json.sig").write_text(sig)
+    if manifest.same_content(previous, m) and man_path.with_name(man_path.name + ".sig").exists():
+        m = previous   # nada mudou além da versão e da data: os celulares não veem "atualização" à toa
+        print(f"   manifesto mantido (versão {m['version']})", flush=True)
+    else:
+        sk = manifest.load_signing_key()
+        body, sig = manifest.sign(m, sk)
+        manifest.check_signature(body, sig, sk)
+        man_path.write_bytes(body)
+        man_path.with_name(man_path.name + ".sig").write_text(sig)
     print(json.dumps({k: m[k] for k in ("region", "version")}), f"{len(m['files'])} arquivos", flush=True)
     for f in m["files"]:
         print(f"   {f['kind']:15s} {f['name']:26s} {f['size'] / 1e6:9.1f} MB  {f['sha256'][:12]}", flush=True)

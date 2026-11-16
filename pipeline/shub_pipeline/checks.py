@@ -81,7 +81,7 @@ TILE_TYPES = {0: "desconhecido", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "a
 EXPECTED_TYPES: dict[str, set[int]] = {
     "basemap": VECTOR,
     "world_basemap": VECTOR | RASTER,
-    "satellite": RASTER,
+    "satellite_uf": RASTER,
     "satellite_detail": RASTER,
 }
 

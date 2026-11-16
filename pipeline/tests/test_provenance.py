@@ -67,7 +67,7 @@ def test_registro_do_projeto_reproduz_os_creditos_de_hoje():
 
 def test_todo_tipo_entregue_tem_linhagem():
     kinds = set(layout.DELIVERED) | set(layout.AREA_DELIVERED) | set(layout.ROOT_DELIVERED)
-    assert kinds == set(provenance.BY_KIND) | {provenance.BY_ORIGIN, provenance.BY_METADATA}
+    assert kinds == set(provenance.BY_KIND) | {provenance.BY_ORIGIN} | provenance.BY_METADATA
     with pytest.raises(ValueError, match="sem linhagem"):
         provenance.source_ids(provenance.parse(MIN), "futuro", "futuro_ro.sqlite")
 
@@ -80,10 +80,10 @@ def test_linhagem_do_pacote_base():
     m = _files(*((k, layout.delivered_name("ro", k)) for k in layout.BASE_KINDS))
     # satélite da UF: a origem vem dos metadados do arquivo (aqui, a declarada "sat")
     assert provenance.annotate(m, provenance.parse(MIN), {"satelite_ro.pmtiles": "sat"}) == []
-    want = {k: list(provenance.BY_KIND[k]) for k in layout.BASE_KINDS if k != "satellite"} | {"satellite": ["sat"]}
+    want = {k: list(provenance.BY_KIND[k]) for k in layout.BASE_KINDS if k != "satellite_uf"} | {"satellite_uf": ["sat"]}
     assert {f["kind"]: f["sources"] for f in m["files"]} == want
     # sem origem declarada: sem linhagem (nada de palpite) e o build avisa
-    m = _files(("satellite", "satelite_ro.pmtiles"))
+    m = _files(("satellite_uf", "satelite_ro.pmtiles"))
     assert provenance.annotate(m, provenance.parse(MIN)) == ["satelite_ro.pmtiles"] and m["files"][0]["sources"] == []
     assert set(m) == {"files"}, "o registro fica no config; o manifesto leva só os ids"
 
@@ -94,6 +94,8 @@ def test_linhagem_do_pacote_base():
     ({"attribution": "Google Maps Satélite / sHub Operação de Campo"}, "google"),
     ({"description": "Esri World Imagery"}, "esri"),
     ({"attribution": "Imagem CBERS-4A © INPE (CC BY 4.0)"}, "cbers4a"),
+    ({"attribution": "OpenStreetMap Contributors"}, "osm"),
+    ({"attribution": "© OpenStreetMap (ODbL) · Protomaps"}, "protomaps"),
     ({"name": "mosaico"}, None),
     ({}, None),
 ])

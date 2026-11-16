@@ -23,6 +23,15 @@ provedor   = "OpenStreetMap · Protomaps"
 atribuicao = "© OpenStreetMap (ODbL) · Protomaps"
 licenca    = "ODbL 1.0"
 conferida  = false
+origem     = "protomaps"
+
+[fonte.osm-raster]
+nome       = "OpenStreetMap (mapa raster pronto, camada Padrão mundial)"
+provedor   = "OpenStreetMap"
+atribuicao = "© OpenStreetMap contributors"
+licenca    = "ODbL 1.0 (dados)"
+conferida  = false  # mapa raster entregue pelo operador; origem dos tiles não revisada
+origem     = "osm"
 
 [fonte.copernicus-sentinel2]
 nome       = "Mosaico Sentinel-2 L2A (TCI 10 m) da região"

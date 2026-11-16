@@ -199,6 +199,13 @@ def download(pending: Iterable[Tile], fetch: Fetch, out: Mbtiles, workers: int, 
     return todo
 
 
+def is_image(data: bytes | None) -> bool:
+    """JPEG, PNG ou WebP pelos bytes iniciais (um 200 com HTML de bloqueio não vira tile)."""
+    if not data:
+        return False
+    return data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+
+
 def http_fetcher(url_of: Callable[[Tile, int], str], headers: dict[str, str], workers: int, attempts: int = 4,
                  timeout_s: float = 15.0) -> Fetch:
     """GET com conexões reaproveitadas, pausa crescente em 429/5xx e poucas tentativas por tile (o resto é das rodadas)."""
@@ -210,8 +217,10 @@ def http_fetcher(url_of: Callable[[Tile, int], str], headers: dict[str, str], wo
         for attempt in range(attempts):
             try:
                 r = pool.request("GET", url_of(t, attempt), headers=headers, timeout=timeout_s)
-                if r.status == 200 and r.data:
+                if r.status == 200 and is_image(r.data):
                     return r.data
+                if r.status == 200:
+                    return None   # página HTML ou bloqueio respondido com 200: nunca grava (fica para a rodada seguinte)
                 if r.status in (403, 404):
                     return None   # não vai mudar repetindo agora: fica para a próxima rodada
                 if r.status == 429 or r.status >= 500:

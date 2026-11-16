@@ -41,3 +41,5 @@ __pycache__/
 .DS_Store
 Thumbs.db
 server/worker/dist/
+# binários de ferramentas (ex.: go-pmtiles fica em .data/bin, fora do git)
+*.exe

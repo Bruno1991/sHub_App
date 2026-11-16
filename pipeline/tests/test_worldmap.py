@@ -58,7 +58,7 @@ def test_juncao_recusa_faixas_sobrepostas_ou_de_tipos_diferentes(tmp_path):
     with pytest.raises(ValueError, match="sobrepostas"):
         worldmap.merge([a, b], tmp_path / "x.pmtiles", {})
     c = write_pmtiles(tmp_path / "c.pmtiles", "png", zooms=(4, 5))
-    with pytest.raises(ValueError, match="tipos de tile"):
+    with pytest.raises(ValueError, match="tipos ou compressões de tile"):
         worldmap.merge([a, c], tmp_path / "y.pmtiles", {})
     assert not (tmp_path / "x.pmtiles").exists() and not (tmp_path / "y.pmtiles").exists()
 
@@ -66,10 +66,12 @@ def test_juncao_recusa_faixas_sobrepostas_ou_de_tipos_diferentes(tmp_path):
 def test_manifesto_do_mapa_mundial_assinado_e_com_linhagem(tmp_path):
     out = write_pmtiles(tmp_path / worldmap.NAME, "mvt", bounds=(-180, -85, 180, 85), zooms=(0, 15))
     reg = provenance.load()
+    origins = {out.name: provenance.declared_origin({"attribution": basemap.ATTRIBUTION})}
+    assert origins[out.name] == "protomaps"
     m = manifest.build_world({"name": "Mapa padrão (mundo)", "bounds": list(worldmap.WORLD_BOUNDS), "center": [-63, -10.8, 3],
-                              "attribution": provenance.attribution(reg, [(worldmap.KIND, out.name)])},
+                              "attribution": provenance.attribution(reg, [(worldmap.KIND, out.name)], origins)},
                              [(worldmap.KIND, out)], "2026.11.15.1200")
-    assert provenance.annotate(m, reg) == []
+    assert provenance.annotate(m, reg, origins) == []
     assert m["map"] == "mundi" and "region" not in m
     assert m["files"][0] | {"sources": ["osm-protomaps"]} == m["files"][0]
     assert m["attribution"] == [basemap.ATTRIBUTION]
@@ -77,3 +79,40 @@ def test_manifesto_do_mapa_mundial_assinado_e_com_linhagem(tmp_path):
     sk = manifest.load_or_create_key(tmp_path / "k.pem")
     body, sig = manifest.sign(m, sk)
     assert manifest.verify(body, sig, manifest.public_key_b64(sk))
+
+
+def test_mapa_entregue_raster_e_conferido_antes_de_entrar_e_mantido_depois(tmp_path, monkeypatch):
+    """--de: confere antes de trocar o atual; sem --de, um mapa entregue não é recortado por cima (só --refazer)."""
+    import build_mundi
+    from shub_pipeline import regions
+
+    out = tmp_path / worldmap.NAME
+    bom = write_pmtiles(tmp_path / "padrao_mundi.pmtiles", "png", bounds=(-180, -85, 180, 85), zooms=(0, 13),
+                        metadata={"attribution": "OpenStreetMap Contributors"})
+    build_mundi.take_delivered(bom, out)
+    assert out.read_bytes() == bom.read_bytes() and not (tmp_path / (worldmap.NAME + ".partial")).exists()
+    assert build_mundi.is_delivered(out), "sem a marca de cobertura do recorte"
+    assert provenance.declared_origin(checks.pmtiles_metadata(out)) == "osm"
+    reg = provenance.load()
+    assert provenance.attribution(reg, [(worldmap.KIND, out.name)], {out.name: "osm"}) == ["© OpenStreetMap contributors"]
+    # mapa entregue quebrado: recusado e o atual fica
+    ruim = tmp_path / "ruim.pmtiles"
+    ruim.write_bytes(bom.read_bytes()[:-200])
+    with pytest.raises(SystemExit, match="não foi trocado"):
+        build_mundi.take_delivered(ruim, out)
+    assert out.read_bytes() == bom.read_bytes()
+    # o rótulo da cobertura sai do regioes.toml, sem rede
+    monkeypatch.setattr(regions, "load", lambda: {"ro": type("R", (), {"coverage_key": "uf"})()})
+    assert build_mundi.regions_label() == "ro:uf"
+
+
+def test_juncao_que_falha_solta_os_arquivos(tmp_path):
+    """Sem mmap: no Windows a falha não deixa os recortes presos (o build consegue apagá-los)."""
+    a = write_pmtiles(tmp_path / "a.pmtiles", "mvt", zooms=(0, 3))
+    b = write_pmtiles(tmp_path / "b.pmtiles", "mvt", zooms=(2, 5))
+    with pytest.raises(ValueError):
+        worldmap.merge([a, b], tmp_path / "x.pmtiles", {})
+    a.unlink()
+    b.unlink()
+    assert not list(tmp_path.iterdir())
+

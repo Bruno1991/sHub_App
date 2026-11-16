@@ -35,12 +35,14 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "clients": ("clientes_{uf}.sqlite", "Unidades consumidoras (UC, medidor, cliente, coordenada) com busca; usado na pesquisa do sGis."),
     "municipalities": ("municipios_{uf}.sqlite", "Malha de municípios do IBGE; dá o \"Cidade-UF\" do carimbo do sFoto sem internet."),
     "basemap": ("padrao_{uf}.pmtiles", "Mapa padrão vetorial (ruas, bairros, nomes); também fornece os nomes das ruas sobre o satélite."),
-    "satellite": ("satelite_{uf}.pmtiles", "Satélite da região inteira (fundo do modo Satélite)."),
+    # tipo satellite_uf desde o 2.7.0: camada OPCIONAL no app (só quem pede baixa); apps < 2.7.0 ignoram o tipo e
+    # nunca baixam os GB do satélite sozinhos (até o 2.6 o tipo era "satellite", baixado com o pacote)
+    "satellite_uf": ("satelite_{uf}.pmtiles", "Camada satélite da UF (opcional no app: só quem pede baixa; mesclada com o mapa padrão)."),
     # legados (até o pacote 2026.11.12): desde o 2.4.0 vêm por município (AREA_DELIVERED)
     "satellite_detail": ("detalhe_{uf}.pmtiles", "Satélite de alta resolução de parte da região, desenhado por cima do satélite da região."),
     "addresses": ("enderecos_{uf}.sqlite", "Endereço offline do carimbo do sFoto: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
 }
-BASE_KINDS = ("network", "clients", "municipalities", "basemap", "satellite")
+BASE_KINDS = ("network", "clients", "municipalities", "basemap", "satellite_uf")
 
 # arquivos da raiz (energisa-data/) entregues a todas as regiões: kind → (nome, responsabilidade)
 ROOT_DELIVERED: dict[str, tuple[str, str]] = {

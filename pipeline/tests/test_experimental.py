@@ -66,3 +66,13 @@ def test_recorte_de_zoom(tmp_path):
     assert not (tmp_path / "b.mbtiles.partial").exists()
     with pytest.raises(SystemExit):
         mbtiles_zoom.cut(tmp_path / "a.mbtiles", tmp_path / "a.mbtiles", 3)
+
+
+def test_so_imagem_vira_tile():
+    assert tiles.is_image(b"\xff\xd8\xff\xe0" + bytes(20))
+    assert tiles.is_image(b"\x89PNG\r\n\x1a\n" + bytes(20))
+    assert tiles.is_image(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+    assert not tiles.is_image(b"<html>bloqueado</html>")
+    assert not tiles.is_image(b"")
+    assert not tiles.is_image(None)
+

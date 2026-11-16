@@ -57,28 +57,33 @@ def bands(regions_geom) -> list[Band]:
                                region=basemap.region_geojson(regions_geom))]
 
 
+def _file_source(f):
+    """get_bytes do pmtiles lendo pelo arquivo (sem mmap: no Windows um mmap preso num erro impede apagar o arquivo)."""
+    def get_bytes(offset: int, length: int) -> bytes:
+        f.seek(offset)
+        return f.read(length)
+    return get_bytes
+
+
 def merge(parts: list[Path], out: Path, metadata: dict) -> dict:
-    """Junta recortes de zooms disjuntos num PMTiles só (gravação em .partial e troca no fim). Devolve o cabeçalho."""
-    from pmtiles.reader import MmapSource, Reader, all_tiles
+    """Junta recortes de zooms disjuntos num PMTiles só (gravação em .partial e troca no fim). Devolve o cabeçalho.
+    Faixas sobrepostas, fora de ordem ou de tipo/compressão de tile diferentes são recusadas (ValueError)."""
+    from pmtiles.reader import Reader, all_tiles
     from pmtiles.tile import zxy_to_tileid
     from pmtiles.writer import write
 
-    readers = []
+    tmp = out.with_name(out.name + ".partial")
     files = [open(p, "rb") for p in parts]
     try:
-        for f in files:
-            r = Reader(MmapSource(f))
-            readers.append((r.header()["min_zoom"], r))
-        readers.sort(key=lambda t: t[0])
-        first = readers[0][1].header()
-        types = {r.header()["tile_type"] for _, r in readers}
-        if len(types) != 1:
-            raise ValueError(f"recortes com tipos de tile diferentes: {types}")
-        tmp = out.with_name(out.name + ".partial")
+        readers = sorted(((Reader(_file_source(f)), f) for f in files), key=lambda t: t[0].header()["min_zoom"])
+        first = readers[0][0].header()
+        kinds = {(r.header()["tile_type"], r.header()["tile_compression"]) for r, _ in readers}
+        if len(kinds) != 1:
+            raise ValueError(f"recortes com tipos ou compressões de tile diferentes: {kinds}")
         last_id = -1
         with write(str(tmp)) as w:
-            for _, r in readers:
-                for (z, x, y), data in all_tiles(r.get_bytes):
+            for r, f in readers:
+                for (z, x, y), data in all_tiles(_file_source(f)):
                     tid = zxy_to_tileid(z, x, y)
                     if tid <= last_id:
                         raise ValueError(f"faixas sobrepostas ou fora de ordem no tile z{z}/{x}/{y}")
@@ -91,11 +96,14 @@ def merge(parts: list[Path], out: Path, metadata: dict) -> dict:
                 "center_zoom": 0, "center_lon_e7": 0, "center_lat_e7": 0,
             }
             w.finalize(header, metadata)
+        tmp.replace(out)
+        return header
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     finally:
         for f in files:
             f.close()
-    tmp.replace(out)
-    return header
 
 
 def build(out: Path, regions_geom, label: str, build_info: dict | None = None, run=subprocess.run, log=print) -> dict:

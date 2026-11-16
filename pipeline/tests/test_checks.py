@@ -95,7 +95,7 @@ def test_pmtiles_valido_por_camada(tmp_path, pmtiles):
 
 def test_pmtiles_de_tipo_errado_e_recusado(tmp_path, pmtiles):
     with pytest.raises(PackageCheckError, match="precisa de"):
-        checks.check_pmtiles(pmtiles(tmp_path / "v.pmtiles", "mvt"), "satellite")
+        checks.check_pmtiles(pmtiles(tmp_path / "v.pmtiles", "mvt"), "satellite_uf")
     with pytest.raises(PackageCheckError, match="precisa de mvt"):
         checks.check_pmtiles(pmtiles(tmp_path / "r.pmtiles", "png"), "basemap")
 
