@@ -103,12 +103,16 @@ def published_areas(d: Drive, uf: str, uf_folder: str) -> list[dict]:
 
 
 def publish_region(d: Drive, uf: str, out: Path, files: list[Path], log: Log = _print, root: str = ROOT_FOLDER_ID) -> str:
-    """Pacote base: arquivos (crus e comprimidos), manifesto por último e README. Devolve o ID da pasta da UF."""
+    """Pacote da UF em <uf>/fontes/ (2.8.0, decisão do operador em 16/11/2026: tudo da UF fica em fontes/; o Worker
+    lê o manifesto de lá): arquivos (crus e comprimidos), manifesto por último e README em <uf>/. Devolve o ID da
+    pasta da UF."""
     folder = d.folder(uf, parent=root, create=True)
-    publish_files(d, folder, files, log)
-    publish_manifest(d, folder, out, f"manifest_{uf}.json")
-    log(f"   ↑ manifest_{uf}.json(.sig)")
-    write_readme(d, uf, folder, published_areas(d, uf, folder), log=log)
+    pkg = d.folder(layout.FONTES, parent=folder, create=True)
+    publish_files(d, pkg, files, log)
+    publish_manifest(d, pkg, out, f"manifest_{uf}.json")
+    log(f"   ↑ {uf}/{layout.FONTES}/manifest_{uf}.json(.sig)")
+    base = json.loads((out / f"manifest_{uf}.json").read_bytes())
+    write_readme(d, uf, folder, published_areas(d, uf, folder), base=base, log=log)
     return folder
 
 

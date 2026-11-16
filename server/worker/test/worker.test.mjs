@@ -134,6 +134,28 @@ test("catálogo lido em 2 listagens (raiz + todas as regiões numa consulta)", a
   assert.equal(stats.reads, 4, "manifesto + assinatura da região e do app");
 });
 
+test("pacote da UF em <uf>/fontes/ (2.8.0) vence o de <uf>/ e custa uma listagem a mais", async () => {
+  FILES.folderRO_123456.push({ id: "fontesRO_12345", name: "fontes", mimeType: "application/vnd.google-apps.folder" });
+  FILES.fontesRO_12345 = [
+    { id: "manRO_fontes_1", name: "manifest_ro.json", size: "10", mimeType: "application/json" },
+    { id: "sigRO_fontes_1", name: "manifest_ro.json.sig", size: "10", mimeType: "text/plain" },
+    { id: "redeRO_fontes1", name: "rede_ro.sqlite", size: "4", mimeType: "application/octet-stream" },
+    { id: "brutoRO_gpkg_1", name: "rede_ro.gpkg", size: "9", mimeType: "application/octet-stream" }
+  ];
+  Object.assign(CONTENT, { manRO_fontes_1: MANIFEST, sigRO_fontes_1: "SIG-FONTES", redeRO_fontes1: "data", brutoRO_gpkg_1: "gpkg" });
+  try {
+    const c = await (await call("/catalog")).json();
+    assert.equal(c.regions[0].signature, "SIG-FONTES");
+    assert.deepEqual(c.regions[0].links, { "rede_ro.sqlite": "/download/redeRO_fontes1" }, "arquivo bruto fora do manifesto não aparece");
+    assert.equal(stats.lists, 3, "raiz + pastas das UFs + todas as fontes/ numa consulta");
+    assert.equal((await call("/download/redeRO_fontes1")).status, 200);
+    assert.equal((await call("/download/brutoRO_gpkg_1")).status, 404);
+    assert.equal((await call("/download/redeRO_1234567")).status, 404, "o pacote antigo de <uf>/ deixa de ser servido");
+  } finally {
+    for (const k of ["manRO_fontes_1", "sigRO_fontes_1", "redeRO_fontes1", "brutoRO_gpkg_1"]) delete CONTENT[k];
+  }
+});
+
 test("/catalog entrega regiões completas e app num pedido só", async () => {
   const c = await (await call("/catalog")).json();
   assert.equal(c.regions.length, 1);

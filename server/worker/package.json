@@ -1,6 +1,6 @@
 {
   "name": "shub-sync-worker",
-  "version": "9.0.0",
+  "version": "9.1.0",
   "private": true,
   "type": "module",
   "description": "sHub: distribuição de pacotes offline e do APK (Drive privado → app), sem ativação na fase de testes",

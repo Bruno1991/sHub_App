@@ -98,17 +98,30 @@ async function readTree(env, top) {
   return { regions, app, map };
 }
 
-/** Pastas de região (<uf>/): pacote base e índice de municípios de cada uma. */
+/**
+ * Pastas de região (<uf>/): pacote base e índice de municípios de cada uma. Desde o app 2.8.0 o pacote da UF fica em
+ * <uf>/fontes/ (manifesto e arquivos); sem manifesto lá, vale o de <uf>/ (organização até o 2.7.0). A subpasta
+ * fontes/ custa uma listagem a mais, numa consulta só para todas as UFs, e só quando existe.
+ */
 async function readRegions(env, top) {
   const folders = top.filter((f) => f.folder && /^[a-z]{2}$/.test(f.name));
   const byParent = await listChildren(env, folders.map((f) => f.id));
+  const fontesOf = new Map();
+  for (const folder of folders) {
+    const sub = (byParent.get(folder.id) || []).find((f) => f.folder && f.name === "fontes");
+    if (sub) fontesOf.set(folder.id, sub.id);
+  }
+  const byFontes = fontesOf.size ? await listChildren(env, [...fontesOf.values()]) : new Map();
   const text = (id, max) => readText(env, id, max);
 
   const regionEntries = await Promise.all(folders.map(async (folder) => {
-    const files = byParent.get(folder.id) || [];
+    const own = byParent.get(folder.id) || [];
+    const inFontes = byFontes.get(fontesOf.get(folder.id)) || [];
+    const has = (list) => list.some((f) => !f.folder && f.name === `manifest_${folder.name}.json`);
+    const files = has(inFontes) ? inFontes : own;   // o pacote vem inteiro de uma pasta só
     const man = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json`);
     const sig = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json.sig`);
-    const idx = files.find((f) => !f.folder && f.name === `areas_${folder.name}.json`);
+    const idx = own.find((f) => !f.folder && f.name === `areas_${folder.name}.json`);
     if (!(man && sig) && !idx) return null;
     const [manifestBytes, signature, areas] = await Promise.all([
       man && sig ? readSmall(env, man.id) : null, man && sig ? text(sig.id, 4096) : null,

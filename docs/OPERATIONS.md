@@ -64,17 +64,15 @@ energisa-data/
   sHub_latest.apk, app_manifest.json(.sig)
   <uf>/                             sigla minúscula
     README.md                       pacote base, lista de municípios, versões (gerado a cada --publish)
-    manifest_<uf>.json(.sig)        pacote da UF: rede_/clientes_/enderecos_<uf>.sqlite,
+    fontes/                         TUDO da UF (decisão de 16/11/2026; Worker 9.1 lê daqui, senão de <uf>/):
+      manifest_<uf>.json(.sig)      pacote da UF: rede_/clientes_/enderecos_<uf>.sqlite(.gz),
                                     padrao_/satelite_<uf>.pmtiles (sem municipios_ desde o 2.8.0)
-    fontes/                         espelho de .data/sources/<uf>/ (entradas do pipeline), nunca entregue
+      rede_<uf>.gpkg, clientes_<uf>.json, ...   entradas brutas (opcional): fora do manifesto, nunca entregues
     <município>/                    (legado, fora da organização nova) um pacote por município (slug: sem acento, minúsculo, com "-"; ex.: porto-velho)
       README.md                     o que há no pacote do município (gerado pelo build_area.py)
       manifest_<uf>_<município>.json(.sig)
       satelite-cbers4a_<uf>_<município>_z12-16.pmtiles   satélite de alta resolução (sMosaic, CBERS-4A 2 m)
       enderecos_<uf>_<município>.sqlite                  endereço offline do sFoto (recorte do banco da UF)
-    fontes/                         entrada do pipeline; o Worker NUNCA entrega nada daqui
-      README.md
-      rede_<uf>.gpkg  clientes_<uf>.json  satelite-<origem>_<uf>_<recorte>_z<min>-<max>.mbtiles
 ```
 
 Nomes: campos separados por `_`, palavras dentro de um campo por `-`, minúsculo e sem acento. Só o que o manifesto

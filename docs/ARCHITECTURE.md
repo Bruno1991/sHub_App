@@ -45,8 +45,9 @@ existir (compatível com o 2.7.0), mas o pipeline não gera mais. Saiu do pacote
 `worldmap.py` apagados), copia o `padrao_<uf>`/`satelite_<uf>` das fontes e gera o banco de endereços direto no pacote
 (sem ruas do OSM: tabela `via` vazia, a rua vem do ponto do CNEFE mais próximo; `municipio`/`cd_mun` na tabela `area`,
 meta `enderecos_schema=2`). A malha do IBGE só serve de geometria de cobertura/corte: nunca é entregue nem creditada.
-`<uf>/fontes/` espelha `.data/sources/<uf>/` e nunca é entregue; `.data/packages/<uf>/` espelha `<uf>/` (entregáveis em
-`<uf>/` porque o Worker e os apps instalados leem de lá).
+Desde 16/11/2026 (decisão do operador) o pacote da UF é publicado em `<uf>/fontes/` (`.data/packages/<uf>/` no PC); o
+Worker 9.1 lê o manifesto de lá (sem ele, de `<uf>/`, como até o 2.7.0) e só entrega o que o manifesto declara, então
+entradas brutas guardadas na mesma pasta nunca chegam ao celular.
 
 ### Pacotes por município (2.4.0)
 

@@ -67,7 +67,8 @@ Distribuição no Drive (`energisa-data/`, padrão em `pipeline/shub_pipeline/la
 - raiz: só `sHub_latest.apk` + `app_manifest.json(.sig)`. (16/11/2026: um pacote da raiz com mapa e endereços foi feito
   e descartado no mesmo dia: tudo por UF. O app ainda lê um `mapa_manifest.json` da raiz se existir, compatível com o
   2.7.0, mas o pipeline não gera mais);
-- `<uf>/` (entregável, `manifest_<uf>.json(.sig)`): `rede_<uf>.sqlite`, `clientes_<uf>.sqlite`,
+- `<uf>/fontes/` (decisão do operador em 16/11/2026: tudo da UF fica em `fontes/`; Worker 9.1 lê o manifesto de lá e,
+  sem ele, de `<uf>/`, como até o 2.7.0): `manifest_<uf>.json(.sig)` + `rede_<uf>.sqlite`, `clientes_<uf>.sqlite`,
   `enderecos_<uf>.sqlite` (CNEFE 2022 do IBGE com bairro, urbano/rural e município por setor censitário; gerado direto
   no pacote pelo `build_region.py`), `padrao_<uf>.pmtiles` (mapa do Google, camada "mapa", raster WebP z0-16, polígono
   da UF + 10 km com recorte no pixel; tipo `basemap_uf`, que os apps < 2.8.0 ignoram — antes era OSM vetorial, tipo
@@ -75,9 +76,9 @@ Distribuição no Drive (`energisa-data/`, padrão em `pipeline/shub_pipeline/la
   recorte no pixel com alfa; tipo `satellite_uf`, opcional no app). Os dois PMTiles saem do `s_Mosaic_Sat`
   (`tools/google_tiles.py`) e são copiados para `.data/sources/<uf>/`. Saiu do pacote o `municipios_<uf>.sqlite`
   (malha do IBGE; o município vem do banco de endereços);
-- `<uf>/fontes/` = espelho de `.data/sources/<uf>/` (entradas: `rede_<uf>.gpkg`, `clientes_<uf>.json`, MBTiles de satélite
-  original, CNEFE/setores), nunca entregue; `.data/packages/<uf>/` = espelho de `<uf>/`. Regra adotada: entregáveis ficam
-  em `<uf>/` porque o Worker e os apps instalados leem de lá;
+- o Worker só entrega o que o manifesto assinado declara: entradas brutas guardadas em `<uf>/fontes/` (ex.:
+  `rede_<uf>.gpkg`, `clientes_<uf>.json`, MBTiles original) nunca chegam ao celular. No PC: `.data/sources/<uf>/` =
+  entradas, `.data/packages/<uf>/` = o pacote publicado em `<uf>/fontes/`; `<uf>/` guarda só o README (e o legado);
 - legado (suportado pelo código, fora da organização nova): `<uf>/areas_<uf>.json` e `<uf>/<município>/` (satélite de
   alta resolução e endereços do município); `teste/` = canal de teste.
 
