@@ -4,20 +4,21 @@
   .venv\\Scripts\\python.exe build_region.py --uf RO --publish   # gera e envia ao Drive
 
 Fontes esperadas em ../.data/sources/<uf>/ (padrão de nomes em shub_pipeline/layout.py): rede_<uf>.gpkg,
-clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos) e satelite_<uf>.pmtiles (recortado pelo polígono da
-UF: ingest.py --modo estado). Rede, clientes e satélite são opcionais: sem fonte, o já gerado é mantido (as fontes
-podem não estar neste PC, e publicar sem o arquivo o apagaria dos celulares); --remover tira do pacote de propósito.
-Desde o 2.8.0 o pacote da UF não leva mapa do OpenStreetMap (padrao_<uf>) nem a malha de municípios do IBGE
-(municipios_<uf>): o mapa padrão e o banco de endereços (com o município) ficam na raiz (build_raiz.py). A malha do
-IBGE continua só como geometria da cobertura (limites e conferência), nunca entregue.
+clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles e satelite_<uf>.pmtiles (os dois
+do Google, z0-16, polígono da UF + 10 km, gerados no s_Mosaic_Sat: tools/google_tiles.py). Rede, clientes, mapa e
+satélite são opcionais: sem fonte, o já gerado é mantido (as fontes podem não estar neste PC, e publicar sem o arquivo
+o apagaria dos celulares); --remover tira do pacote de propósito.
+2.8.0 (16/11/2026): tudo por UF — mapa padrão (Google) e banco de endereços (CNEFE, com o município) vão no pacote da
+UF; a raiz do Drive só tem o APK. A malha de municípios do IBGE saiu do pacote e fica só como geometria da cobertura
+(limites e conferência).
 Saída em ../.data/packages/<uf>/ (pacote base, entregue a todos). Com --publish, envia ao Drive <uf>/ só o que mudou,
 o manifesto por último e atualiza o <uf>/README.md.
 
 O manifesto leva a linhagem de cada arquivo e os créditos das fontes, ambos do config/fontes.toml
 (shub_pipeline/provenance.py).
 
-O banco de endereços da UF (../.data/work/<uf>/enderecos_<uf>.sqlite, CNEFE e setores do IBGE, baixados sozinhos
-se faltarem) é gerado aqui e juntado na raiz pelo build_raiz.py; com --skip addresses, o existente é mantido.
+O banco de endereços da UF (enderecos_<uf>.sqlite, CNEFE e setores do IBGE, baixados sozinhos se faltarem) é gerado
+aqui, direto no pacote; com --skip addresses, o existente é mantido.
 """
 from __future__ import annotations
 
@@ -38,12 +39,12 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
-OPTIONAL = ("network", "clients", "satellite_uf")   # sem fonte, o já gerado é mantido; --remover tira do pacote
+OPTIONAL = ("network", "clients", "basemap_uf", "satellite_uf")   # sem fonte, o já gerado é mantido; --remover tira do pacote
 
 
 def map_files(uf: str) -> list[tuple[str, str]]:
-    """(kind, arquivo) dos PMTiles do pacote base: só o satélite da UF (opcional no app). O mapa padrão fica na raiz."""
-    return [(k, layout.delivered_name(uf, k)) for k in ("satellite_uf",)]
+    """(kind, arquivo) dos PMTiles do pacote base: o mapa padrão e o satélite da UF (opcional no app)."""
+    return [(k, layout.delivered_name(uf, k)) for k in ("basemap_uf", "satellite_uf")]
 
 
 def copy_maps(uf: str, src: Path, out: Path, skip=()) -> list[tuple[str, Path]]:
@@ -64,11 +65,12 @@ def attribution(files: list[tuple[str, str]], registry: dict[str, provenance.Sou
 
 
 def satellite_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
-    """Origem que o satélite da UF declara nos metadados (Sentinel-2, Google, Esri, CBERS); sem declaração, aviso."""
+    """Origem que o satélite e o mapa padrão da UF declaram nos metadados (Google, Esri, Sentinel-2, CBERS…); sem
+    declaração, aviso."""
     out = {}
     for kind, p in files:
-        if kind == provenance.BY_METADATA_SATELLITE:
-            out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p))
+        if kind in provenance.BY_METADATA:
+            out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p), kind)
             if out[p.name] is None:
                 print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
                       "sai sem linhagem nem crédito", flush=True)
@@ -116,7 +118,7 @@ def main() -> int:
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--canal", choices=["prod", "teste"], default="prod",
                     help="teste publica em energisa-data/teste/ (canal de teste, docs/UPDATES.md §3)")
-    ap.add_argument("--skip", nargs="*", default=[], help="network clients satellite_uf addresses")
+    ap.add_argument("--skip", nargs="*", default=[], help="network clients addresses basemap_uf satellite_uf")
     ap.add_argument("--remover", nargs="*", default=[], choices=OPTIONAL,
                     help="tira do pacote (apaga o já gerado); os celulares apagam o deles na próxima atualização")
     a = ap.parse_args()
@@ -135,7 +137,7 @@ def main() -> int:
 
     print("[1/6] cobertura (malha do IBGE só como geometria; não é entregue)", flush=True)
     mesh, names = municipalities.fetch(region.ibge)
-    for legacy_kind in layout.LEGACY_KINDS:   # até o 2.7: OSM e malha do IBGE iam no pacote
+    for legacy_kind in layout.LEGACY_KINDS:   # até o 2.7 a malha do IBGE ia no pacote
         p = out / layout.delivered_name(uf, legacy_kind)
         if p.exists():
             p.unlink()
@@ -144,7 +146,7 @@ def main() -> int:
     print("   cobertura: " + ("UF inteira" if region.whole_state else ", ".join(names.get(x, x) for x in region.coverage)),
           flush=True)
 
-    print("[2/6] satélite da UF", flush=True)
+    print("[2/6] mapa padrão e satélite da UF", flush=True)
     copy_maps(uf, src, out, skip)
 
     print("[3/6] rede elétrica", flush=True)
@@ -153,10 +155,9 @@ def main() -> int:
     print("[4/6] clientes", flush=True)
     optional_db("clients", src, uf, out / layout.delivered_name(uf, "clients"), skip, clients.build)
 
-    print("[5/6] endereços da UF (o build_raiz.py junta na raiz)", flush=True)
-    adr = WORK / uf / f"enderecos_{uf}.sqlite"
-    adr.parent.mkdir(parents=True, exist_ok=True)
-    legacy = out / f"enderecos_{uf}.sqlite"  # até o 2.3: o banco da UF ficava no pacote
+    print("[5/6] endereços da UF", flush=True)
+    adr = out / layout.delivered_name(uf, "addresses")
+    legacy = WORK / uf / f"enderecos_{uf}.sqlite"  # 2.4 a 2.7: intermediário fora do pacote
     if legacy.exists() and not adr.exists():
         legacy.replace(adr)
     if "addresses" in skip:
@@ -175,12 +176,18 @@ def main() -> int:
     print("[6/6] manifesto assinado", flush=True)
     files = [(k, p) for k in layout.BASE_KINDS if (p := out / layout.delivered_name(uf, k)).exists()]
     if not files:   # sem rede, clientes nem satélite: um manifesto vazio viraria "região instalada" sem nada
-        raise SystemExit(f"{uf.upper()}: nenhum arquivo do pacote (rede, clientes ou satélite). Nada foi assinado.")
+        raise SystemExit(f"{uf.upper()}: nenhum arquivo do pacote (rede, clientes, endereços, mapa ou satélite). "
+                         "Nada foi assinado.")
     try:
         checks.check_files(files, area_bounds=cover.bounds)   # banco pela metade ou PMTiles errado não é assinado
     except checks.PackageCheckError as e:
         raise SystemExit(f"{e}. Nada foi assinado.") from e
     origins = satellite_origins(files)
+    # mapa padrão sem origem declarada não é assinado: sairia sem crédito ("Mapa © Google") para todos os celulares
+    unknown_map = [p.name for k, p in files if k == "basemap_uf" and origins.get(p.name) is None]
+    if unknown_map:
+        raise SystemExit(f"{unknown_map[0]}: os metadados não declaram a origem (attribution \"Mapa © Google\" ou "
+                         "smosaic:source google-mapa). Corrija com `pmtiles edit`. Nada foi assinado.")
     info = {
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],
@@ -210,9 +217,6 @@ def main() -> int:
         d = Drive()
         paths = [p for _, p in files] + manifest.transport_paths(m, out)
         publish.publish_region(d, uf, out, paths, root=publish.channel_root(d, a.canal))
-    if "addresses" not in skip and adr.exists():
-        print("   endereços da UF atualizados em ../.data/work: rode build_raiz.py para levá-los ao enderecos.sqlite da "
-              "raiz (com --publish para os celulares)", flush=True)
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
 

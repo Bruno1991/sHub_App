@@ -5,8 +5,8 @@
 
 Abrir uma UF nova: acrescentar [regiao.<uf>] no config/regioes.toml e rodar este comando. Fontes que faltam são
 obtidas sozinhas (malha e CNEFE/setores do IBGE, só como geometria e endereços); rede elétrica, clientes e satélite
-entram só se estiverem em ../.data/sources/<uf>/. O mapa padrão e o banco de endereços vão na raiz: depois rode o
-build_raiz.py. Publicar exige autorização explícita do usuário.
+entram só se estiverem em ../.data/sources/<uf>/, como o mapa padrão do Google (padrao_<uf>.pmtiles, gerado no
+s_Mosaic_Sat). Publicar exige autorização explícita do usuário.
 """
 from __future__ import annotations
 

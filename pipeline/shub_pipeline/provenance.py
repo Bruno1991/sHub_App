@@ -29,14 +29,14 @@ BY_ORIGIN = "satellite_detail"
 # arquivos cuja fonte vem do que o próprio PMTiles declara nos metadados (declared_origin): o satélite da UF e o
 # mapa padrão da raiz (Google, gerado no s_Mosaic_Sat); sem declaração reconhecível, sai sem linhagem — nada de palpite
 BY_METADATA_SATELLITE = "satellite_uf"
-BY_METADATA = {BY_METADATA_SATELLITE, "world_basemap"}
+BY_METADATA = {BY_METADATA_SATELLITE, "basemap_uf"}
 # termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem), por tipo de arquivo: o
 # mapa padrão ("Mapa © Google", smosaic:source google-mapa) não vira imagem de satélite, e "Imagens © Google" não
 # vira mapa padrão
 SATELLITE_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
                      ("google", "google"), ("esri", "esri"))
 MAP_ORIGINS = (("google-mapa", "google-mapa"), ("mapa © google", "google-mapa"))
-DECLARED_ORIGINS = {BY_METADATA_SATELLITE: SATELLITE_ORIGINS, "world_basemap": MAP_ORIGINS}
+DECLARED_ORIGINS = {BY_METADATA_SATELLITE: SATELLITE_ORIGINS, "basemap_uf": MAP_ORIGINS}
 
 
 def declared_origin(metadata: dict, kind: str = BY_METADATA_SATELLITE) -> str | None:

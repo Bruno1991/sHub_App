@@ -79,9 +79,10 @@ def _files(*pairs):
 
 def test_linhagem_do_pacote_base():
     m = _files(*((k, layout.delivered_name("ro", k)) for k in layout.BASE_KINDS))
-    # satélite da UF: a origem vem dos metadados do arquivo (aqui, a declarada "sat")
-    assert provenance.annotate(m, provenance.parse(MIN), {"satelite_ro.pmtiles": "sat"}) == []
-    want = {k: list(provenance.BY_KIND[k]) for k in layout.BASE_KINDS if k != "satellite_uf"} | {"satellite_uf": ["sat"]}
+    # satélite e mapa padrão da UF: a origem vem dos metadados do arquivo (aqui, a declarada "sat")
+    assert provenance.annotate(m, provenance.parse(MIN), {"satelite_ro.pmtiles": "sat", "padrao_ro.pmtiles": "sat"}) == []
+    want = {k: list(provenance.BY_KIND[k]) for k in layout.BASE_KINDS if k not in provenance.BY_METADATA} \
+        | {"satellite_uf": ["sat"], "basemap_uf": ["sat"]}
     assert {f["kind"]: f["sources"] for f in m["files"]} == want
     # sem origem declarada: sem linhagem (nada de palpite) e o build avisa
     m = _files(("satellite_uf", "satelite_ro.pmtiles"))
@@ -111,7 +112,7 @@ def test_origem_do_satelite_da_uf_pelos_metadados(metadata, origin):
     ({}, None),
 ])
 def test_origem_do_mapa_mundial_pelos_metadados(metadata, origin):
-    assert provenance.declared_origin(metadata, "world_basemap") == origin
+    assert provenance.declared_origin(metadata, "basemap_uf") == origin
 
 
 @pytest.mark.parametrize("name, sources", [

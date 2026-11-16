@@ -15,8 +15,8 @@ não liberação para uso fora da equipe.
 | `mbtiles_zoom.py` | Recorta um MBTiles até um zoom máximo (ex.: z0–17 → z0–16). |
 | `tiles.py` | Base comum: contas de tile, polígono da UF, MBTiles retomável, download com rodadas limitadas. |
 
-O mapa padrão do Brasil (Google, camada "mapa", z5-11) **não** sai destas ferramentas: é gerado no `s_Mosaic_Sat`
-(`tools/google_mapa_brasil.py`) e entra no Drive pelo `build_raiz.py --mapa` (2.8.0). Nada do OpenStreetMap é usado.
+O mapa padrão da UF (`padrao_<uf>`, Google camada "mapa", z0-16) e o satélite da UF do 2.8.0 **não** saem destas ferramentas:
+são gerados no `s_Mosaic_Sat` por `tools/google_tiles.py` e copiados para `.data/sources/<uf>/`. Nada do OpenStreetMap é usado.
 
 ## Regras comuns
 

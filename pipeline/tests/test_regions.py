@@ -97,10 +97,20 @@ def test_atribuicao_so_das_fontes_presentes():
     assert google == ["Imagens © Google"], "satélite da UF creditado pela origem declarada; nada de OSM nem IBGE"
 
 
-def test_pacote_da_uf_sem_osm_nem_malha_do_ibge():
+def test_pacote_da_uf_tem_tudo_da_uf_e_nada_da_malha_do_ibge():
     from shub_pipeline import layout
-    assert layout.BASE_KINDS == ("network", "clients", "satellite_uf")
-    assert build_region.map_files("ro") == [("satellite_uf", "satelite_ro.pmtiles")]
+    assert layout.BASE_KINDS == ("network", "clients", "addresses", "basemap_uf", "satellite_uf")
+    assert layout.LEGACY_KINDS == ("municipalities",) and layout.ROOT_DELIVERED == {}, "raiz só com o APK"
+    assert build_region.map_files("ro") == [("basemap_uf", "padrao_ro.pmtiles"), ("satellite_uf", "satelite_ro.pmtiles")]
+
+
+def test_creditos_do_pacote_da_uf_com_mapa_e_satelite_do_google():
+    def files(*kinds):
+        return [(k, f"{k}_ro") for k in kinds]
+    got = build_region.attribution(files("network", "clients", "addresses", "basemap_uf", "satellite_uf"),
+                                   origins={"basemap_uf_ro": "google-mapa", "satellite_uf_ro": "google"})
+    assert got[0] == "Mapa © Google" and "Imagens © Google" in got
+    assert any("CNEFE" in a for a in got) and not any("OpenStreetMap" in a for a in got)
 
 
 @pytest.mark.parametrize("bounds, zoom", [

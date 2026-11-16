@@ -4,7 +4,7 @@ Padrão de nomes da pasta de distribuição no Drive (energisa-data) e os README
     energisa-data/
       README.md                          gerado por render_root()
       sHub_latest.apk, app_manifest.json(.sig)
-      mapa_brasil_google.pmtiles, enderecos.sqlite, mapa_manifest.json(.sig)   pacote da raiz (2.8.0, build_raiz.py)
+      (2.8.0: a raiz só tem o APK; mapa padrão e endereços são por UF, no pacote da UF)
       <uf>/                              sigla minúscula de 2 letras
         README.md                        gerado por render_uf() a cada publicação da região
         manifest_<uf>.json(.sig)         manifesto assinado (gravado por último)
@@ -34,28 +34,24 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "network": ("rede_{uf}.sqlite", "Rede elétrica (postes, vãos, transformadores, chaves…) com R-Tree e busca por código; o sGis desenha e identifica por ele."),
     "clients": ("clientes_{uf}.sqlite", "Unidades consumidoras (UC, medidor, cliente, coordenada) com busca; usado na pesquisa do sGis."),
     "municipalities": ("municipios_{uf}.sqlite", "Malha de municípios do IBGE; dá o \"Cidade-UF\" do carimbo do sFoto sem internet."),
-    "basemap": ("padrao_{uf}.pmtiles", "Mapa padrão vetorial (ruas, bairros, nomes); também fornece os nomes das ruas sobre o satélite."),
+    # tipo basemap_uf desde o 2.8.0 (mapa do Google, raster): os apps < 2.8.0 só conhecem "basemap" (vetorial OSM),
+    # ignoram o tipo novo e nunca tentam ler o raster como vetorial (mesma saída do satellite_uf no 2.7.0)
+    "basemap_uf": ("padrao_{uf}.pmtiles", "Mapa padrão da UF (Google Maps, camada mapa, raster WebP z0-16, polígono da UF + 10 km): camada Padrão do sGis."),
     # tipo satellite_uf desde o 2.7.0: camada OPCIONAL no app (só quem pede baixa); apps < 2.7.0 ignoram o tipo e
     # nunca baixam os GB do satélite sozinhos (até o 2.6 o tipo era "satellite", baixado com o pacote)
     "satellite_uf": ("satelite_{uf}.pmtiles", "Camada satélite da UF (opcional no app: só quem pede baixa; mesclada com o mapa padrão)."),
     # legados (até o pacote 2026.11.12): desde o 2.4.0 vêm por município (AREA_DELIVERED)
     "satellite_detail": ("detalhe_{uf}.pmtiles", "Satélite de alta resolução de parte da região, desenhado por cima do satélite da região."),
-    "addresses": ("enderecos_{uf}.sqlite", "Endereço offline da UF (intermediário desde o 2.8.0: o app recebe o enderecos.sqlite da raiz)."),
+    "addresses": ("enderecos_{uf}.sqlite", "Banco de endereços da UF (CNEFE 2022 do IBGE): rua, bairro, urbano/rural e município; busca do sGis e carimbo do sFoto em qualquer camada."),
 }
-# 2.8.0: municipalities (malha do IBGE) e basemap (OpenStreetMap) saíram do pacote da UF
-BASE_KINDS = ("network", "clients", "satellite_uf")
-LEGACY_KINDS = ("municipalities", "basemap")   # só para apagar da saída e dos celulares; não são mais gerados
+# 2.8.0 (decisão de 16/11/2026): tudo por UF. O padrao_<uf> agora é o mapa do Google (antes, OpenStreetMap) e o
+# banco de endereços volta ao pacote; a malha de municípios do IBGE saiu (o município vem do banco de endereços)
+BASE_KINDS = ("network", "clients", "addresses", "basemap_uf", "satellite_uf")
+LEGACY_KINDS = ("municipalities",)   # só para apagar da saída e dos celulares; não é mais gerado
 
-# arquivos da raiz (energisa-data/) entregues a todas as regiões (2.8.0, build_raiz.py): kind → (nome, responsabilidade)
-ROOT_DELIVERED: dict[str, tuple[str, str]] = {
-    "world_basemap": ("mapa_brasil_google.pmtiles",
-                      "Mapa padrão do Brasil (Google Maps, raster WebP, z5-11, recortado pelo polígono do Brasil): camada "
-                      "Padrão do app ao abrir; o satélite da UF se mescla por cima."),
-    "addresses": ("enderecos.sqlite",
-                  "Banco de endereços (CNEFE 2022 do IBGE) das regiões publicadas: rua, bairro, urbano/rural e município; "
-                  "busca do sGis e carimbo do sFoto em qualquer camada."),
-}
-ROOT_MANIFEST = "mapa_manifest.json"
+# arquivos de dados da raiz (energisa-data/) entregues a todas as regiões: nenhum desde o 2.8.0 (a raiz só tem o APK;
+# o app ainda lê um mapa_manifest.json da raiz se existir, como no 2.7.0)
+ROOT_DELIVERED: dict[str, tuple[str, str]] = {}
 
 # arquivos da pasta de um município: kind → (nome, responsabilidade)
 AREA_DELIVERED: dict[str, tuple[str, str]] = {
@@ -147,7 +143,6 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         "| `app_manifest.json` | Versão, tamanho e SHA-256 do APK. O app só aceita a atualização se conferir. |",
         "| `app_manifest.json.sig` | Assinatura (ECDSA P-256) do `app_manifest.json`. |",
         *(f"| `{n}` | {d} |" for n, d in ROOT_DELIVERED.values()),
-        f"| `{ROOT_MANIFEST}(.sig)` | Manifesto assinado do pacote da raiz: mapa padrão e endereços (versão, tamanho e SHA-256). |",
         "| `README.md` | Este arquivo. |",
         "| `<uf>/` | Uma pasta por estado (sigla minúscula). Cada uma tem o próprio `README.md`. |",
         "| `<uf>/<município>/` | Um pacote por município (satélite de alta resolução e endereços). O usuário escolhe no app quais baixar. |",

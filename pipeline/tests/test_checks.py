@@ -86,18 +86,15 @@ def test_pmtiles_valido_por_camada(tmp_path, pmtiles):
     sat = pmtiles(tmp_path / "s.pmtiles", "jpeg", zooms=(12, 16))
     h = checks.check_pmtiles(sat, "satellite_detail", (-61.5, -11.5, -61.4, -11.4))
     assert (h.type_name, h.min_zoom, h.max_zoom) == ("jpeg", 12, 16)
-    vec = pmtiles(tmp_path / "p.pmtiles", "mvt", zooms=(0, 15))
-    assert checks.check_pmtiles(vec, "basemap").type_name == "mvt"
-    # o mapa mundial pode ser vetorial ou raster: o app escolhe a fonte pelo cabeçalho
-    assert checks.check_pmtiles(vec, "world_basemap").type_name == "mvt"
-    assert checks.check_pmtiles(pmtiles(tmp_path / "w.pmtiles", "png", zooms=(0, 13)), "world_basemap").type_name == "png"
+    # mapa padrão da UF (2.8.0): o raster do Google
+    assert checks.check_pmtiles(pmtiles(tmp_path / "w.pmtiles", "webp", zooms=(0, 16)), "basemap_uf").type_name == "webp"
 
 
 def test_pmtiles_de_tipo_errado_e_recusado(tmp_path, pmtiles):
     with pytest.raises(PackageCheckError, match="precisa de"):
         checks.check_pmtiles(pmtiles(tmp_path / "v.pmtiles", "mvt"), "satellite_uf")
-    with pytest.raises(PackageCheckError, match="precisa de mvt"):
-        checks.check_pmtiles(pmtiles(tmp_path / "r.pmtiles", "png"), "basemap")
+    with pytest.raises(PackageCheckError, match="precisa de"):   # o vetorial OSM não entra mais como mapa padrão
+        checks.check_pmtiles(pmtiles(tmp_path / "r.pmtiles", "mvt"), "basemap_uf")
 
 
 def test_pmtiles_fora_da_area_truncado_ou_falso_e_recusado(tmp_path, pmtiles):

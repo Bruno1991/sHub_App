@@ -1,6 +1,6 @@
 """
-Banco de endereço offline (enderecos_<uf>.sqlite; desde o 2.8.0 publicado na raiz como enderecos.sqlite) para a busca
-do sGis e o carimbo do sFoto sem internet.
+Banco de endereço offline da UF (enderecos_<uf>.sqlite, no pacote da UF desde o 2.8.0) para a busca do sGis e o
+carimbo do sFoto sem internet.
 
 Contrato com o app (android/data/packages/.../AddressDb.kt):
     area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL,
@@ -32,7 +32,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import decode_parts, encode_parts, finish_db, new_db, normalize
+from .common import encode_parts, finish_db, new_db, normalize
 
 ROAD_ZOOM = 14
 ROAD_KINDS = {"highway", "major_road", "minor_road", "other", "path"}
@@ -333,27 +333,6 @@ def build(out: Path,
         db.execute("INSERT INTO meta VALUES (?,?)", (k, v))
     finish_db(db)
     return counts
-
-
-def merge(dbs: list[Path], out: Path, meta: dict[str, str] | None = None) -> dict[str, int]:
-    """Banco da raiz (enderecos.sqlite, 2.8.0): a união dos bancos das UFs [dbs], no esquema atual (um banco do
-    schema 1, sem município, entra com o município vazio)."""
-    import sqlite3
-
-    def rows(table: str, cols: str):
-        for p in dbs:
-            db = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
-            try:
-                have = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
-                sel = ", ".join(c if c in have else "NULL" for c in cols.split(", "))
-                yield from db.execute(f"SELECT {sel} FROM {table} ORDER BY id")
-            finally:
-                db.close()
-
-    roads = ((n, decode_parts(g)) for n, g in rows("via", "nome, geom"))
-    areas = ((b, bool(u), decode_parts(g), m, c) for b, u, g, m, c in rows("area", "bairro, urbano, geom, municipio, cd_mun"))
-    points = rows("ponto", "nome, lon, lat")
-    return build(out, roads, areas, points, meta={"source": IBGE_ATTRIBUTION, **(meta or {})})
 
 
 def build_from_sources(out: Path, padrao: Path | None, sources: dict[str, Path], zone,

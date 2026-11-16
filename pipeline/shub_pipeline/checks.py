@@ -79,8 +79,7 @@ TILE_TYPES = {0: "desconhecido", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "a
 # kind → tipos de tile aceitos. O mapa padrão da UF e o mundial alimentam o estilo vetorial do app (nomes das ruas
 # sobre o satélite); o mundial também pode ser raster (o app escolhe a fonte pelo cabeçalho).
 EXPECTED_TYPES: dict[str, set[int]] = {
-    "basemap": VECTOR,
-    "world_basemap": VECTOR | RASTER,
+    "basemap_uf": RASTER,   # 2.8.0: mapa padrão do Google (o vetorial OSM, kind "basemap", não é mais gerado)
     "satellite_uf": RASTER,
     "satellite_detail": RASTER,
 }
