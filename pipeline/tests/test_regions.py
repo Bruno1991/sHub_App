@@ -100,7 +100,7 @@ def test_atribuicao_so_das_fontes_presentes():
 def test_pacote_da_uf_tem_tudo_da_uf_e_nada_da_malha_do_ibge():
     from shub_pipeline import layout
     assert layout.BASE_KINDS == ("network", "clients", "addresses", "basemap_uf", "satellite_uf")
-    assert layout.LEGACY_KINDS == ("municipalities",) and layout.ROOT_DELIVERED == {}, "raiz só com o APK"
+    assert layout.LEGACY_KINDS == ("municipalities",)
     assert build_region.map_files("ro") == [("basemap_uf", "padrao_ro.pmtiles"), ("satellite_uf", "satelite_ro.pmtiles")]
 
 

@@ -73,11 +73,9 @@ def check_sqlite(path: Path, kind: str) -> dict[str, int]:
 
 MAGIC = b"PMTiles"
 HEADER_LEN = 127
-VECTOR = {1}                  # mvt
 RASTER = {2, 3, 4, 5}         # png, jpeg, webp, avif
 TILE_TYPES = {0: "desconhecido", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif"}
-# kind → tipos de tile aceitos. O mapa padrão da UF e o mundial alimentam o estilo vetorial do app (nomes das ruas
-# sobre o satélite); o mundial também pode ser raster (o app escolhe a fonte pelo cabeçalho).
+# kind → tipos de tile aceitos: desde o 2.8.0 todos os mapas entregues são imagem (o app lê o tipo pelo cabeçalho).
 EXPECTED_TYPES: dict[str, set[int]] = {
     "basemap_uf": RASTER,   # 2.8.0: mapa padrão do Google (o vetorial OSM, kind "basemap", não é mais gerado)
     "satellite_uf": RASTER,

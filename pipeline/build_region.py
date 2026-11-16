@@ -64,16 +64,21 @@ def attribution(files: list[tuple[str, str]], registry: dict[str, provenance.Sou
     return provenance.attribution(registry if registry is not None else provenance.load(), files, origins)
 
 
-def satellite_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
-    """Origem que o satélite e o mapa padrão da UF declaram nos metadados (Google, Esri, Sentinel-2, CBERS…); sem
-    declaração, aviso."""
+def declared_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
+    """Origem que o satélite e o mapa padrão da UF declaram nos metadados (Google, Esri, Sentinel-2, CBERS…). Satélite
+    sem declaração sai sem linhagem (aviso); mapa padrão sem declaração não é assinado: sairia sem o crédito
+    ("Mapa © Google") para todos os celulares."""
     out = {}
     for kind, p in files:
-        if kind in provenance.BY_METADATA:
-            out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p), kind)
-            if out[p.name] is None:
-                print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
-                      "sai sem linhagem nem crédito", flush=True)
+        if kind not in provenance.BY_METADATA:
+            continue
+        out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p), kind)
+        if out[p.name] is None and kind == "basemap_uf":
+            raise SystemExit(f"{p.name}: os metadados não declaram a origem (attribution \"Mapa © Google\" ou "
+                             "smosaic:source google-mapa). Corrija com `pmtiles edit`. Nada foi assinado.")
+        if out[p.name] is None:
+            print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
+                  "sai sem linhagem nem crédito", flush=True)
     return out
 
 
@@ -182,12 +187,7 @@ def main() -> int:
         checks.check_files(files, area_bounds=cover.bounds)   # banco pela metade ou PMTiles errado não é assinado
     except checks.PackageCheckError as e:
         raise SystemExit(f"{e}. Nada foi assinado.") from e
-    origins = satellite_origins(files)
-    # mapa padrão sem origem declarada não é assinado: sairia sem crédito ("Mapa © Google") para todos os celulares
-    unknown_map = [p.name for k, p in files if k == "basemap_uf" and origins.get(p.name) is None]
-    if unknown_map:
-        raise SystemExit(f"{unknown_map[0]}: os metadados não declaram a origem (attribution \"Mapa © Google\" ou "
-                         "smosaic:source google-mapa). Corrija com `pmtiles edit`. Nada foi assinado.")
+    origins = declared_origins(files)
     info = {
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],

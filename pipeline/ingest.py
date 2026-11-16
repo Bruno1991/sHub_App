@@ -187,7 +187,7 @@ def tiles_for_polygon(geom, zmin: int, zmax: int) -> set[tuple[int, int, int]]:
     return out
 
 
-def is_world_basemap(meta: dict, filename: str = "") -> bool:
+def is_standard_map(meta: dict, filename: str = "") -> bool:
     """True se os metadados/nome indicam mapa padrão (Google "mapa" ou OSM/Protomaps), não imagem de satélite."""
     if provenance.declared_origin(meta, "basemap_uf") is not None:   # "Mapa © Google" antes de "google" (satélite)
         return True
@@ -313,7 +313,7 @@ def inspect_file(path: Path, mesh: dict, names: dict[str, str], forced_origin: s
         tile_type = _sniff_image_type(src, h, meta)
         if tile_type is None:
             return {"file": path, "skip": f"não é imagem ({h['tile_type'].name}); o mapa padrão vetorial vai pelo build_region"}
-        if not forced_origin and is_world_basemap(meta, path.name):
+        if not forced_origin and is_standard_map(meta, path.name):
             return {"file": path, "skip": "mapa padrão (Google ou OpenStreetMap), não é satélite (copie para ../.data/sources/<uf>/padrao_<uf>.pmtiles)"}
         h["tile_type"] = tile_type
         origin = origin_of(meta, forced_origin, path.name)
@@ -580,7 +580,7 @@ def main() -> int:
         except (checks.PackageCheckError, OSError, ValueError, KeyError, struct.error, zlib.error) as e:
             print(f"[recusado] {path.name}: PMTiles ilegível ({e})")
             continue
-        if not a.origem and is_world_basemap(meta_pre, path.name):
+        if not a.origem and is_standard_map(meta_pre, path.name):
             print(f"[recusado] {path.name}: mapa padrão (Google ou OpenStreetMap), não é satélite (copie para ../.data/sources/<uf>/padrao_<uf>.pmtiles)")
             continue
         uf_ibge = resolve_uf(a.uf, a.ibge, path, meta_pre)

@@ -5,7 +5,7 @@
 
 Cada município (código IBGE de 7 dígitos) vira ../.data/packages/<uf>/areas/<slug>/ com:
 - enderecos_<uf>_<slug>.sqlite: recorte do banco de endereços da UF (../.data/packages/<uf>/enderecos_<uf>.sqlite desde o
-  2.8.0; antes ../.data/work/<uf>/; gerado pelo build_region.py) pelo limite do município, com ~110 m de margem. Legado:
+  2.8.0, gerado pelo build_region.py) pelo limite do município, com ~110 m de margem. Legado:
   o app 2.8.0 usa o banco da UF inteira;
 - satelite-<origem>_<uf>_<slug>_z<min>-<max>.pmtiles: copiado de ../.data/sources/<uf>/areas/<slug>/ (mosaico do
   sMosaic, ex.: CBERS-4A 2 m), se existir;
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from shapely.geometry import shape
 
-from shub_pipeline import areas, checks, manifest, municipalities, provenance, publish
+from shub_pipeline import areas, checks, layout, manifest, municipalities, provenance, publish
 from shub_pipeline.common import DATA_ROOT
 from shub_pipeline.drive import Drive
 
@@ -126,9 +126,7 @@ def main() -> int:
     registry = provenance.load()
     sk = manifest.load_signing_key()
     out_root = DATA_ROOT / "packages" / uf / "areas"
-    state_db = next((p for p in (DATA_ROOT / "packages" / uf / f"enderecos_{uf}.sqlite",
-                                 DATA_ROOT / "work" / uf / f"enderecos_{uf}.sqlite") if p.exists()),
-                    DATA_ROOT / "packages" / uf / f"enderecos_{uf}.sqlite")
+    state_db = DATA_ROOT / "packages" / uf / layout.delivered_name(uf, "addresses")   # o build_region migra o de work/
     built = []
     failed = []
     for code in a.areas:

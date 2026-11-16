@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import areas, layout
-from .manifest import transport_paths
+from .manifest import read_previous, transport_paths
 from .drive import FOLDER_MIME, ROOT_FOLDER_ID, Drive, md5
 
 STAGED = ".novo"
@@ -111,7 +111,7 @@ def publish_region(d: Drive, uf: str, out: Path, files: list[Path], log: Log = _
     publish_files(d, pkg, files, log)
     publish_manifest(d, pkg, out, f"manifest_{uf}.json")
     log(f"   ↑ {uf}/{layout.FONTES}/manifest_{uf}.json(.sig)")
-    base = json.loads((out / f"manifest_{uf}.json").read_bytes())
+    base = read_previous(out / f"manifest_{uf}.json")
     write_readme(d, uf, folder, published_areas(d, uf, folder), base=base, log=log)
     return folder
 

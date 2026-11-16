@@ -112,7 +112,7 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         _active.value = if (uf == null || m == null) null else ActiveRegion(
             manifest = m,
             basemap = base,
-            basemapRaster = base?.let { PmtilesHeader.read(it)?.isRaster } ?: false,
+            basemapRaster = isRaster(base),
             satellite = file(PackageKind.SATELLITE),
             satelliteDetail = file(PackageKind.SATELLITE_DETAIL),
             network = file(PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
@@ -128,7 +128,7 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
                 )
             }.sortedBy { it.manifest.name.lowercase() },
             worldBasemap = world,
-            worldBasemapRaster = world?.let { PmtilesHeader.read(it)?.isRaster } ?: false,
+            worldBasemapRaster = isRaster(world),
             rootAddresses = root?.let { store.file(it, PackageKind.ADDRESSES) }?.let { runCatching { AddressDb(it) }.getOrNull() },
             rootAttribution = root?.attribution.orEmpty(),
             satelliteWanted = store.wantsSatellite(uf),
@@ -144,6 +144,9 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         reload()
     }
 }
+
+/** O PMTiles é imagem (raster) e não vetorial, pelo cabeçalho; sem arquivo, false. */
+private fun isRaster(file: java.io.File?): Boolean = file?.let { PmtilesHeader.read(it)?.isRaster } ?: false
 
 /** Bancos abertos de um estado (para fechar quando ele é substituído). */
 internal fun ActiveRegion.databases(): List<Closeable> =

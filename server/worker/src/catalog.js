@@ -88,6 +88,9 @@ async function readAreas(env, fileId) {
 
 const readText = async (env, id, max) => new TextDecoder().decode(await readSmall(env, id, max)).trim();
 
+/** Arquivo (não pasta) de nome [name] numa listagem do Drive. */
+const named = (list, name) => list.find((f) => !f.folder && f.name === name);
+
 /**
  * Uma árvore de distribuição (raiz de produção ou pasta teste/) → { regions: {uf: {base|null, areas}}, app|null,
  * map|null }. Regiões, app e mapa são lidos ao mesmo tempo.
@@ -116,12 +119,12 @@ async function readRegions(env, top) {
 
   const regionEntries = await Promise.all(folders.map(async (folder) => {
     const own = byParent.get(folder.id) || [];
-    const inFontes = byFontes.get(fontesOf.get(folder.id)) || [];
-    const has = (list) => list.some((f) => !f.folder && f.name === `manifest_${folder.name}.json`);
-    const files = has(inFontes) ? inFontes : own;   // o pacote vem inteiro de uma pasta só
-    const man = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json`);
-    const sig = files.find((f) => !f.folder && f.name === `manifest_${folder.name}.json.sig`);
-    const idx = own.find((f) => !f.folder && f.name === `areas_${folder.name}.json`);
+    const manifestName = `manifest_${folder.name}.json`;
+    // o pacote vem inteiro de uma pasta só: fontes/ se o manifesto estiver lá, senão <uf>/
+    const files = [byFontes.get(fontesOf.get(folder.id)) || [], own].find((l) => named(l, manifestName)) || own;
+    const man = named(files, manifestName);
+    const sig = named(files, `${manifestName}.sig`);
+    const idx = named(own, `areas_${folder.name}.json`);
     if (!(man && sig) && !idx) return null;
     const [manifestBytes, signature, areas] = await Promise.all([
       man && sig ? readSmall(env, man.id) : null, man && sig ? text(sig.id, 4096) : null,

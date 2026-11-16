@@ -6,12 +6,17 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
-enum class PackageKind(val code: String, val title: String) {
+/**
+ * Tipo de arquivo do manifesto. [aliases] = códigos novos que os apps antigos ignoram de propósito e este lê como o
+ * mesmo tipo: `satellite_uf` (2.7.0, satélite opcional da UF: os apps < 2.7.0 não baixam os GB sozinhos) e
+ * `basemap_uf` (2.8.0, mapa padrão do Google, raster: os apps < 2.8.0 só leem o vetorial).
+ */
+enum class PackageKind(val code: String, val title: String, vararg val aliases: String) {
     NETWORK("network", "Rede elétrica"),
     CLIENTS("clients", "Clientes (UCs)"),
     MUNICIPALITIES("municipalities", "Municípios"),
-    BASEMAP("basemap", "Mapa padrão"),
-    SATELLITE("satellite", "Satélite"),
+    BASEMAP("basemap", "Mapa padrão", "basemap_uf"),
+    SATELLITE("satellite", "Satélite", "satellite_uf"),
     /** Mosaico de alta resolução de parte da região (ex.: CBERS-4A 2 m de um município), por cima do satélite. */
     SATELLITE_DETAIL("satellite_detail", "Satélite detalhado"),
     /** Endereço offline (rua, bairro, urbano/rural) para o carimbo do sFoto sem internet. */
@@ -20,16 +25,8 @@ enum class PackageKind(val code: String, val title: String) {
     WORLD_BASEMAP("world_basemap", "Mapa padrão");
 
     companion object {
-        /**
-         * Tipo pelo código do manifesto. Códigos novos que os apps antigos ignoram de propósito:
-         * - `satellite_uf` (2.7.0): camada satélite opcional da UF (os apps < 2.7.0 não baixam os GB sozinhos) → [SATELLITE];
-         * - `basemap_uf` (2.8.0): mapa padrão da UF do Google, raster (os apps < 2.8.0 só leem o vetorial) → [BASEMAP].
-         */
-        fun of(code: String): PackageKind? = when (code) {
-            "satellite_uf" -> SATELLITE
-            "basemap_uf" -> BASEMAP
-            else -> entries.firstOrNull { it.code == code }
-        }
+        /** Tipo pelo código do manifesto (ou um dos [aliases]); null = tipo desconhecido, ignorado. */
+        fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code || code in it.aliases }
     }
 }
 

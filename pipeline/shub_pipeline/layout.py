@@ -49,10 +49,6 @@ DELIVERED: dict[str, tuple[str, str]] = {
 BASE_KINDS = ("network", "clients", "addresses", "basemap_uf", "satellite_uf")
 LEGACY_KINDS = ("municipalities",)   # só para apagar da saída e dos celulares; não é mais gerado
 
-# arquivos de dados da raiz (energisa-data/) entregues a todas as regiões: nenhum desde o 2.8.0 (a raiz só tem o APK;
-# o app ainda lê um mapa_manifest.json da raiz se existir, como no 2.7.0)
-ROOT_DELIVERED: dict[str, tuple[str, str]] = {}
-
 # arquivos da pasta de um município: kind → (nome, responsabilidade)
 AREA_DELIVERED: dict[str, tuple[str, str]] = {
     "satellite_detail": ("satelite-<origem>_{uf}_{area}_z<min>-<max>.pmtiles",
@@ -142,7 +138,6 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         f"| `sHub_latest.apk` | App sHub em uso{f' (versão {app_version})' if app_version else ''}. É o link compartilhado para instalar; o app também se atualiza por ele. |",
         "| `app_manifest.json` | Versão, tamanho e SHA-256 do APK. O app só aceita a atualização se conferir. |",
         "| `app_manifest.json.sig` | Assinatura (ECDSA P-256) do `app_manifest.json`. |",
-        *(f"| `{n}` | {d} |" for n, d in ROOT_DELIVERED.values()),
         "| `README.md` | Este arquivo. |",
         "| `<uf>/` | Uma pasta por estado (sigla minúscula). Cada uma tem o próprio `README.md`. |",
         "| `<uf>/<município>/` | Um pacote por município (satélite de alta resolução e endereços). O usuário escolhe no app quais baixar. |",

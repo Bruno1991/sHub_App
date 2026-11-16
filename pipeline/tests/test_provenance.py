@@ -67,7 +67,7 @@ def test_registro_do_projeto_reproduz_os_creditos_de_hoje():
 
 
 def test_todo_tipo_entregue_tem_linhagem():
-    kinds = (set(layout.DELIVERED) | set(layout.AREA_DELIVERED) | set(layout.ROOT_DELIVERED)) - set(layout.LEGACY_KINDS)
+    kinds = (set(layout.DELIVERED) | set(layout.AREA_DELIVERED)) - set(layout.LEGACY_KINDS)
     assert kinds == set(provenance.BY_KIND) | {provenance.BY_ORIGIN} | provenance.BY_METADATA
     with pytest.raises(ValueError, match="sem linhagem"):
         provenance.source_ids(provenance.parse(MIN), "futuro", "futuro_ro.sqlite")
