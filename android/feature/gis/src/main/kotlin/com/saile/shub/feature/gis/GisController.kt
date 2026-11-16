@@ -41,8 +41,6 @@ data class SearchHit(val title: String, val subtitle: String, val kind: String, 
 
 data class GisUi(
     val baseMode: BaseMode = BaseMode.STANDARD,
-    /** Nomes de ruas, rodovias e lugares do mapa padrão por cima do satélite. */
-    val streetNames: Boolean = true,
     val layers: List<NetworkLayer> = emptyList(),
     val enabled: Set<Int> = emptySet(),
     val query: String = "",
@@ -100,7 +98,6 @@ class GisController(
                 hasStandard = region.worldBasemap != null || region.basemap != null,
                 hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty(),
             ),
-            streetNames = prefs.getBoolean("satNames", true),
             layers = region.network?.layers ?: emptyList(),
             enabled = LayerChoice.enabledIds(region.network?.layers ?: emptyList(), layersOff),
         )
@@ -195,11 +192,6 @@ class GisController(
     fun setBaseMode(m: BaseMode) {
         BaseModes.session = m
         _ui.update { it.copy(baseMode = m) }
-    }
-
-    fun setStreetNames(v: Boolean) {
-        prefs.edit().putBoolean("satNames", v).apply()
-        _ui.update { it.copy(streetNames = v) }
     }
 
     fun toggleLayer(id: Int) {
@@ -313,7 +305,7 @@ class GisController(
     }
 
     private fun pointSelection(p: LatLon, title: String): Selection {
-        val municipality = region.municipalities?.locate(p.lat, p.lon)
+        val municipality = region.locate(p.lat, p.lon)
         return Selection(
             title = title,
             subtitle = municipality ?: "",

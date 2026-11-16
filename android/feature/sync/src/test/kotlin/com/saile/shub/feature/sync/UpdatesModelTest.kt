@@ -50,6 +50,8 @@ class UpdatesModelTest {
         assertFalse(m.hasUpdates)
         val semRegiao = ro.copy(installedVersion = null, active = false, areas = emptyList())
         assertEquals("Nenhuma região instalada", UpdatesModel.from(SyncState(regions = listOf(semRegiao), lastCheck = 1L), null, "2.5.0").headline)
+        // RO instalada e o servidor sem regiões: o problema é o servidor, não o aparelho
+        assertEquals("Nada publicado no servidor", UpdatesModel.from(SyncState(regions = emptyList(), lastCheck = 1L), "ro", "2.8.0").headline)
     }
 
     @Test fun `municipality search ignores accents and case`() {

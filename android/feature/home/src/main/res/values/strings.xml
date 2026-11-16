@@ -49,10 +49,6 @@
     <string name="home_modo_de_testes_ligado">Modo de testes ligado</string>
     <!-- %1$s = toques que faltam para ligar o modo de testes (número) -->
     <string name="home_mais_toques">Mais %1$s toque(s) para o modo de testes</string>
-    <string name="home_dados_da_regiao">Dados da região</string>
-    <!-- %1$s = nome da região instalada, %2$s = versão dos dados -->
-    <string name="home_regiao_versao">%1$s · versão %2$s</string>
-    <string name="home_nenhuma_regiao_instalada">Nenhuma região instalada</string>
     <!-- %1$s = fontes dos dados, uma por linha -->
     <string name="home_fontes_dos_dados">Fontes dos dados:\n%1$s</string>
     <string name="home_modo_de_testes">Modo de testes</string>

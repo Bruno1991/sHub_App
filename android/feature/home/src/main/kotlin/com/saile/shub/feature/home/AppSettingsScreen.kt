@@ -37,8 +37,6 @@ import com.saile.shub.core.designsystem.SettingsScreen
 /** O que a tela de Configurações mostra (vem do :app, sem acoplar features). */
 data class AppSettingsInfo(
     val appVersion: String,
-    val regionName: String?,
-    val dataVersion: String?,
     /** Texto curto do estado das atualizações (ex.: "Em dia", "2 atualizações disponíveis"). */
     val updatesStatus: String,
     val updatesAvailable: Boolean,
@@ -101,11 +99,6 @@ fun AppSettingsScreen(
                         left <= 3 -> Toast.makeText(context, context.getString(R.string.home_mais_toques, left.toString()), Toast.LENGTH_SHORT).show()
                     }
                 },
-            )
-            Item(
-                Icons.Filled.Info, stringResource(R.string.home_dados_da_regiao),
-                if (info.regionName != null) stringResource(R.string.home_regiao_versao, info.regionName, info.dataVersion.toString())
-                else stringResource(R.string.home_nenhuma_regiao_instalada),
             )
             if (info.attribution.isNotEmpty()) {
                 Text(

@@ -17,10 +17,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.saile.shub.core.designsystem.rememberLoaded
-import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.feature.camera.CameraScreen
 import com.saile.shub.feature.camera.OfflinePlace
 import com.saile.shub.feature.gis.GisScreen
@@ -94,7 +90,6 @@ fun ShubNavHost(container: AppContainer) {
                         newDataVersion = sync.regions.filter { it.installedVersion != null }
                             .mapNotNull(UpdateSummary::newDataLabel).joinToString(", ").ifEmpty { null },
                         installedAreas = sync.installedAreas,
-                        storageUsed = sync.storageUsed,
                     ),
                     appVersion = version,
                     onOpen = {
@@ -120,14 +115,11 @@ fun ShubNavHost(container: AppContainer) {
                     AppSettingsScreen(
                         info = AppSettingsInfo(
                             appVersion = version,
-                            regionName = region?.manifest?.name,
-                            dataVersion = region?.manifest?.version,
                             updatesStatus = sync.activity ?: updates.headline,
                             updatesAvailable = updates.hasUpdates,
                             storageUsed = sync.storageUsed,
                             storageFree = sync.storageFree,
-                            attribution = region?.manifest?.attribution.orEmpty() +
-                                region?.areas.orEmpty().flatMap { it.manifest.attribution }.distinct(),
+                            attribution = region?.attribution.orEmpty(),
                             testerMode = syncSettings.testerMode,
                             testChannel = syncSettings.testChannel,
                         ),
@@ -139,14 +131,10 @@ fun ShubNavHost(container: AppContainer) {
                 }
                 Screen.Gis -> {
                     val r = region
-                    val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {
-                        withContext(Dispatchers.IO) { container.offline.installedRegions() }
-                    }
                     // pilha restaurada depois de o Android matar o processo: espera a leitura do disco antes de
                     // concluir que não há região (sem isso o sGis saía da pilha no primeiro quadro)
                     if (r == null) { if (dataReady) LaunchedEffect(Unit) { nav.pop() } } else GisScreen(
-                        region = r, regions = regions,
-                        onSelectRegion = { uf -> container.sync.setActiveRegion(uf) },
+                        region = r,
                         onBack = { nav.pop() },
                     )
                 }
@@ -156,10 +144,10 @@ fun ShubNavHost(container: AppContainer) {
                     onBack = { nav.pop() },
                     place = { p ->
                         region?.let { r ->
-                            val city = r.municipalities?.find(p.lat, p.lon) ?: return@let null   // fora da região: nada
+                            val city = r.municipalityAt(p.lat, p.lon) ?: return@let null   // fora da região: nada
                             // falha no banco de endereços não pode apagar a cidade já encontrada
                             val a = runCatching { r.addressesFor(city.code, p.lat, p.lon)?.lookup(p.lat, p.lon) }.getOrNull()
-                            OfflinePlace(city.name, r.uf, a?.street, a?.district, a?.urban)
+                            OfflinePlace(city.name, r.ufOf(city), a?.street, a?.district, a?.urban)
                         }
                     },
                 )

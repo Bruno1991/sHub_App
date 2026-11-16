@@ -38,6 +38,23 @@ class AddressDb(file: File) : Closeable {
         if (inside) AddressRules.Area(r.textOrNull(0)?.ifBlank { null }, r.int(1) == 1) else null
     }
 
+    /**
+     * Município do ponto pelo setor censitário que o contém (colunas `municipio`/`cd_mun`, banco da raiz do 2.8.0);
+     * null fora dos setores ou em banco antigo, sem as colunas (aí vale o MunicipalityDb do pacote antigo).
+     */
+    fun municipality(lat: Double, lon: Double): Municipality? = runCatching {
+        db.firstOf(
+            "SELECT a.municipio, a.cd_mun, a.geom FROM area_rtree r JOIN area a ON a.id = r.id " +
+                "WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ? AND a.municipio IS NOT NULL",
+            lon, lon, lat, lat,
+        ) { r ->
+            val geom = r.blobOrNull(2) ?: return@firstOf null
+            val inside = Codec.decodeParts(geom).count { ring -> Geodesy.contains(ring, lon, lat) } % 2 == 1
+            val name = r.textOrNull(0)?.ifBlank { null }
+            if (inside && name != null) Municipality(r.textOrNull(1)?.ifBlank { null }, name) else null
+        }
+    }.getOrNull()
+
     private fun nearestVia(lat: Double, lon: Double, maxM: Double): AddressRules.Hit? {
         val (dLat, dLon) = AddressRules.degrees(lat, maxM)
         var best: AddressRules.Hit? = null

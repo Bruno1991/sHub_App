@@ -110,35 +110,24 @@ class PackagesTest {
     }
 
     @Test
-    fun `pmtiles header and gzip metadata from a file`() {
-        val meta = """{"description":"Mosaico <b>CBERS-4A</b> 2 m","attribution":"<a href=\"x\">INPE</a>"}""".toByteArray()
-        val gz = java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(meta) } }.toByteArray()
-        val header = ByteBuffer.wrap(pmtilesHeader(12, 16, doubleArrayOf(-61.6, -11.9, -61.0, -11.1))).order(ByteOrder.LITTLE_ENDIAN)
-            .putLong(24, PmtilesHeader.SIZE.toLong()).putLong(32, gz.size.toLong()).array()
-        val f = Files.createTempFile("detalhe", ".pmtiles").toFile().apply { deleteOnExit(); writeBytes(header + gz) }
-        val info = PmtilesInfo.read(f)!!
-        assertEquals(16, info.header.maxZoom)
-        assertEquals("Mosaico CBERS-4A 2 m", info.description)
-        assertEquals("INPE", info.attribution)
-        f.delete()
+    fun `credits join the root package, the region and its areas without repeats`() {
+        val m = RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite"))
+        val root = listOf("Mapa © Google", "Endereços: IBGE – CNEFE")
+        val r = ActiveRegion(m, null, null, null, null, null, null, rootAttribution = root + m.attribution.take(1))
+        assertEquals(root, r.attribution.take(2))
+        assertEquals((root + m.attribution).distinct(), r.attribution)
+        assertNull("sem banco da raiz nem malha antiga, não há município", r.municipalityAt(-11.4, -61.4))
     }
 
     @Test
-    fun `package detail rows for the settings submenu`() {
-        val m = RegionManifest.parse(manifestJson("satellite_detail" to "detalhe_ro.pmtiles", "network" to "rede_ro.sqlite"))
-        val h = PmtilesHeader.parse(pmtilesHeader(12, 16, doubleArrayOf(-61.6, -11.9, -61.0, -11.1)))!!
-        val rows = PackageDetails.rows(m, m.file(PackageKind.SATELLITE_DETAIL)!!, PmtilesInfo(h, "Cacoal 2 m", null), java.time.ZoneOffset.UTC).toMap()
-        assertEquals("2026.11.10.1230", rows["Versão do pacote"])
-        assertEquals("10/11/2026 12:30", rows["Gerado em"])
-        assertEquals("abababababab…", rows["SHA-256"])
-        assertEquals("Imagem CBERS-4A © INPE (CC BY 4.0)", rows["Fonte"])
-        assertEquals("12 a 16", rows["Zoom"])
-        assertEquals("WebP", rows["Tiles"])
-        assertEquals("Cacoal 2 m", rows["Descrição"])
-        val net = PackageDetails.rows(m, m.file(PackageKind.NETWORK)!!, zone = java.time.ZoneOffset.UTC).toMap()
-        assertEquals("Base GPKG da distribuidora", net["Fonte"])
-        assertNull(net["Zoom"])
-        assertEquals("Contém dados modificados Copernicus Sentinel", PackageDetails.source(PackageKind.SATELLITE, m.attribution))
+    fun `municipality uf comes from the ibge code, not from the active region`() {
+        assertEquals("MT", IbgeUf.sigla("5103304"))
+        assertEquals("RO", IbgeUf.sigla("1100015"))
+        assertNull(IbgeUf.sigla(null))
+        assertNull(IbgeUf.sigla("9"))
+        val r = ActiveRegion(RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite")), null, null, null, null, null, null)
+        assertEquals("MT", r.ufOf(Municipality("5103304", "Comodoro")))
+        assertEquals("RO", r.ufOf(Municipality(null, "Cacoal")))
     }
 
     @Test

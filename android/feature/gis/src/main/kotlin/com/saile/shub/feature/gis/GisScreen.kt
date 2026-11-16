@@ -55,7 +55,6 @@ import com.saile.shub.core.map.NetworkSymbols
 import com.saile.shub.data.device.ExternalApps
 import com.saile.shub.data.device.LocationTracker
 import com.saile.shub.data.packages.ActiveRegion
-import com.saile.shub.data.packages.InstalledRegion
 import com.saile.shub.data.packages.Viewport
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
@@ -72,15 +71,10 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
 
-/**
- * [regions] = regiões instaladas (para o seletor nas Configurações); [onSelectRegion] troca a região em uso
- * (o app reabre os bancos e esta tela recebe a nova [region]).
- */
+/** Mapa da região em uso ([region]); trocar a região (Atualizações) recria a tela com a nova. */
 @Composable
 fun GisScreen(
     region: ActiveRegion,
-    regions: List<InstalledRegion>,
-    onSelectRegion: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -175,14 +169,15 @@ fun GisScreen(
         shownRegion = region.uf
     }
 
-    // estilo: recarrega ao trocar a região, o mapa base ou os nomes no satélite; os ícones entram junto com o estilo
-    LaunchedEffect(map, region, ui.baseMode, ui.streetNames) {
+    // estilo: recarrega ao trocar a região ou o mapa base; os ícones entram junto com o estilo
+    LaunchedEffect(map, region, ui.baseMode) {
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
         // camada Padrão: o mapa mundial (2.7.0) ou, sem ele, o padrao_<uf>; os rótulos sobre o satélite vêm do vetorial
         val standard = region.worldBasemap?.let { BaseMap(it, region.worldBasemapRaster) } ?: region.basemap?.let { BaseMap(it) }
-        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, ui.streetNames, labels = region.basemap)
+        // nomes das ruas sobre o satélite sempre ligados quando houver mapa vetorial (2.8.0: sem ajuste)
+        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, streetNames = true, labels = region.basemap)
         val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->
@@ -288,7 +283,7 @@ fun GisScreen(
             MessageBar(it, { message = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 80.dp))
         }
 
-        if (showSettings) GisSettingsScreen(ui, region, icons, controller, regions, onSelectRegion, onBack = { showSettings = false })
+        if (showSettings) GisSettingsScreen(ui, region, icons, controller, onBack = { showSettings = false })
     }
 }
 

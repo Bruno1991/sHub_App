@@ -2,18 +2,11 @@
 <!-- Textos das telas (pt-BR). Textos de funções puras testadas na JVM ficam no código. -->
 <resources>
     <string name="gis_configuracoes">Configurações</string>
-    <string name="gis_dados_da_regiao">Dados da região</string>
     <string name="gis_elementos_gpkg">Elementos GPKG</string>
     <string name="gis_fechar">Fechar</string>
     <string name="gis_limpar">Limpar</string>
     <string name="gis_mapas">Mapas</string>
-    <string name="gis_municipios_baixados">Municípios baixados</string>
-    <!-- %1$s = arquivos não instalados, separados por vírgula -->
-    <string name="gis_nao_instalados">Não instalados: %1$s</string>
-    <string name="gis_nenhum_banco_instalado">Nenhum banco instalado.</string>
-    <string name="gis_nomes_das_ruas_no_satelite">Nomes das ruas no satélite</string>
-    <string name="gis_regiao">Região</string>
-    <string name="gis_satelite_detalhado_e_enderecos_sao_baixa">Satélite detalhado e endereços são baixados por município, em Atualizações.</string>
+    <string name="gis_baixe_satelite">Camada satélite de %1$s: baixe em Atualizações para mesclar com o mapa padrão.</string>
     <string name="gis_sem_elementos_da_rede_nesta_regiao">Sem elementos da rede nesta região.</string>
     <string name="gis_uc_medidor_cliente_ativo_ou_coordenada">UC, medidor, cliente, ativo ou coordenada</string>
     <string name="gis_voltar">Voltar</string>

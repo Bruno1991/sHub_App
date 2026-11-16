@@ -96,6 +96,8 @@ data class UpdatesModel(
             val total = updates.sumOf { it.bytes }
             val headline = when {
                 s.lastCheck == null && s.regions.isEmpty() -> "Ainda não verificado"
+                // região instalada no aparelho que o servidor não lista (catálogo vazio): não é "nada instalado"
+                updates.isEmpty() && active == null && activeUf != null -> "Nada publicado no servidor"
                 updates.isEmpty() && active == null -> "Nenhuma região instalada"
                 updates.isEmpty() -> "Tudo atualizado"
                 updates.size == 1 -> "1 atualização disponível"

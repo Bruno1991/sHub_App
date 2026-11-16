@@ -3,7 +3,8 @@
  * em Base64) e a assinatura; o app verifica com a chave pública embutida e confere o SHA-256 de cada arquivo.
  *
  * Drive:  <raiz>/sHub_latest.apk, app_manifest.json(.sig)
- *         <raiz>/mapa_mundi_osm.pmtiles, mapa_manifest.json(.sig)                      (mapa padrão mundial, v9)
+ *         <raiz>/mapa_manifest.json(.sig) + arquivos que ele declara                   (pacote da raiz, v9; app 2.8.0:
+ *                                      mapa_brasil_google.pmtiles e enderecos.sqlite[.gz])
  *         <raiz>/<uf>/manifest_<uf>.json(.sig) + arquivos listados no manifesto       (pacote base)
  *         <raiz>/<uf>/areas_<uf>.json  índice dos municípios (áreas: v7, app 2.4.0), gerado pelo pipeline a partir
  *                                      de <uf>/<município>/manifest_<uf>_<município>.json(.sig) + arquivos
@@ -141,7 +142,7 @@ async function readApp(env, top) {
   return { manifest, signature, id: apk.id, name: apk.name };
 }
 
-/** Mapa padrão mundial (v9): manifesto assinado na raiz; baixável só o que ele declara. */
+/** Pacote da raiz (v9; 2.8.0: mapa padrão do Brasil e banco de endereços): manifesto assinado; baixável só o que ele declara. */
 async function readMap(env, top) {
   const mm = top.find((f) => !f.folder && f.name === "mapa_manifest.json");
   const ms = top.find((f) => !f.folder && f.name === "mapa_manifest.json.sig");

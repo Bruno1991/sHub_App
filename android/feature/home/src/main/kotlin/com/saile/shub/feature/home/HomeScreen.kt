@@ -74,19 +74,16 @@ data class HomeStatus(
     val newDataVersion: String? = null,
     /** Municípios baixados e espaço ocupado pelos dados (null = ainda não medido). */
     val installedAreas: Int? = null,
-    val storageUsed: Long? = null,
 )
 
-/** Linha de baixo do "sHub" (função pura, testada): só o que foi baixado. O app não tem região nem estado "dele". */
+/**
+ * Linha de baixo do "sHub" (função pura, testada): versão do app e municípios baixados. O app não tem região nem
+ * estado "dele"; o espaço ocupado fica só em Configurações → Armazenamento (2.8.0).
+ */
 object HomeHeader {
-    fun line(appVersion: String, areas: Int?, bytes: Long?): String {
+    fun line(appVersion: String, areas: Int?): String {
         val parts = mutableListOf("App $appVersion")
         if (areas != null && areas > 0) parts += if (areas == 1) "1 município" else "$areas municípios"
-        when {
-            bytes == null -> Unit
-            bytes > 0 -> parts += "${Formats.bytes(bytes)} no aparelho"
-            else -> parts += "sem dados baixados"
-        }
         return parts.joinToString(" · ")
     }
 }
@@ -109,7 +106,7 @@ fun HomeScreen(
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.home_shub), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text(
-                    HomeHeader.line(appVersion, status.installedAreas, status.storageUsed),
+                    HomeHeader.line(appVersion, status.installedAreas),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

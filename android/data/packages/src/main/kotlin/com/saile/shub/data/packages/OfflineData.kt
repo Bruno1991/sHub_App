@@ -30,10 +30,14 @@ data class ActiveRegion(
     val addresses: AddressDb? = null,
     /** Municípios baixados pelo usuário, em ordem de nome. */
     val areas: List<ActiveArea> = emptyList(),
-    /** Mapa padrão mundial (raiz do Drive, 2.7.0); quando instalado, é a camada Padrão no lugar do [basemap]. */
+    /** Mapa padrão da raiz do Drive (2.8.0: Google, Brasil); quando instalado, é a camada Padrão no lugar do [basemap]. */
     val worldBasemap: File? = null,
-    /** O mapa mundial é imagem (raster) e não vetorial: sem rótulos próprios (lido do cabeçalho do PMTiles). */
+    /** O mapa da raiz é imagem (raster) e não vetorial: sem rótulos próprios (lido do cabeçalho do PMTiles). */
     val worldBasemapRaster: Boolean = false,
+    /** Banco de endereços da raiz (2.8.0, CNEFE com o município): vale em qualquer camada, no sGis e no sFoto. */
+    val rootAddresses: AddressDb? = null,
+    /** Créditos do pacote da raiz instalado (mapa padrão e endereços), lidos do manifesto assinado. */
+    val rootAttribution: List<String> = emptyList(),
     /** O usuário pediu a camada satélite desta UF (opcional desde o 2.7.0). */
     val satelliteWanted: Boolean = true,
 ) {
@@ -41,11 +45,26 @@ data class ActiveRegion(
     val satelliteDetails: List<File> get() = listOfNotNull(satelliteDetail) + areas.mapNotNull { it.satelliteDetail }
 
     /**
-     * Banco de endereços para o ponto: o da área do município [code] (do MunicipalityDb); senão o da primeira área
-     * cujo retângulo contém o ponto; senão o do pacote base (legado).
+     * Banco de endereços para o ponto: o da raiz (2.8.0); sem ele, o da área do município [code]; senão o da
+     * primeira área cujo retângulo contém o ponto; senão o do pacote base (legado).
      */
-    fun addressesFor(code: String?, lat: Double, lon: Double): AddressDb? =
-        AreaChoice.pick(areas.filter { it.addresses != null }, code, lat, lon, { it.code }, { it.manifest.bounds })?.addresses ?: addresses
+    fun addressesFor(code: String?, lat: Double, lon: Double): AddressDb? = rootAddresses
+        ?: AreaChoice.pick(areas.filter { it.addresses != null }, code, lat, lon, { it.code }, { it.manifest.bounds })?.addresses
+        ?: addresses
+
+    /** Município do ponto: pelo banco de endereços da raiz (2.8.0) ou, em pacote antigo, pela malha da região. */
+    fun municipalityAt(lat: Double, lon: Double): Municipality? =
+        rootAddresses?.municipality(lat, lon) ?: municipalities?.find(lat, lon)
+
+    /** Créditos de tudo o que está instalado: raiz (mapa e endereços), pacote da UF e municípios, sem repetidos. */
+    val attribution: List<String>
+        get() = (rootAttribution + manifest.attribution + areas.flatMap { it.manifest.attribution }).distinct()
+
+    /** UF do município: pelos 2 primeiros dígitos do código IBGE (o banco da raiz junta UFs); senão a da região. */
+    fun ufOf(m: Municipality): String = IbgeUf.sigla(m.code) ?: uf.uppercase()
+
+    /** "Cacoal - RO" do ponto; null fora da região. */
+    fun locate(lat: Double, lon: Double): String? = municipalityAt(lat, lon)?.let { "${it.name} - ${ufOf(it)}" }
 
     val uf: String get() = manifest.region
 
@@ -64,9 +83,6 @@ data class ActiveRegion(
         PackageKind.WORLD_BASEMAP -> worldBasemap != null
     }
 }
-
-/** Região instalada no aparelho (para escolher qual usar). */
-data class InstalledRegion(val uf: String, val name: String, val version: String)
 
 /**
  * Repositório único dos dados offline. Abre os bancos da região ativa e os reabre depois de uma
@@ -88,7 +104,8 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         val m = uf?.let { store.installed(it, verifier) }
         // um manifesto lido e verificado, reaproveitado para todos os arquivos do pacote base
         fun file(kind: PackageKind) = store.file(m!!, kind)
-        val world = store.installedMap(RegionManifest.WORLD_MAP, verifier)?.let { store.file(it, PackageKind.WORLD_BASEMAP) }
+        val root = store.installedMap(RegionManifest.WORLD_MAP, verifier)
+        val world = root?.let { store.file(it, PackageKind.WORLD_BASEMAP) }
         _active.value = if (uf == null || m == null) null else ActiveRegion(
             manifest = m,
             basemap = file(PackageKind.BASEMAP),
@@ -108,15 +125,12 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
             }.sortedBy { it.manifest.name.lowercase() },
             worldBasemap = world,
             worldBasemapRaster = world?.let { PmtilesHeader.read(it)?.isRaster } ?: false,
+            rootAddresses = root?.let { store.file(it, PackageKind.ADDRESSES) }?.let { runCatching { AddressDb(it) }.getOrNull() },
+            rootAttribution = root?.attribution.orEmpty(),
             satelliteWanted = store.wantsSatellite(uf),
         )
         previous?.databases()?.forEach { runCatching { it.close() } }
         _ready.value = true
-    }
-
-    /** Regiões instaladas com assinatura válida, em ordem de UF. */
-    fun installedRegions(): List<InstalledRegion> = store.installedRegions().mapNotNull { uf ->
-        store.installed(uf, verifier)?.let { InstalledRegion(it.region, it.name, it.version) }
     }
 
     /** Troca a região em uso (escolha persistida) e reabre os bancos. Chamar fora da thread principal. */
@@ -129,7 +143,19 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
 
 /** Bancos abertos de um estado (para fechar quando ele é substituído). */
 internal fun ActiveRegion.databases(): List<Closeable> =
-    listOfNotNull(network, clients, municipalities, addresses) + areas.mapNotNull { it.addresses }
+    listOfNotNull(network, clients, municipalities, addresses, rootAddresses) + areas.mapNotNull { it.addresses }
+
+/** Sigla da UF pelo código IBGE do município (2 primeiros dígitos). */
+object IbgeUf {
+    private val BY_CODE = mapOf(
+        "11" to "RO", "12" to "AC", "13" to "AM", "14" to "RR", "15" to "PA", "16" to "AP", "17" to "TO",
+        "21" to "MA", "22" to "PI", "23" to "CE", "24" to "RN", "25" to "PB", "26" to "PE", "27" to "AL", "28" to "SE",
+        "29" to "BA", "31" to "MG", "32" to "ES", "33" to "RJ", "35" to "SP", "41" to "PR", "42" to "SC", "43" to "RS",
+        "50" to "MS", "51" to "MT", "52" to "GO", "53" to "DF",
+    )
+
+    fun sigla(code: String?): String? = code?.takeIf { it.length >= 2 }?.let { BY_CODE[it.take(2)] }
+}
 
 /** Escolha da área para um ponto (função pura, testada na JVM). */
 object AreaChoice {
