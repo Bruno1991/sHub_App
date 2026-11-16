@@ -33,24 +33,20 @@ zooms, limites cruzando a área do pacote e arquivo não truncado.
 |---|---|---|
 | `rede_<uf>.sqlite` | camadas e elementos; geometria em formato binário próprio; atributos em array alinhado a `layer.columns` | R*Tree por camada (`rtree_<id>`), FTS4 sem conteúdo |
 | `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
-| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (tipo `satellite_uf`, só baixa se o usuário pedir; apps < 2.7.0 ignoram), recortada pelo polígono da UF (`ingest.py --modo estado`); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
+| `enderecos_<uf>.sqlite` | banco de endereços (CNEFE 2022 do IBGE): rua, bairro, urbano/rural e município por setor censitário; carimbo do sFoto e popup do sGis | R*Tree |
+| `padrao_<uf>.pmtiles` | mapa padrão: Google, camada "mapa", raster WebP z0-16, polígono da UF + 10 km com recorte no pixel (até o 2.7 era OSM vetorial) | — |
+| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (tipo `satellite_uf`, só baixa se o usuário pedir; apps < 2.7.0 ignoram), Google z0-16, polígono da UF + 10 km, recorte no pixel com alfa (gerada no `s_Mosaic_Sat` por `tools/google_tiles.py`); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
 
-No 2.8.0 saíram do pacote da UF o `padrao_<uf>.pmtiles` (OpenStreetMap) e o `municipios_<uf>.sqlite` (malha do IBGE).
-`build_region.py` não recorta mais o Protomaps (`basemap.py` e `worldmap.py` apagados) e gera o banco de endereços da UF
-sem ruas do OSM (tabela `via` vazia; a rua vem do ponto do CNEFE mais próximo), com `municipio`/`cd_mun` na tabela
-`area` (meta `enderecos_schema=2`). A malha do IBGE só serve de geometria de cobertura/corte no pipeline: nunca é
-entregue nem creditada no mapa.
-### Pacote da raiz (2.8.0)
-
-`pipeline/build_raiz.py` (substitui o `build_mundi.py`) gera, na **raiz** do Drive (ao lado do APK), o
-`mapa_brasil_google.pmtiles` (mapa padrão do Brasil: Google Maps camada "mapa", raster WebP z5-11, recortado pelo
-polígono do Brasil; gerado no `s_Mosaic_Sat` por `tools/google_mapa_brasil.py`), o `enderecos.sqlite` (CNEFE 2022 do
-IBGE com bairro, urbano/rural e município por setor censitário; união das UFs publicadas, hoje só RO; `.gz` no
-transporte) e o manifesto assinado próprio `mapa_manifest.json` (`map: "mundi"` mantido como id técnico, mesma chave;
-kinds `world_basemap` e `addresses`; créditos "Mapa © Google" e IBGE/CNEFE). O Worker v9 o entrega em `map` do
-`/catalog` sem mudança de comportamento; o app guarda em `files/regions/_mapas/mundi/` e usa o mapa como camada Padrão
-e o banco de endereços em qualquer camada (`ActiveRegion.rootAddresses`).
+Organização do 2.8.0 (decisão de 16/11/2026): tudo por UF; a raiz do Drive só tem o APK. Um pacote da raiz com mapa e
+endereços (`build_raiz.py`) foi feito e descartado no mesmo dia; o app ainda lê um `mapa_manifest.json` da raiz se
+existir (compatível com o 2.7.0), mas o pipeline não gera mais. Saiu do pacote da UF o `municipios_<uf>.sqlite`
+(`LEGACY_KINDS`; o município vem do banco de endereços). `build_region.py` não recorta mais o Protomaps (`basemap.py` e
+`worldmap.py` apagados), copia o `padrao_<uf>`/`satelite_<uf>` das fontes e gera o banco de endereços direto no pacote
+(sem ruas do OSM: tabela `via` vazia, a rua vem do ponto do CNEFE mais próximo; `municipio`/`cd_mun` na tabela `area`,
+meta `enderecos_schema=2`). A malha do IBGE só serve de geometria de cobertura/corte: nunca é entregue nem creditada.
+`<uf>/fontes/` espelha `.data/sources/<uf>/` e nunca é entregue; `.data/packages/<uf>/` espelha `<uf>/` (entregáveis em
+`<uf>/` porque o Worker e os apps instalados leem de lá).
 
 ### Pacotes por município (2.4.0)
 
@@ -96,7 +92,7 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 
 Sem ativação desde o 2.2.0 / Worker v5 (fase de testes): as rotas de leitura do Worker são abertas e o app não assina
 as requisições. "Verificar atualizações" (Home e Atualizações) faz um pedido só, `/catalog?force=1` (Worker v9 no ar:
-regiões, municípios, pacote da raiz (mapa e endereços) e app; ETag/304; Worker antigo sem `/catalog` cai para `/regions` + `/regions/<uf>`
+regiões, municípios, app; ETag/304; Worker antigo sem `/catalog` cai para `/regions` + `/regions/<uf>`
 + `/app`); se o
 servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Baixar atualização**, que já inicia o
 download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
@@ -115,11 +111,11 @@ que ainda exige a mesma assinatura de release.
 
 - Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
   nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
-- Camada Padrão: o mapa do Google da raiz (raster, com os nomes das ruas do próprio Google; `BaseMap` lê o tipo de
-  tile do cabeçalho). Ao abrir o app o sGis começa no Padrão.
+- Camada Padrão: `padrao_<uf>` (mapa do Google, raster, com os nomes das ruas do próprio Google; `BaseMap` lê o tipo de
+  tile do cabeçalho, `ActiveRegion.basemapRaster`); sem ele, o mapa da raiz (legado). Ao abrir o app o sGis começa no Padrão.
 - Satélite (2.7.0: **mescla** com o Padrão): mapa padrão por baixo (aparece onde não há imagem) →
-  satélite da UF (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos vetoriais só se ainda
-  houver um `padrao_<uf>` antigo instalado (o ajuste "Nomes das ruas no satélite" foi removido no 2.8.0; com o pacote novo
+  satélite da UF (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos vetoriais só de um
+  `padrao_<uf>` vetorial antigo (o ajuste "Nomes das ruas no satélite" foi removido no 2.8.0; com o pacote novo
   não há rótulos sobre o satélite) → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
   12.3 monta o TileJSON com bounds/minzoom/maxzoom do cabeçalho e responde "sem conteúdo" fora deles, por isso o
   estilo não declara esses campos. `PmtilesHeader` lê o mesmo cabeçalho só para mostrar zoom e descrição nas

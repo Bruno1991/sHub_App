@@ -121,7 +121,7 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
 
 ## 9. Camadas do mapa (app 2.7.0 / Worker v9, decisão do usuário em 15/11/2026)
 
-- **Mapa padrão mundial (2.7.0; trocado no 2.8.0, ver §10).** `mapa_mundi_osm.pmtiles` (histórico) na raiz do Drive, com manifesto assinado próprio
+- **Mapa padrão mundial (2.7.0; descartado no 2.8.0, ver §10).** `mapa_mundi_osm.pmtiles` (histórico) na raiz do Drive, com manifesto assinado próprio
   (`mapa_manifest.json`: `map: "mundi"` no lugar de `region`, mesma chave, kind `world_basemap`). O Worker v9 o entrega
   em `map` do `/catalog` (manifesto em Base64, assinatura e links só do que ele declara); apps antigos ignoram o campo.
   O app o guarda em `files/regions/_mapas/mundi/` com a mesma troca atômica (nunca vira região nem região ativa), o
@@ -140,19 +140,18 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
 - **Tipo do mapa pelo cabeçalho.** O app lê o tipo de tile do PMTiles (byte 99): vetorial usa o estilo do sGis; raster
   é desenhado como imagem (o mapa do Google do 2.8.0 é raster, sem rótulos próprios do app).
 
-## 10. Pacote da raiz (app 2.8.0 / Worker v9, decisão do usuário em 16/11/2026)
+## 10. Tudo por UF (app 2.8.0 / Worker v9, decisão do usuário em 16/11/2026)
 
-- **Raiz do Drive**: `sHub_latest.apk` + `app_manifest.json(.sig)`, `mapa_brasil_google.pmtiles` (Google Maps camada
-  "mapa", raster WebP z5-11, recortado pelo polígono do Brasil), `enderecos.sqlite` (CNEFE 2022 do IBGE com bairro,
-  urbano/rural e município por setor censitário; união das UFs publicadas, hoje só RO; `.gz` no transporte) e
-  `mapa_manifest.json(.sig)` (`map: "mundi"` mantido como id técnico; kinds `world_basemap` e `addresses`; créditos
-  "Mapa © Google" e IBGE/CNEFE). O Worker v9 já serve o que o manifesto da raiz declara: sem mudança de comportamento.
-- **Pasta da UF**: `manifest_<uf>.json(.sig)`, `rede_<uf>`, `clientes_<uf>` e `satelite_<uf>.pmtiles`. Saíram
-  `padrao_<uf>.pmtiles` e `municipios_<uf>.sqlite`. Municípios por pasta (`<uf>/<município>/`, `areas_<uf>.json`) são
-  legado: o código os suporta, mas não fazem parte da organização nova.
-- **App 2.8.0**: o mapa do Google é a camada Padrão e o `enderecos.sqlite` vale em qualquer camada
-  (`ActiveRegion.rootAddresses`; município vindo dele).
-- **Compatibilidade com o 2.7.0**: o 2.7.0 que ler o manifesto novo da raiz baixa o mapa e o `enderecos.sqlite`, mas
-  perde o nome do município no carimbo (sem `municipios_<uf>`) até atualizar para o 2.8.0.
+- **Raiz do Drive**: só `sHub_latest.apk` + `app_manifest.json(.sig)`. Um pacote da raiz com mapa e endereços foi feito e
+  descartado no mesmo dia. O app ainda lê um `mapa_manifest.json` da raiz se existir (compatível com o 2.7.0); o pipeline
+  não o gera mais.
+- **Pacote da UF** (`manifest_<uf>.json(.sig)`): `rede_<uf>`, `clientes_<uf>`, `enderecos_<uf>.sqlite` (CNEFE 2022 com
+  bairro, urbano/rural e município por setor), `padrao_<uf>.pmtiles` (tipo `basemap_uf`: agora o mapa do Google, raster z0-16, polígono da
+  UF + 10 km) e `satelite_<uf>.pmtiles` (Google z0-16, opcional, tipo `satellite_uf`). Saiu `municipios_<uf>.sqlite`.
+  Municípios por pasta (`<uf>/<município>/`, `areas_<uf>.json`) são legado: o código os suporta, fora da organização nova.
+  O Worker v9 serve o que os manifestos declaram: sem mudança de comportamento.
+- **App 2.8.0**: Padrão = `padrao_<uf>` (raster, lido do cabeçalho); endereços pelo banco da UF primeiro (depois raiz e
+  áreas, legado); município por `addresses.municipality`.
+- **Compatibilidade com o 2.7.0**: o mapa do Google vai com o tipo `basemap_uf` (mesma saída do `satellite_uf`): o 2.7.0 não conhece o tipo, ignora o arquivo e nunca tenta desenhar o raster como vetorial; fica sem mapa padrão (o `padrao_<uf>` OSM sai do manifesto) e sem o nome do município no carimbo (sem `municipios_<uf>`) até atualizar para o 2.8.0; baixa o `enderecos_<uf>`.
 - **Estado**: publicação do 2.8.0 ainda não feita (depende de OK do usuário).
 

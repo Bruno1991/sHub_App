@@ -21,12 +21,12 @@ Guarde cópias fora do PC (roteiro de backup e de troca de chave: RUNBOOKS.md §
 ## 1. Atualizar os dados de uma região
 
 Coloque as fontes em `.data/sources/<uf>/`: `rede_<uf>.gpkg`, `clientes_<uf>.json` (os nomes antigos `rd_`/`uc_` ainda
-são aceitos) e `satelite_<uf>.pmtiles` (camada satélite da
-UF, opcional no app desde o 2.7.0; recortada pelo polígono da UF com `ingest.py --modo estado`; §1.6). `detalhe_<uf>.pmtiles` no pacote base é legado (até o 2.3.x): o satélite de
-alta resolução é por município desde o 2.4.0 (§1.2).
-Desde o 2.8.0 o pacote da UF não leva `padrao_<uf>.pmtiles` (OpenStreetMap) nem `municipios_<uf>.sqlite` (malha do IBGE).
-O banco de endereço da UF (`enderecos_<uf>.sqlite`, intermediário do `build_raiz.py`, sem ruas do OSM: tabela `via` vazia, a
-rua vem do ponto do CNEFE mais próximo; `municipio`/`cd_mun` na tabela `area`, meta `enderecos_schema=2`) usa as fontes do IBGE
+são aceitos), `padrao_<uf>.pmtiles` (mapa do Google, raster z0-16) e `satelite_<uf>.pmtiles` (camada satélite da UF,
+opcional no app desde o 2.7.0), os dois gerados no `s_Mosaic_Sat` (§1.5 e §1.6). `detalhe_<uf>.pmtiles` no pacote é
+legado (até o 2.3.x): o satélite de alta resolução é por município desde o 2.4.0 (§1.2).
+O banco de endereços da UF (`enderecos_<uf>.sqlite`, tipo `addresses`) é gerado direto no pacote pelo `build_region.py`,
+sem ruas do OSM (tabela `via` vazia; a rua vem do ponto do CNEFE mais próximo; `municipio`/`cd_mun` na tabela `area`,
+meta `enderecos_schema=2`), a partir das fontes do IBGE
 `enderecos-cnefe_<uf>.zip`, `setores-ibge_<uf>.gpkg` e `bairros-ibge_<uf>.gpkg`, que o pipeline baixa sozinho se faltarem
 (Censo 2022, dados públicos; atribuição no manifesto). RO: ~2–3 min.
 
@@ -62,11 +62,11 @@ O padrão vale para todas as UFs e está em `pipeline/shub_pipeline/layout.py`:
 energisa-data/
   README.md                         o que há na pasta e o padrão de nomes (gerado)
   sHub_latest.apk, app_manifest.json(.sig)
-  mapa_brasil_google.pmtiles, enderecos.sqlite(.gz), mapa_manifest.json(.sig)   pacote da raiz (§1.5)
   <uf>/                             sigla minúscula
     README.md                       pacote base, lista de municípios, versões (gerado a cada --publish)
-    manifest_<uf>.json(.sig)        pacote da UF: rede_/clientes_<uf>.sqlite,
-                                    satelite_<uf>.pmtiles (sem padrao_/municipios_ desde o 2.8.0)
+    manifest_<uf>.json(.sig)        pacote da UF: rede_/clientes_/enderecos_<uf>.sqlite,
+                                    padrao_/satelite_<uf>.pmtiles (sem municipios_ desde o 2.8.0)
+    fontes/                         espelho de .data/sources/<uf>/ (entradas do pipeline), nunca entregue
     <município>/                    (legado, fora da organização nova) um pacote por município (slug: sem acento, minúsculo, com "-"; ex.: porto-velho)
       README.md                     o que há no pacote do município (gerado pelo build_area.py)
       manifest_<uf>_<município>.json(.sig)
@@ -86,7 +86,7 @@ desde o 2.4.0 (Worker v7: `areas` em `/catalog` e `/regions/<uf>`). Apps 2.3.x i
 ### 1.2 Pacotes por município
 
 **Ingestão automática (recomendada):** jogue os `.pmtiles` de satélite, com qualquer nome, em `.data/entrada/` e rode
-`pipeline/ingest.py`. Ele lê cabeçalho, diretórios e metadados (ignora mapas padrão, como `padrao_mundi.pmtiles` e o `mapa_brasil_google.pmtiles`,
+`pipeline/ingest.py`. Ele lê cabeçalho, diretórios e metadados (ignora mapas padrão, como `padrao_mundi.pmtiles`,
 detecta tipo de tile, zooms, limites, origem e UF pelo arquivo/metadados), descobre os municípios que o arquivo cobre em pelo
 menos metade (malha do IBGE), recorta um PMTiles por município (preservando os já existentes com zoom maior, salvo com
 `--substituir`) ou o polígono da UF inteira (`--modo estado` → `satelite_<uf>.pmtiles`) e chama o `build_area.py`. Um arquivo com
@@ -172,7 +172,7 @@ recusada (um erro de digitação nunca vira "a UF inteira"). Abrir uma UF = acre
 `build_uf.py --uf <UF>`; nenhum código muda por UF. O comando obtém sozinho o que falta:
 
 - CNEFE e setores do IBGE e a malha de municípios (esta só como geometria de cobertura/corte; nunca entregue nem
-  creditada no mapa) para o banco de endereços intermediário da UF, só dentro da cobertura;
+  creditada no mapa) para o banco de endereços da UF, só dentro da cobertura;
 - os pacotes das áreas (`build_area.py`), depois do pacote base.
 
 (Até o 2.7.0 este passo recortava o `padrao_<uf>.pmtiles` do Protomaps; saiu no 2.8.0, junto com `basemap.py`.)
@@ -209,47 +209,40 @@ os ids das fontes (UPDATES.md §7); os créditos do pacote base saem do registro
   (`attribution`/`description`: Copernicus/Sentinel, Google, Esri, CBERS → `origem` do registro). Sem declaração, sai
   sem linhagem nem crédito e o `build_region` avisa.
 
-### 1.5 Pacote da raiz: mapa do Brasil e endereços (2.8.0)
+### 1.5 Mapa padrão da UF (2.8.0)
 
-Na **raiz** de `energisa-data/` (ao lado do APK): `mapa_brasil_google.pmtiles` (camada Padrão do app), `enderecos.sqlite`
-(`.gz` no transporte) e o manifesto assinado `mapa_manifest.json(.sig)` (`map: "mundi"` como id técnico; kinds
-`world_basemap` e `addresses`). Substitui o `mapa_mundi_osm.pmtiles` e o `build_mundi.py` do 2.7.0.
+Decisão de 16/11/2026: tudo por UF. A raiz de `energisa-data/` só tem o APK (`sHub_latest.apk` + `app_manifest.json(.sig)`);
+um pacote da raiz com mapa e endereços (`build_raiz.py`, `mapa_brasil_google.pmtiles`, `enderecos.sqlite`) foi feito e
+descartado no mesmo dia (`layout.ROOT_DELIVERED = {}`). O app ainda lê um `mapa_manifest.json` da raiz se existir
+(2.7.0), mas o pipeline não o gera.
 
-1. **Gerar o mapa no `s_Mosaic_Sat`** (Google Maps camada "mapa", raster WebP z5-11, recortado pelo polígono do Brasil;
-   o usuário pediu z9-11 e z5-8 entram só para o mapa não sumir ao afastar):
+`<uf>/padrao_<uf>.pmtiles` é o mapa do Google (camada "mapa", raster WebP z0-16, polígono da UF + 10 km com recorte no
+pixel; até o 2.7 era OSM vetorial). Gerado no `s_Mosaic_Sat` e copiado para as fontes:
 
-   ```bash
-   cd ../s_Mosaic_Sat
-   python tools/google_mapa_brasil.py --out workspace/out/mapa_brasil_google.pmtiles --minzoom 5 --maxzoom 11 --workers 8
-   # retomável (cache SQLite em workspace/google_mapa_brasil/); para com código 2 se o Google bloquear
-   ```
+```bash
+cd ../s_Mosaic_Sat
+.venv/Scripts/python tools/google_tiles.py --camada mapa --uf RO --buffer-km 10 --minzoom 0 --maxzoom 16 --out workspace/out/padrao_ro.pmtiles
+cp workspace/out/padrao_ro.pmtiles ../.data/sources/ro/padrao_ro.pmtiles
+cd ../s_Hub_App/pipeline && .venv/Scripts/python build_region.py --uf RO     # confere, credita pela origem e assina
+```
 
-2. **Gerar o pacote da raiz** (os endereços vêm de `../.data/work/<uf>/enderecos_<uf>.sqlite`, gerados pelo
-   `build_region.py` de cada UF; hoje só RO):
+Download retomável (cache SQLite); para com código 2 se o Google bloquear. O `checks.py` aceita o mapa raster ou vetorial;
+crédito e linhagem vêm da origem declarada nos metadados ("Mapa © Google", fonte `google-mapa`, `conferida=false`).
+Créditos do pacote de RO: "Mapa © Google", "Imagens © Google" e o do IBGE/CNEFE. Nada do OpenStreetMap é entregue nem
+creditado (saíram as fontes `osm-protomaps`, `osm-raster` e `ibge-malhas`).
 
-   ```bash
-   cd pipeline
-   .venv/Scripts/python build_raiz.py --mapa ../../s_Mosaic_Sat/workspace/out/mapa_brasil_google.pmtiles   # troca o mapa (conferido antes)
-   .venv/Scripts/python build_raiz.py                      # mantém o mapa atual e junta de novo os endereços
-   .venv/Scripts/python build_raiz.py --refazer-enderecos  # força a junção dos bancos das UFs
-   .venv/Scripts/python build_raiz.py --publish --canal teste
-   ```
+Pastas: `.data/sources/<uf>/` (entradas) é espelhada em `<uf>/fontes/` e nunca é entregue; `.data/packages/<uf>/` é espelho
+de `<uf>/`. Regra adotada: os entregáveis ficam em `<uf>/` porque o Worker e os apps instalados leem de lá.
 
-Saída em `.data/packages/raiz/`. O mapa e o banco passam por `checks.py` antes de entrar e de assinar; crédito e linhagem do
-mapa vêm da origem que o arquivo declara nos metadados ("Mapa © Google", fonte `google-mapa` do `config/fontes.toml`,
-`conferida=false`), os do banco são do IBGE/CNEFE. O manifesto é mantido se nada mudou. O app baixa o pacote junto com os
-dados de qualquer região; "Atualizar tudo" e a atualização automática o trazem para quem já tem dados. Nada do
-OpenStreetMap é entregue nem creditado (saíram as fontes `osm-protomaps`, `osm-raster` e `ibge-malhas`).
-
-**Publicação do 2.8.0: ainda não feita** (depende de OK do usuário). O 2.7.0 que ler o manifesto novo baixa o mapa e o
-`enderecos.sqlite`, mas perde o município no carimbo até atualizar.
+**Publicação do 2.8.0: ainda não feita** (depende de OK do usuário).
 
 ### 1.6 Camada satélite da UF (2.7.0)
 
 `<uf>/satelite_<uf>.pmtiles` (tipo `satellite_uf` no manifesto) é **opcional** no app: só quem pede (Atualizações →
 Camada satélite) baixa e recebe as atualizações; no sGis ela se mescla com o mapa padrão (o padrão aparece onde não há
 imagem). Apps < 2.7.0 ignoram o tipo (não baixam os GB sozinhos). Publicado em 16/11/2026 para RO: Google WebP z0-16,
-892.060 tiles, ~14 GB (o Sentinel anterior está em `.data/backup/sentinel-2026-11-15/`). Para gerar a partir de
+892.060 tiles, ~14 GB (2.7.0). No 2.8.0 o satélite é refeito com `tools/google_tiles.py --camada satelite` (polígono + 10 km,
+recorte no pixel com alfa, sem o z17; reaproveita o MBTiles z17 de `.data/sources/ro/` com `--base`) (o Sentinel anterior está em `.data/backup/sentinel-2026-11-15/`). Para gerar a partir de
 um mosaico (ferramentas em `pipeline/experimental/`, ver o README da pasta):
 
 ```bash

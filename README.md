@@ -6,7 +6,7 @@ automática só usa Wi-Fi.
 
 | Ferramenta | Para quê |
 |---|---|
-| **sGis** | Localizar elementos da rede elétrica e clientes no mapa offline: buscar UC/medidor/cliente/código/coordenada, ver as informações do banco, copiar e gerar rota no Google Maps. Mapa padrão do Brasil (Google Maps, da raiz do Drive) e, opcional, a camada satélite da UF mesclada por cima. |
+| **sGis** | Localizar elementos da rede elétrica e clientes no mapa offline: buscar UC/medidor/cliente/código/coordenada, ver as informações do banco, copiar e gerar rota no Google Maps. Mapa padrão do Google (por UF) e, opcional, a camada satélite da UF mesclada por cima. |
 | **sFoto** | Câmera técnica de campo com carimbo na foto e no vídeo: UTM, GEO, altitude, azimute, data/hora, endereço, nome e logo; avisa quando a posição do GPS é antiga; galeria com metadados e rota. |
 
 ## Como funciona
@@ -14,9 +14,9 @@ automática só usa Wi-Fi.
 ```text
 pipeline/ (PC)                    server/worker (Cloudflare v9)       android/ (celular)
 GPKG rede + JSON clientes   ──▶   Drive privado (Service Account) ──▶ baixa, confere a assinatura e o SHA-256
-mapa do Brasil (Google) e        manifestos assinados (ECDSA P-256)  e troca os arquivos de uma vez;
+mapa e satélite do Google,        manifestos assinados (ECDSA P-256)  e troca os arquivos de uma vez;
 endereços do IBGE (CNEFE)         rotas abertas (fase de testes)      tudo roda offline
-satélite da UF
+por UF
 ```
 
 O pipeline prepara os pacotes já indexados e **confere tudo antes de assinar**; o celular só baixa, confere e usa.
@@ -32,7 +32,7 @@ Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Funções: [docs/FEATU
 |---|---|
 | `android/` | App Kotlin/Compose multi-módulo (`:app`, `:feature:*`, `:data:*`, `:core:*`) |
 | `pipeline/` | Gera, confere, assina e publica os pacotes (Python 3.12); `experimental/` = ferramentas de mosaico |
-| `server/worker/` | Cloudflare Worker v9: catálogo (regiões, municípios, pacote da raiz com mapa e endereços, app) e downloads |
+| `server/worker/` | Cloudflare Worker v9: catálogo (regiões, municípios, app) e downloads |
 | `tools/shub.py` | Administração: status do que está publicado, deploy, publicação do app (com tags de versão) |
 | `config/` | Regiões (`regioes.toml`), fontes e créditos (`fontes.toml`) e as chaves **públicas** dos manifestos |
 | `docs/` | Plano, arquitetura, operação, roteiros de incidente, segurança, testes, atualizações |
@@ -46,7 +46,6 @@ cd android && ./gradlew test lint :app:assembleDebug :app:assembleRelease
 # pipeline: testes (venv do projeto) e tudo da UF RO (gera, confere e assina)
 cd pipeline && .venv/Scripts/python -m pytest -q tests
 cd pipeline && .venv/Scripts/python build_uf.py --uf RO             # --publish envia ao Drive (com autorização)
-cd pipeline && .venv/Scripts/python build_raiz.py                   # pacote da raiz: mapa do Brasil + endereços (--mapa <pmtiles> troca o mapa)
 
 # Worker: testes (wrangler fixado no lockfile) + deploy; o que está publicado
 cd server/worker && npm ci && npm test
