@@ -37,8 +37,16 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
   3 downloads ao mesmo tempo também com a tela bloqueada, dados móveis no download pedido (aviso acima de 1 GB) e Home
   sem região nem estado (UPDATES.md §8). Pedido do usuário.
 
+- **App 2.8.0 (16/11/2026, a publicar; decisão do usuário):** pacote da raiz do Drive com o mapa padrão do Brasil
+  (`mapa_brasil_google.pmtiles`, Google Maps camada "mapa", raster z5-11) e o banco de endereços
+  (`enderecos.sqlite`, CNEFE/IBGE com município por setor), gerados pelo `build_raiz.py` (substitui o `build_mundi.py`);
+  pacote da UF só com rede, clientes e satélite (saem `padrao_<uf>` e `municipios_<uf>`); nada do OpenStreetMap. Municípios
+  por pasta viram legado. No app: Padrão = mapa do Google, Configurações do sGis só com Mapas e Elementos GPKG, Home
+  sem o tamanho dos dados, créditos de raiz + UF + municípios em Sobre. Worker v9 sem mudança. Publicação depende de OK do
+  usuário.
+
 - **App 2.7.0 (15/11/2026, a publicar), avaliação P1/P2 e camadas novas (pedido do usuário):** mapa padrão mundial
-  na raiz do Drive (`mapa_mundi_osm.pmtiles`, `build_mundi.py`, Worker v9) como camada Padrão em qualquer região; camada
+  na raiz do Drive (`mapa_mundi_osm.pmtiles`, `build_mundi.py`, Worker v9; trocado no 2.8.0) como camada Padrão em qualquer região; camada
   satélite da UF opcional (`satelite_<uf>.pmtiles`, só quem pede baixa) mesclada com o padrão no sGis; ao abrir o app o
   sGis começa no Padrão. Junto: conferência antes de assinar, camadas da rede por chave estável, idade da posição no
   carimbo, Worker resiliente (401/tempo limite/paginação/404), ferramentas experimentais com rodadas limitadas, CI com
@@ -68,23 +76,24 @@ Nenhum código de terceiros descompilado é usado. Tudo é escrito do zero.
 ```text
 pipeline/ (Python, PC)                 server/worker (Cloudflare, v9)      android/ (Kotlin)
  fontes: GPKG rede, JSON clientes,      /catalog (manifestos assinados:     :app
-         PMTiles padrão/satélite,  ──▶   regiões, municípios, mapa, app) ──▶ :feature:home  :feature:gis
-         IBGE municípios, Protomaps     /download/:id (Range)               :feature:camera
+         PMTiles do mapa/satélite, ──▶   regiões, mapa, endereços, app) ──▶ :feature:home  :feature:gis
+         IBGE (CNEFE, setores)          /download/:id (Range)               :feature:camera
  saída por região (ex. RO):             cache 60 s + KV 5 min, ETag/304     :feature:sync
    rede_ro.sqlite (R-Tree+FTS)                                              :data:packages
    clientes_ro.sqlite (FTS)                                                 :data:device
-   municipios_ro.sqlite                 Drive privado (Service Account)     :core:geo :core:common
-   padrao_ro.pmtiles, satelite_ro.pmtiles                                   :core:designsystem
+   satelite_ro.pmtiles                  Drive privado (Service Account)     :core:geo :core:common
+   (raiz: mapa_brasil_google.pmtiles,                                       :core:designsystem
+    enderecos.sqlite)
    manifest_ro.json (+ assinatura)
 ```
 
 ### Pacote de região
+(2.8.0: saíram `municipios_<uf>.sqlite` e `padrao_<uf>.pmtiles`; o mapa padrão e o banco de endereços vêm do pacote da raiz.)
+
 | Arquivo | Conteúdo | Uso no app |
 |---|---|---|
 | `rede_<uf>.sqlite` | camadas, elementos (geometria simplificada WKB, código, rótulo, tipo), atributos JSON, R-Tree, FTS4 por código | desenhar rede por viewport, identificar, buscar ativo |
 | `clientes_<uf>.sqlite` | UC, cliente, conta, medidor, livro, rota, coordenada; FTS4 | buscar UC/medidor/cliente no sGis; UCs no mapa |
-| `municipios_<uf>.sqlite` | contornos IBGE + R-Tree | município offline no carimbo do sFoto |
-| `padrao_<uf>.pmtiles` | OSM vetorial (Protomaps) | reserva da camada Padrão (o mapa mundial da raiz é o padrão desde o 2.7.0) |
 | `satelite_<uf>.pmtiles` | satélite da UF (Sentinel-2 ou recorte autorizado; origem declarada no arquivo) | camada satélite opcional, mesclada com o padrão |
 | `manifest_<uf>.json` + `.sig` | versão, arquivos, tamanhos, SHA-256; assinatura ECDSA P-256 (DER, Base64) | atualização segura |
 

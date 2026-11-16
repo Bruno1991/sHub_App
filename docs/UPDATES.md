@@ -1,4 +1,4 @@
-# Entrega de atualizações (2.5.0–2.7.0 / Worker v8–v9)
+# Entrega de atualizações (2.5.0–2.8.0 / Worker v8–v9)
 
 Contrato entre `pipeline/`, `server/worker` e `android/` para a entrega de dados e do app. Fase de laboratório (só RO,
 Google Drive + Worker; ver PLAN.md, "Fase atual"): tudo aqui funciona dentro do Drive e é compatível com os apps
@@ -78,7 +78,7 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
 
 ```json
 {"kind": "addresses", "name": "enderecos_mt_comodoro.sqlite", "size": 1500000, "sha256": "…",
- "sources": ["ibge-censo-2022", "osm-protomaps"]}
+ "sources": ["ibge-censo-2022"]}
 ```
 
 - Pelo tipo do arquivo (`provenance.BY_KIND`). Satélite por município: a fonte cuja `origem` é a escrita no nome
@@ -117,11 +117,11 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
 - **Tela.** Atualizações ficou curta: resumo, downloads, atualizações, "No aparelho" (municípios numa linha recolhida,
   com Remover) e "Adicionar municípios", que abre um seletor com busca, caixas de marcar ("Marcar todos" da busca) e
   "Baixar N · tamanho". Os municípios de todas as regiões instaladas aparecem juntos. A Home não mostra região nem
-  estado: só "App x · N municípios · tamanho no aparelho".
+  estado: só "App x · N municípios · tamanho no aparelho" (2.8.0: "App x" e os municípios baixados, sem o tamanho).
 
 ## 9. Camadas do mapa (app 2.7.0 / Worker v9, decisão do usuário em 15/11/2026)
 
-- **Mapa padrão mundial.** `mapa_mundi_osm.pmtiles` na raiz do Drive, com manifesto assinado próprio
+- **Mapa padrão mundial (2.7.0; trocado no 2.8.0, ver §10).** `mapa_mundi_osm.pmtiles` (histórico) na raiz do Drive, com manifesto assinado próprio
   (`mapa_manifest.json`: `map: "mundi"` no lugar de `region`, mesma chave, kind `world_basemap`). O Worker v9 o entrega
   em `map` do `/catalog` (manifesto em Base64, assinatura e links só do que ele declara); apps antigos ignoram o campo.
   O app o guarda em `files/regions/_mapas/mundi/` com a mesma troca atômica (nunca vira região nem região ativa), o
@@ -137,7 +137,22 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
   no servidor é avisado na verificação ("tem versão nova… a atual sai na próxima atualização dos dados") e apagado na
   instalação seguinte; a linha mostra Atualizar e Remover. Remover tira só a camada. No sGis o satélite se mescla com o padrão (o padrão aparece onde não há imagem).
 - **Ao abrir o app** o sGis começa no Padrão; a escolha de Satélite vale até o app fechar.
-- **Tipo do mapa pelo cabeçalho.** O app lê o tipo de tile do PMTiles (byte 99): mundial vetorial usa o estilo do sGis
-  e dá os nomes das ruas sobre o satélite; mundial raster é desenhado como imagem (os nomes sobre o satélite vêm então
-  do `padrao_<uf>`).
+- **Tipo do mapa pelo cabeçalho.** O app lê o tipo de tile do PMTiles (byte 99): vetorial usa o estilo do sGis; raster
+  é desenhado como imagem (o mapa do Google do 2.8.0 é raster, sem rótulos próprios do app).
+
+## 10. Pacote da raiz (app 2.8.0 / Worker v9, decisão do usuário em 16/11/2026)
+
+- **Raiz do Drive**: `sHub_latest.apk` + `app_manifest.json(.sig)`, `mapa_brasil_google.pmtiles` (Google Maps camada
+  "mapa", raster WebP z5-11, recortado pelo polígono do Brasil), `enderecos.sqlite` (CNEFE 2022 do IBGE com bairro,
+  urbano/rural e município por setor censitário; união das UFs publicadas, hoje só RO; `.gz` no transporte) e
+  `mapa_manifest.json(.sig)` (`map: "mundi"` mantido como id técnico; kinds `world_basemap` e `addresses`; créditos
+  "Mapa © Google" e IBGE/CNEFE). O Worker v9 já serve o que o manifesto da raiz declara: sem mudança de comportamento.
+- **Pasta da UF**: `manifest_<uf>.json(.sig)`, `rede_<uf>`, `clientes_<uf>` e `satelite_<uf>.pmtiles`. Saíram
+  `padrao_<uf>.pmtiles` e `municipios_<uf>.sqlite`. Municípios por pasta (`<uf>/<município>/`, `areas_<uf>.json`) são
+  legado: o código os suporta, mas não fazem parte da organização nova.
+- **App 2.8.0**: o mapa do Google é a camada Padrão e o `enderecos.sqlite` vale em qualquer camada
+  (`ActiveRegion.rootAddresses`; município vindo dele).
+- **Compatibilidade com o 2.7.0**: o 2.7.0 que ler o manifesto novo da raiz baixa o mapa e o `enderecos.sqlite`, mas
+  perde o nome do município no carimbo (sem `municipios_<uf>`) até atualizar para o 2.8.0.
+- **Estado**: publicação do 2.8.0 ainda não feita (depende de OK do usuário).
 

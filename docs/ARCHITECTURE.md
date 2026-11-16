@@ -33,19 +33,24 @@ zooms, limites cruzando a área do pacote e arquivo não truncado.
 |---|---|---|
 | `rede_<uf>.sqlite` | camadas e elementos; geometria em formato binário próprio; atributos em array alinhado a `layer.columns` | R*Tree por camada (`rtree_<id>`), FTS4 sem conteúdo |
 | `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
-| `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
-| `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 (reserva da camada Padrão e fonte das ruas do banco de endereços) | — |
-| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (2.7.0: tipo `satellite_uf`, só baixa se o usuário pedir; apps antigos ignoram); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
+| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (tipo `satellite_uf`, só baixa se o usuário pedir; apps < 2.7.0 ignoram), recortada pelo polígono da UF (`ingest.py --modo estado`); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
 
-### Mapa padrão mundial (2.7.0)
+No 2.8.0 saíram do pacote da UF o `padrao_<uf>.pmtiles` (OpenStreetMap) e o `municipios_<uf>.sqlite` (malha do IBGE).
+`build_region.py` não recorta mais o Protomaps (`basemap.py` e `worldmap.py` apagados) e gera o banco de endereços da UF
+sem ruas do OSM (tabela `via` vazia; a rua vem do ponto do CNEFE mais próximo), com `municipio`/`cd_mun` na tabela
+`area` (meta `enderecos_schema=2`). A malha do IBGE só serve de geometria de cobertura/corte no pipeline: nunca é
+entregue nem creditada no mapa.
+### Pacote da raiz (2.8.0)
 
-`pipeline/build_mundi.py` gera `mapa_mundi_osm.pmtiles` na **raiz** do Drive (ao lado do APK), com manifesto
-assinado próprio `mapa_manifest.json` (`map: "mundi"` no lugar de `region`, mesma chave). Recortes do build do
-Protomaps (dados OSM, vetorial) em faixas — mundo z0-6, américas z7-8, brasil z9-10 e as regiões do
-`regioes.toml` z11-15 — juntados num arquivo só. O Worker v9 o entrega em `map` do `/catalog`; o app guarda em
-`files/regions/_mapas/mundi/` e o usa como camada Padrão em qualquer região (lê o tipo de tile do cabeçalho: um
-mundial raster também funciona, sem rótulos próprios).
+`pipeline/build_raiz.py` (substitui o `build_mundi.py`) gera, na **raiz** do Drive (ao lado do APK), o
+`mapa_brasil_google.pmtiles` (mapa padrão do Brasil: Google Maps camada "mapa", raster WebP z5-11, recortado pelo
+polígono do Brasil; gerado no `s_Mosaic_Sat` por `tools/google_mapa_brasil.py`), o `enderecos.sqlite` (CNEFE 2022 do
+IBGE com bairro, urbano/rural e município por setor censitário; união das UFs publicadas, hoje só RO; `.gz` no
+transporte) e o manifesto assinado próprio `mapa_manifest.json` (`map: "mundi"` mantido como id técnico, mesma chave;
+kinds `world_basemap` e `addresses`; créditos "Mapa © Google" e IBGE/CNEFE). O Worker v9 o entrega em `map` do
+`/catalog` sem mudança de comportamento; o app guarda em `files/regions/_mapas/mundi/` e usa o mapa como camada Padrão
+e o banco de endereços em qualquer camada (`ActiveRegion.rootAddresses`).
 
 ### Pacotes por município (2.4.0)
 
@@ -91,7 +96,7 @@ A origem repete cada UC por ciclo de coleta (175.430 registros para 89.071 UCs),
 
 Sem ativação desde o 2.2.0 / Worker v5 (fase de testes): as rotas de leitura do Worker são abertas e o app não assina
 as requisições. "Verificar atualizações" (Home e Atualizações) faz um pedido só, `/catalog?force=1` (Worker v9 no ar:
-regiões, municípios, mapa mundial e app; ETag/304; Worker antigo sem `/catalog` cai para `/regions` + `/regions/<uf>`
+regiões, municípios, pacote da raiz (mapa e endereços) e app; ETag/304; Worker antigo sem `/catalog` cai para `/regions` + `/regions/<uf>`
 + `/app`); se o
 servidor tiver versão mais nova que a instalada, a Home mostra o aviso com **Baixar atualização**, que já inicia o
 download dos dados da região ativa (ou do APK) e abre Atualizações com o progresso. A importação por pasta do 2.1 foi
@@ -110,11 +115,12 @@ que ainda exige a mesma assinatura de release.
 
 - Estilo MapLibre montado em Kotlin (`MapStyle`): `pmtiles://file://…` para o mapa padrão e o satélite, fontes Noto Sans
   nos assets (OFL), camadas do sHub como fontes GeoJSON vazias.
-- Camada Padrão: o mapa mundial (`BaseMap`, vetorial com o estilo do sGis ou raster como vier) ou, sem ele, o
-  `padrao_<uf>`. Ao abrir o app o sGis começa no Padrão.
-- Satélite (2.7.0: **mescla** com o Padrão): mapa padrão por baixo (aparece onde não há imagem, sem rótulos) →
-  satélite da UF (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos de um mapa vetorial
-  (texto branco, halo escuro; ajuste "Nomes das ruas no satélite") → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
+- Camada Padrão: o mapa do Google da raiz (raster, com os nomes das ruas do próprio Google; `BaseMap` lê o tipo de
+  tile do cabeçalho). Ao abrir o app o sGis começa no Padrão.
+- Satélite (2.7.0: **mescla** com o Padrão): mapa padrão por baixo (aparece onde não há imagem) →
+  satélite da UF (`sat`) → um detalhe por município baixado (`satdet`, `satdet1`…) → rótulos vetoriais só se ainda
+  houver um `padrao_<uf>` antigo instalado (o ajuste "Nomes das ruas no satélite" foi removido no 2.8.0; com o pacote novo
+  não há rótulos sobre o satélite) → rede elétrica e seleção. O `pmtiles_file_source` do MapLibre
   12.3 monta o TileJSON com bounds/minzoom/maxzoom do cabeçalho e responde "sem conteúdo" fora deles, por isso o
   estilo não declara esses campos. `PmtilesHeader` lê o mesmo cabeçalho só para mostrar zoom e descrição nas
   Configurações.

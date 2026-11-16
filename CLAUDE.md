@@ -64,18 +64,24 @@ Contratos compartilhados Python ↔ Kotlin, testados dos dois lados (mudar um la
 - cabeçalho PMTiles v3 (tipo de tile no byte 99): o pipeline confere antes de assinar, o app escolhe raster ou vetorial.
 
 Distribuição no Drive (`energisa-data/`, padrão em `pipeline/shub_pipeline/layout.py`, ver OPERATIONS.md §1.1):
-- raiz: `sHub_latest.apk` + `app_manifest.json(.sig)`; `mapa_mundi_osm.pmtiles` + `mapa_manifest.json(.sig)` (mapa
-  padrão mundial, 2.7.0);
-- `<uf>/`: pacote base (`manifest_<uf>.json` + rede, clientes, municípios, `padrao_<uf>.pmtiles` de reserva e
-  `satelite_<uf>.pmtiles` com o tipo `satellite_uf`: os apps < 2.7.0 ignoram o tipo e nunca baixam os GB da camada
-  sozinhos); `<uf>/areas_<uf>.json` (índice dos municípios); `<uf>/<município>/` (satélite de alta
-  resolução e endereços do município); `<uf>/fontes/` nunca é entregue; `teste/` = canal de teste.
+- raiz: `sHub_latest.apk` + `app_manifest.json(.sig)`; `mapa_brasil_google.pmtiles` (mapa padrão do Brasil: Google
+  Maps camada "mapa", raster WebP z5-11, recortado pelo polígono do Brasil, gerado no `s_Mosaic_Sat` por
+  `tools/google_mapa_brasil.py`) + `enderecos.sqlite` (CNEFE 2022 do IBGE com bairro, urbano/rural e município por
+  setor censitário; união das UFs publicadas, hoje só RO; `.gz` no transporte) + `mapa_manifest.json(.sig)`
+  (`map: "mundi"` mantido como id técnico; kinds `world_basemap` e `addresses`). Organização do 2.8.0;
+- `<uf>/`: `manifest_<uf>.json(.sig)` + `rede_<uf>.sqlite`, `clientes_<uf>.sqlite` e `satelite_<uf>.pmtiles` (tipo
+  `satellite_uf`, opcional no app, recortado pelo polígono da UF; os apps < 2.7.0 ignoram o tipo). Saíram do pacote
+  da UF no 2.8.0: `padrao_<uf>.pmtiles` (OpenStreetMap) e `municipios_<uf>.sqlite` (malha do IBGE);
+- legado (suportado pelo código, fora da organização nova): `<uf>/areas_<uf>.json` e `<uf>/<município>/` (satélite de
+  alta resolução e endereços do município); `<uf>/fontes/` nunca é entregue; `teste/` = canal de teste.
 
 ### Pipeline (`pipeline/`)
 
-- `build_region.py` (pacote base), `build_area.py` (municípios), `build_uf.py` (os dois), `build_mundi.py` (mapa
-  mundial: faixas do Protomaps juntadas num PMTiles, `shub_pipeline/worldmap.py`), `ingest.py` (satélite por
-  município), `drive_layout.py` (README do Drive). Configuração: `config/regioes.toml` (regiões e municípios) e
+- `build_region.py` (pacote base: rede, clientes e endereços da UF sem ruas do OSM, com `municipio`/`cd_mun` na tabela
+  `area`; não recorta mais o Protomaps — `basemap.py` e `worldmap.py` foram apagados), `build_area.py` (municípios, legado), `build_uf.py` (os dois),
+  `build_raiz.py` (pacote da
+  raiz: troca o mapa com `--mapa`, junta os endereços das UFs, assina e publica; substitui o `build_mundi.py`),
+  `ingest.py` (satélite por município ou `--modo estado`), `drive_layout.py` (README do Drive). Configuração: `config/regioes.toml` (regiões e municípios) e
   `config/fontes.toml` (fontes, créditos e linhagem).
 - **Nada é assinado sem conferência** (`shub_pipeline/checks.py`): bancos gravados em `.partial` com `quick_check`
   antes da troca e, antes de assinar, tabelas/contagens; PMTiles com cabeçalho v3, tipo de tile da camada, zooms,
@@ -124,32 +130,34 @@ com a tela visível (`repeatOnLifecycle(STARTED)`); a pilha de telas é salva (`
 - Prévia em `FILL_CENTER` com proporção derivada de `StampPainter.EDGE_INSET`: o recorte lateral nunca corta o carimbo.
 - Salvamento em `CaptureSaver` (escopo do processo, não da tela); sair da câmera espera o quadro da foto chegar
   (desligar a câmera antes aborta a captura). Índices JSON via `JsonFiles` (`AtomicFile`).
-- Endereço offline primeiro (por município desde o 2.4.0): `PlaceLookup` vindo do `:app` junta `MunicipalityDb`
-  (nome e código IBGE) e o `AddressDb` do município baixado com esse código (`AreaChoice`), senão o legado da UF
-  (CNEFE/IBGE ≤ 40 m, senão rua do OSM ≤ 30 m; bairro e urbano/rural pelos setores do IBGE; zona rural só com dado
-  perto). Geocoder só completa no Wi-Fi sem cobrança e nunca na zona rural. Nunca usar rede móvel para isso.
+- Endereço offline primeiro (2.8.0): `PlaceLookup` vindo do `:app` usa o banco de endereços da raiz
+  (`ActiveRegion.rootAddresses`, usado antes de qualquer outro em `addressesFor`); o município vem dele
+  (`AddressDb.municipality`, `ActiveRegion.municipalityAt/locate`), com fallback para o `MunicipalityDb` de pacote
+  antigo. Rua = ponto do CNEFE mais próximo (≤ 40 m; a tabela `via` do OSM ficou vazia); bairro e urbano/rural pelos
+  setores do IBGE; zona rural só com dado perto. Municípios baixados (legado) e o banco da UF antigo seguem como
+  reserva. Geocoder só completa no Wi-Fi sem cobrança e nunca na zona rural. Nunca usar rede móvel para isso.
 
 ### sGis (`:feature:gis`)
 
 `GisController` (estado + consultas por área visível) e `GisScreen` (MapLibre). Clientes não são desenhados no mapa:
-só o cliente pesquisado aparece. Configurações (Região, Mapas, Nomes das ruas no satélite, Elementos GPKG, Dados da
-região com um submenu de versão por banco) seguem o padrão do sFoto e abrem recolhidas. As camadas da rede ligadas ou
+só o cliente pesquisado aparece. Configurações (2.8.0: só **Mapas** e **Elementos GPKG**; saíram Região, Nomes das ruas
+no satélite e Dados da região, com `PackageDetails.kt` e `PmtilesInfo`) seguem o padrão do sFoto e abrem recolhidas. As camadas da rede ligadas ou
 desligadas ficam guardadas pela chave estável (`LayerChoice`, guarda as **desligadas**: camada nova aparece ligada).
 
-Mapas (decisão do usuário em 15/11/2026, 2.7.0):
-- **Padrão** = mapa mundial `mapa_mundi_osm.pmtiles` (dados OSM; publicado em 16/11/2026 o raster WebP z0-13 entregue
-  pelo operador; o `build_mundi.py` também gera o vetorial do Protomaps; o app lê o cabeçalho); sem ele, o `padrao_<uf>`
-  da região. Ao abrir o app o sGis começa no Padrão. Com o mundial raster, os nomes das ruas sobre o satélite vêm do
-  `padrao_<uf>`.
-- **Satélite** (opcional, o usuário baixa em Atualizações; RO: Google WebP z0-16, ~14 GB): `satelite_<uf>.pmtiles` **mescla** com o Padrão — o
-  padrão fica por baixo (aparece onde não há imagem), o satélite da UF por cima e, por cima dele, o satélite de cada
-  município baixado (`satdet`, `satdet1`…). O MapLibre tira bounds/minzoom/maxzoom do cabeçalho do PMTiles. Exceção
-  pedida em 10/11/2026: no Satélite, os **nomes das ruas** (só rótulos do mapa vetorial) vão por cima das imagens,
-  com o ajuste "Nomes das ruas no satélite" (padrão ligado). Rede elétrica sempre no topo.
-- Trocar a região (`OfflineData.select`) recria o `GisController`; os ouvintes do mapa usam `rememberUpdatedState`.
+Mapas (2.7.0, ajustados em 16/11/2026 para o 2.8.0):
+- **Padrão** = mapa do Google do Brasil da raiz (`mapa_brasil_google.pmtiles`, raster com os nomes das ruas do
+  próprio Google; o app lê o tipo de tile do cabeçalho). Ao abrir o app o sGis começa no Padrão.
+- **Satélite** (opcional, o usuário baixa em Atualizações; RO: Google WebP z0-16, ~14 GB): `satelite_<uf>.pmtiles`
+  **mescla** com o Padrão — o padrão fica por baixo (aparece onde não há imagem), o satélite da UF por cima e, por
+  cima dele, o satélite de cada município baixado (legado; `satdet`, `satdet1`…). O MapLibre tira
+  bounds/minzoom/maxzoom do cabeçalho do PMTiles. O ajuste "Nomes das ruas no satélite" foi removido no 2.8.0: rótulos
+  vetoriais só existem se ainda houver um `padrao_<uf>` antigo instalado; com o pacote novo não há rótulos sobre o
+  satélite. Rede elétrica sempre no topo.
+- O banco de endereços da raiz é carregado em qualquer camada (popup do sGis e carimbo do sFoto).
 
-### Municípios (2.4.0)
+### Municípios (2.4.0, legado no 2.8.0)
 
+Fora da organização nova do Drive (raiz + `<uf>/`), mas o código ainda os suporta.
 Satélite de alta resolução e endereços vêm por município: Drive `<uf>/<município>/` (manifesto assinado próprio,
 `pipeline/build_area.py`), índice `<uf>/areas_<uf>.json` que o Worker lê numa ida só e entrega em `areas` de
 `/catalog`. O usuário escolhe em Atualizações → Municípios; o app guarda em `files/regions/<uf>/areas/<município>/`
@@ -159,18 +167,22 @@ detalhe. Origens de satélite aceitas pelo `areas.SATELLITE_ORIGINS` (cbers4a, g
 ### Atualizações (`:feature:sync`)
 
 Contrato em `docs/UPDATES.md` (gzip no transporte, ETag no `/catalog`, canal de teste `teste/`, atualização
-automática, dados móveis, camadas do 2.7.0). Organização (2.7.0): `SyncManager` orquestra (catálogo, o que cada
+automática, dados móveis, pacote da raiz do 2.8.0). Organização (2.7.0): `SyncManager` orquestra (catálogo, o que cada
 pacote faz, trabalhos exclusivos, ajustes); `DownloadQueue` é a fila (até 3 downloads ao mesmo tempo, dados móveis
 por pacote via `MobileData`, testada na JVM); `PackageRows` calcula as linhas pelo disco; `SyncState` tem os tipos do
 estado. `SyncService` (dataSync + WakeLock parcial) mantém a fila com a tela bloqueada. `UpdatesModel` (função pura)
 monta a tela no padrão de loja; `UpdateWorker`/`UpdateScheduler` (WorkManager) fazem a atualização automática;
 `UserMessages` traduz todo erro para pt-BR; o motor (`PackageSync`, `ResumableDownloader`) é testado contra um
-servidor HTTP real (`DownloaderHttpTest`). A Home não mostra região nem estado (`HomeHeader`: "App x · N municípios ·
-tamanho").
+servidor HTTP real (`DownloaderHttpTest`). A Home não mostra região nem estado (`HomeHeader.line(appVersion, areas)`: "App x"
+e municípios baixados; o tamanho dos dados saiu, fica em Configurações → Armazenamento). Configurações do sHub →
+Sobre: sem "Dados da região"; "Fontes dos dados" junta os créditos da raiz, da UF e dos municípios
+(`ActiveRegion.attribution`).
 
-Camadas do 2.7.0: o mapa mundial é um pacote da raiz (`RegionStore` em `files/regions/_mapas/mundi/`), baixado junto
-com os dados de qualquer região; a camada satélite da UF só baixa e atualiza se o usuário pediu
-(`files/regions/_satelite/<uf>`), usando o mesmo alvo da fila do pacote da região.
+Pacote da raiz (2.8.0): mapa do Google e `enderecos.sqlite` formam um pacote da raiz (`RegionStore` em
+`files/regions/_mapas/mundi/`), baixado junto com os dados de qualquer região; a camada satélite da UF só baixa e
+atualiza se o usuário pediu (`files/regions/_satelite/<uf>`), usando o mesmo alvo da fila do pacote da região. Apps
+2.7.0 que leem o manifesto novo baixam o mapa e o `enderecos.sqlite`, mas perdem o município no carimbo (sem
+`municipios_<uf>`) até atualizar para o 2.8.0. Publicação do 2.8.0 ainda pendente de OK do usuário.
 
 Docs em `docs/` (PLAN, ARCHITECTURE, OPERATIONS, RUNBOOKS, SECURITY, TESTING, FEATURES, UPDATES, PERFORMANCE):
 atualizar `FEATURES.md` e `TESTING.md` junto com mudanças de comportamento. Segredos ficam fora do repositório
