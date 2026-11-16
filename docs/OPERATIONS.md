@@ -83,16 +83,19 @@ desde o 2.4.0 (Worker v7: `areas` em `/catalog` e `/regions/<uf>`). Apps 2.3.x i
 ### 1.2 Pacotes por município
 
 **Ingestão automática (recomendada):** jogue os `.pmtiles` de satélite, com qualquer nome, em `.data/entrada/` e rode
-`pipeline/ingest.py`. Ele lê o cabeçalho e os metadados (tipo de tile, zooms, limites, origem), descobre os municípios
-que o arquivo cobre em pelo menos metade (malha do IBGE), recorta um PMTiles por município com o nome padrão e chama o
-`build_area.py`. Um arquivo com vários municípios vira vários pacotes. (Desde 13/11/2026 o usuário retirou, para testes,
-a trava de origem; ver SECURITY.md, "Pendências conhecidas".) As origens com crédito definido estão em
-`SATELLITE_ORIGINS` (`shub_pipeline/areas.py`: cbers4a, google, esri). Atenção: hoje `--origem` tem padrão `google` e
-vence a detecção por metadados; mosaico CBERS-4A passe `--origem cbers4a` (pendência P0 da avaliação de 15/11/2026).
+`pipeline/ingest.py`. Ele lê cabeçalho, diretórios e metadados (ignora mapas padrão OSM/Protomaps como `padrao_mundi.pmtiles`,
+detecta tipo de tile, zooms, limites, origem e UF pelo arquivo/metadados), descobre os municípios que o arquivo cobre em pelo
+menos metade (malha do IBGE), recorta um PMTiles por município (preservando os já existentes com zoom maior, salvo com
+`--substituir`) ou o polígono da UF inteira (`--modo estado` → `satelite_<uf>.pmtiles`) e chama o `build_area.py`. Um arquivo com
+vários municípios vira vários pacotes. (Desde 13/11/2026 o usuário retirou, para testes, a trava de origem; ver SECURITY.md,
+"Pendências conhecidas".) As origens com crédito definido estão em `SATELLITE_ORIGINS` (`shub_pipeline/areas.py`: cbers4a,
+google, esri); `--origem` só sobrescreve quando informado explicitamente.
 
 ```bash
 cd pipeline
 .venv/Scripts/python ingest.py                                       # plano: o que faria com cada arquivo
+.venv/Scripts/python ingest.py --apply                               # recorta por município e monta os pacotes
+.venv/Scripts/python ingest.py --apply --modo estado                 # recorta o PMTiles da UF pelo polígono IBGE
 .venv/Scripts/python ingest.py --apply --publish --canal teste       # recorta, empacota e publica no canal de teste
 .venv/Scripts/python ingest.py --apply --publish                     # produção
 ```
