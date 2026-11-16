@@ -1,19 +1,23 @@
 """
-Banco de endereço offline da região (enderecos_<uf>.sqlite) para o carimbo do sFoto sem internet.
+Banco de endereço offline (enderecos_<uf>.sqlite; desde o 2.8.0 publicado na raiz como enderecos.sqlite) para a busca
+do sGis e o carimbo do sFoto sem internet.
 
 Contrato com o app (android/data/packages/.../AddressDb.kt):
-    area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL)   + area_rtree
+    area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL,
+         municipio TEXT, cd_mun TEXT)                                                        + area_rtree
     via(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, geom BLOB NOT NULL)                      + via_rtree
     ponto(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL)  + ponto_rtree
     meta(key, value) como nos outros bancos (common.new_db)
 geom no formato de common.encode_parts; R-Tree: (id, min_lon, max_lon, min_lat, max_lat), como nos outros bancos.
 
-Fontes:
-- via: ruas do mapa padrão (padrao_<uf>.pmtiles, OpenStreetMap/Protomaps), camada "roads" no zoom 14, pelo nome ou,
-  sem nome, pelo código da rodovia (ex.: BR-364);
+Fontes (schema 2, 2.8.0: sem OpenStreetMap):
+- via: vazia desde o 2.8.0 (vinha das ruas do mapa OSM); o app cai no ponto do CNEFE mais próximo. O pipeline não
+  passa mais mapa vetorial (build_from_sources(padrao=None)); a leitura de ruas de um PMTiles vetorial fica só para
+  bancos antigos e testes;
 - ponto: endereços do CNEFE 2022 (IBGE) com coordenada boa, um por logradouro a cada ~25 m;
-- area: setores censitários 2022 (IBGE): situação urbana/rural e bairro (NM_BAIRRO; setor urbano sem nome recebe a
-  localidade mais comum entre os endereços do CNEFE dentro dele).
+- area: setores censitários 2022 (IBGE): situação urbana/rural, bairro (NM_BAIRRO; setor urbano sem nome recebe a
+  localidade mais comum entre os endereços do CNEFE dentro dele) e município (NM_MUN/CD_MUN): substitui o
+  municipios_<uf>.sqlite no app 2.8.0.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import encode_parts, finish_db, new_db, normalize
+from .common import decode_parts, encode_parts, finish_db, new_db, normalize
 
 ROAD_ZOOM = 14
 ROAD_KINDS = {"highway", "major_road", "minor_road", "other", "path"}
@@ -241,8 +245,8 @@ def _polygon_parts(g) -> list[list[tuple[float, float]]]:
     return parts
 
 
-def areas_from_ibge(setores: Path, cnefe: list[CnefeRow], clip=None) -> list[tuple[str | None, bool, list[list[tuple[float, float]]]]]:
-    """(bairro, urbano, partes) de cada setor. Setor urbano sem NM_BAIRRO recebe a localidade mais comum entre os
+def areas_from_ibge(setores: Path, cnefe: list[CnefeRow], clip=None) -> list[tuple]:
+    """(bairro, urbano, partes, município, código do município) de cada setor. Setor urbano sem NM_BAIRRO recebe a localidade mais comum entre os
     endereços do CNEFE dentro dele (no CNEFE urbano a localidade é o bairro). Com clip (polígono lon/lat), só os
     setores que o tocam, descartados logo depois de lidos, antes da votação do bairro e da simplificação."""
     import numpy as np
@@ -251,8 +255,11 @@ def areas_from_ibge(setores: Path, cnefe: list[CnefeRow], clip=None) -> list[tup
     from shapely.strtree import STRtree
 
     inside = prep(clip).intersects if clip is not None else (lambda g: True)
-    feats = [(str(p["CD_SIT"]) in URBAN_SIT, (p["NM_BAIRRO"] or "").strip() or None, g)
-             for p, g in gpkg_features(setores, ["CD_SIT", "NM_BAIRRO"]) if inside(g)]
+    feats, muns = [], []
+    for p, g in gpkg_features(setores, ["CD_SIT", "NM_BAIRRO", "NM_MUN", "CD_MUN"]):
+        if inside(g):
+            feats.append((str(p["CD_SIT"]) in URBAN_SIT, (p["NM_BAIRRO"] or "").strip() or None, g))
+            muns.append(((p["NM_MUN"] or "").strip() or None, str(p["CD_MUN"] or "").strip() or None))
     known = {normalize(b): b for _, b, _ in feats if b}
     missing = [i for i, (urbano, bairro, _) in enumerate(feats) if urbano and not bairro]
     fill: dict[int, str] = {}
@@ -270,7 +277,7 @@ def areas_from_ibge(setores: Path, cnefe: list[CnefeRow], clip=None) -> list[tup
     out = []
     for i, (urbano, bairro, g) in enumerate(feats):
         g = g.simplify(0.00001, preserve_topology=True)   # ~1 m
-        out.append(((bairro or fill.get(i)) if urbano else None, urbano, _polygon_parts(g)))
+        out.append(((bairro or fill.get(i)) if urbano else None, urbano, _polygon_parts(g), *muns[i]))
     return out
 
 
@@ -287,13 +294,16 @@ def _bbox(parts: Iterable[Iterable[tuple[float, float]]]) -> tuple[float, float,
 
 def build(out: Path,
           roads: Iterable[tuple[str, list[list[tuple[float, float]]]]],
-          areas: Iterable[tuple[str | None, bool, list[list[tuple[float, float]]]]] = (),
+          areas: Iterable[tuple] = (),
           points: Iterable[tuple[str, float, float]] = (),
           meta: dict[str, str] | None = None) -> dict[str, int]:
-    """Grava o banco (gravação em .partial e troca no fim, common.new_db). Devolve as contagens de cada tabela."""
+    """Grava o banco (gravação em .partial e troca no fim, common.new_db). Devolve as contagens de cada tabela.
+    [areas]: (bairro, urbano, partes) ou (bairro, urbano, partes, município, código do município)."""
     db = new_db(out)
+    db.execute("INSERT INTO meta VALUES ('enderecos_schema', '2')")   # 2: area com município (2.8.0)
     db.executescript("""
-        CREATE TABLE area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL);
+        CREATE TABLE area(id INTEGER PRIMARY KEY, bairro TEXT, urbano INTEGER NOT NULL, geom BLOB NOT NULL,
+                          municipio TEXT, cd_mun TEXT);
         CREATE VIRTUAL TABLE area_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
         CREATE TABLE via(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, geom BLOB NOT NULL);
         CREATE VIRTUAL TABLE via_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
@@ -306,10 +316,13 @@ def build(out: Path,
         i = counts["via"]
         db.execute("INSERT INTO via VALUES (?,?,?)", (i, name, encode_parts(parts)))
         db.execute("INSERT INTO via_rtree VALUES (?,?,?,?,?)", (i, *_bbox(parts)))
-    for bairro, urbano, parts in areas:
+    for a in areas:
+        bairro, urbano, parts = a[:3]
+        municipio, cd_mun = (a[3], a[4]) if len(a) > 3 else (None, None)
         counts["area"] += 1
         i = counts["area"]
-        db.execute("INSERT INTO area VALUES (?,?,?,?)", (i, bairro, 1 if urbano else 0, encode_parts(parts)))
+        db.execute("INSERT INTO area VALUES (?,?,?,?,?,?)",
+                   (i, bairro, 1 if urbano else 0, encode_parts(parts), municipio, cd_mun))
         db.execute("INSERT INTO area_rtree VALUES (?,?,?,?,?)", (i, *_bbox(parts)))
     for name, lon, lat in points:
         counts["ponto"] += 1
@@ -322,14 +335,35 @@ def build(out: Path,
     return counts
 
 
-def build_from_sources(out: Path, padrao: Path, sources: dict[str, Path], zone,
+def merge(dbs: list[Path], out: Path, meta: dict[str, str] | None = None) -> dict[str, int]:
+    """Banco da raiz (enderecos.sqlite, 2.8.0): a união dos bancos das UFs [dbs], no esquema atual (um banco do
+    schema 1, sem município, entra com o município vazio)."""
+    import sqlite3
+
+    def rows(table: str, cols: str):
+        for p in dbs:
+            db = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+            try:
+                have = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+                sel = ", ".join(c if c in have else "NULL" for c in cols.split(", "))
+                yield from db.execute(f"SELECT {sel} FROM {table} ORDER BY id")
+            finally:
+                db.close()
+
+    roads = ((n, decode_parts(g)) for n, g in rows("via", "nome, geom"))
+    areas = ((b, bool(u), decode_parts(g), m, c) for b, u, g, m, c in rows("area", "bairro, urbano, geom, municipio, cd_mun"))
+    points = rows("ponto", "nome, lon, lat")
+    return build(out, roads, areas, points, meta={"source": IBGE_ATTRIBUTION, **(meta or {})})
+
+
+def build_from_sources(out: Path, padrao: Path | None, sources: dict[str, Path], zone,
                        meta: dict[str, str] | None = None) -> dict[str, int]:
-    """Banco de endereços de uma zona (polígono lon/lat) a partir das fontes: ruas do mapa padrão, endereços do CNEFE
-    e setores do IBGE, os três limitados pela mesma zona. As ruas vêm dos tiles que tocam a zona; o recorte por
-    município (areas.split_addresses) filtra de novo pela geometria."""
+    """Banco de endereços de uma zona (polígono lon/lat) a partir das fontes: endereços do CNEFE e setores do IBGE (e,
+    só com [padrao], as ruas do mapa vetorial), limitados pela mesma zona. O recorte por município
+    (areas.split_addresses) filtra de novo pela geometria. Desde o 2.8.0 o pacote não usa OpenStreetMap: padrao=None."""
     import shapely
 
-    roads = list(roads_in_zone(padrao, zone))
+    roads = list(roads_in_zone(padrao, zone)) if padrao is not None else []
     known: dict[str, str] = {}
     for name, _ in roads:
         known.setdefault(normalize(name), name)

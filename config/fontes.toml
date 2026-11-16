@@ -10,28 +10,24 @@
 #               ordem dos créditos no manifesto do pacote base
 #   licenca     licença declarada pela fonte; "" = ainda não registrada
 #   conferida   true só depois de o usuário revisar e registrar a licença para uso offline nos celulares
-#   origem      só satélite: no município, o <origem> do nome satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles;
-#               na UF (satelite_<uf>.pmtiles), a origem que o arquivo declara nos metadados (provenance.satellite_origin)
+#   origem      satélite e mapa padrão: no município, o <origem> do nome satelite-<origem>_<uf>_<município>_z<min>-<max>.pmtiles;
+#               na UF (satelite_<uf>.pmtiles) e no mapa da raiz, a origem que o arquivo declara nos metadados
+#               (provenance.declared_origin)
+#
+# Desde o 2.8.0 nada entregue vem do OpenStreetMap nem da malha de municípios do IBGE: o mapa padrão é do Google e o
+# banco de endereços é do CNEFE (IBGE), com a linhagem no manifesto e sem crédito desenhado no mapa.
 #
 # Chave desconhecida é recusada. Toda fonte que o pipeline usa (pipeline/shub_pipeline/provenance.py, BY_KIND) precisa
 # estar aqui. Satélite por município com origem sem registro, ou com nome fora do padrão satelite-<origem>_…, sai sem
 # linhagem (`sources: []`), com aviso no build.
 
-[fonte.osm-protomaps]
-nome       = "OpenStreetMap (build diário do Protomaps, basemap v4)"
-provedor   = "OpenStreetMap · Protomaps"
-atribuicao = "© OpenStreetMap (ODbL) · Protomaps"
-licenca    = "ODbL 1.0"
-conferida  = false
-origem     = "protomaps"
-
-[fonte.osm-raster]
-nome       = "OpenStreetMap (mapa raster pronto, camada Padrão mundial)"
-provedor   = "OpenStreetMap"
-atribuicao = "© OpenStreetMap contributors"
-licenca    = "ODbL 1.0 (dados)"
-conferida  = false  # mapa raster entregue pelo operador; origem dos tiles não revisada
-origem     = "osm"
+[fonte.google-mapa]
+nome       = "Mapa do Google Maps (camada mapa, raster do Brasil, gerado no s_Mosaic_Sat para uso operacional interno)"
+provedor   = "Google"
+atribuicao = "Mapa © Google"
+licenca    = ""
+conferida  = false  # uso interno autorizado pelo operador; termos do provedor não revisados
+origem     = "google-mapa"
 
 [fonte.copernicus-sentinel2]
 nome       = "Mosaico Sentinel-2 L2A (TCI 10 m) da região"
@@ -64,13 +60,6 @@ atribuicao = "Imagens © Esri"
 licenca    = ""
 conferida  = false  # uso interno autorizado pelo operador; termos do provedor não revisados
 origem     = "esri"
-
-[fonte.ibge-malhas]
-nome       = "Malha municipal (API de malhas do IBGE)"
-provedor   = "IBGE"
-atribuicao = "Malhas © IBGE"
-licenca    = ""
-conferida  = false
 
 [fonte.ibge-censo-2022]
 nome       = "Censo 2022: CNEFE e malha de setores censitários"

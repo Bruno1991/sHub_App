@@ -136,7 +136,7 @@ def test_base_package_has_no_detail_or_addresses(tmp_path):
     for name in ("padrao_xx.pmtiles", "satelite_xx.pmtiles", "detalhe_xx.pmtiles"):
         (src / name).write_bytes(b"PMTiles" + name.encode())
     maps = build_region.copy_maps("xx", src, out)
-    assert [k for k, _ in maps] == ["basemap", "satellite_uf"]
+    assert [k for k, _ in maps] == ["satellite_uf"], "2.8.0: o padrao_<uf> (OSM) não entra mais"
     assert not (out / "detalhe_xx.pmtiles").exists()
     assert "Imagem CBERS-4A © INPE (CC BY 4.0)" not in build_region.attribution([(k, p.name) for k, p in maps])
 

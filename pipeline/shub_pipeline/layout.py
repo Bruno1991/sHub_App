@@ -4,7 +4,7 @@ Padrão de nomes da pasta de distribuição no Drive (energisa-data) e os README
     energisa-data/
       README.md                          gerado por render_root()
       sHub_latest.apk, app_manifest.json(.sig)
-      mapa_mundi_osm.pmtiles, mapa_manifest.json(.sig)   mapa padrão mundial (camada Padrão, build_mundi.py)
+      mapa_brasil_google.pmtiles, enderecos.sqlite, mapa_manifest.json(.sig)   pacote da raiz (2.8.0, build_raiz.py)
       <uf>/                              sigla minúscula de 2 letras
         README.md                        gerado por render_uf() a cada publicação da região
         manifest_<uf>.json(.sig)         manifesto assinado (gravado por último)
@@ -40,23 +40,29 @@ DELIVERED: dict[str, tuple[str, str]] = {
     "satellite_uf": ("satelite_{uf}.pmtiles", "Camada satélite da UF (opcional no app: só quem pede baixa; mesclada com o mapa padrão)."),
     # legados (até o pacote 2026.11.12): desde o 2.4.0 vêm por município (AREA_DELIVERED)
     "satellite_detail": ("detalhe_{uf}.pmtiles", "Satélite de alta resolução de parte da região, desenhado por cima do satélite da região."),
-    "addresses": ("enderecos_{uf}.sqlite", "Endereço offline do carimbo do sFoto: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
+    "addresses": ("enderecos_{uf}.sqlite", "Endereço offline da UF (intermediário desde o 2.8.0: o app recebe o enderecos.sqlite da raiz)."),
 }
-BASE_KINDS = ("network", "clients", "municipalities", "basemap", "satellite_uf")
+# 2.8.0: municipalities (malha do IBGE) e basemap (OpenStreetMap) saíram do pacote da UF
+BASE_KINDS = ("network", "clients", "satellite_uf")
+LEGACY_KINDS = ("municipalities", "basemap")   # só para apagar da saída e dos celulares; não são mais gerados
 
-# arquivos da raiz (energisa-data/) entregues a todas as regiões: kind → (nome, responsabilidade)
+# arquivos da raiz (energisa-data/) entregues a todas as regiões (2.8.0, build_raiz.py): kind → (nome, responsabilidade)
 ROOT_DELIVERED: dict[str, tuple[str, str]] = {
-    "world_basemap": ("mapa_mundi_osm.pmtiles",
-                      "Mapa padrão mundial (OpenStreetMap): camada Padrão do app ao abrir, em qualquer região; detalhe até "
-                      "z15 nas regiões do regioes.toml. Manifesto assinado próprio: mapa_manifest.json."),
+    "world_basemap": ("mapa_brasil_google.pmtiles",
+                      "Mapa padrão do Brasil (Google Maps, raster WebP, z5-11, recortado pelo polígono do Brasil): camada "
+                      "Padrão do app ao abrir; o satélite da UF se mescla por cima."),
+    "addresses": ("enderecos.sqlite",
+                  "Banco de endereços (CNEFE 2022 do IBGE) das regiões publicadas: rua, bairro, urbano/rural e município; "
+                  "busca do sGis e carimbo do sFoto em qualquer camada."),
 }
+ROOT_MANIFEST = "mapa_manifest.json"
 
 # arquivos da pasta de um município: kind → (nome, responsabilidade)
 AREA_DELIVERED: dict[str, tuple[str, str]] = {
     "satellite_detail": ("satelite-<origem>_{uf}_{area}_z<min>-<max>.pmtiles",
                          "Satélite de alta resolução do município (ex.: CBERS-4A 2 m, INPE), desenhado no sGis por cima do satélite da região."),
     "addresses": ("enderecos_{uf}_{area}.sqlite",
-                  "Endereço offline do carimbo do sFoto no município: rua (CNEFE/IBGE e OpenStreetMap), bairro e urbano/rural (setores do IBGE)."),
+                  "Endereço offline do carimbo do sFoto no município: rua (CNEFE/IBGE), bairro e urbano/rural (setores do IBGE)."),
 }
 
 # fontes do pipeline: kind → (nome padrão, nomes antigos aceitos)
@@ -140,8 +146,8 @@ def render_root(regions: dict[str, str | None], app_version: str | None) -> str:
         f"| `sHub_latest.apk` | App sHub em uso{f' (versão {app_version})' if app_version else ''}. É o link compartilhado para instalar; o app também se atualiza por ele. |",
         "| `app_manifest.json` | Versão, tamanho e SHA-256 do APK. O app só aceita a atualização se conferir. |",
         "| `app_manifest.json.sig` | Assinatura (ECDSA P-256) do `app_manifest.json`. |",
-        f"| `{ROOT_DELIVERED['world_basemap'][0]}` | {ROOT_DELIVERED['world_basemap'][1]} |",
-        "| `mapa_manifest.json(.sig)` | Manifesto assinado do mapa padrão mundial (versão, tamanho e SHA-256). |",
+        *(f"| `{n}` | {d} |" for n, d in ROOT_DELIVERED.values()),
+        f"| `{ROOT_MANIFEST}(.sig)` | Manifesto assinado do pacote da raiz: mapa padrão e endereços (versão, tamanho e SHA-256). |",
         "| `README.md` | Este arquivo. |",
         "| `<uf>/` | Uma pasta por estado (sigla minúscula). Cada uma tem o próprio `README.md`. |",
         "| `<uf>/<município>/` | Um pacote por município (satélite de alta resolução e endereços). O usuário escolhe no app quais baixar. |",

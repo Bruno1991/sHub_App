@@ -15,8 +15,8 @@ não liberação para uso fora da equipe.
 | `mbtiles_zoom.py` | Recorta um MBTiles até um zoom máximo (ex.: z0–17 → z0–16). |
 | `tiles.py` | Base comum: contas de tile, polígono da UF, MBTiles retomável, download com rodadas limitadas. |
 
-O mapa padrão mundial **não** é mais baixado tile a tile do `tile.openstreetmap.org` (a política de uso da OSMF
-proíbe download em massa): vem do build do Protomaps, dados OSM, pelo `build_mundi.py` oficial.
+O mapa padrão do Brasil (Google, camada "mapa", z5-11) **não** sai destas ferramentas: é gerado no `s_Mosaic_Sat`
+(`tools/google_mapa_brasil.py`) e entra no Drive pelo `build_raiz.py --mapa` (2.8.0). Nada do OpenStreetMap é usado.
 
 ## Regras comuns
 

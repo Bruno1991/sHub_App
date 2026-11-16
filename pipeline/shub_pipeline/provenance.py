@@ -23,27 +23,25 @@ SATELLITE_NAME = re.compile(rf"satelite-(?P<origin>{ORIGIN_RE.pattern})_")
 BY_KIND: dict[str, tuple[str, ...]] = {
     "network": ("distribuidora-rede",),
     "clients": ("distribuidora-clientes",),
-    "municipalities": ("ibge-malhas",),
-    "basemap": ("osm-protomaps",),
-    "addresses": ("ibge-censo-2022", "osm-protomaps"),
+    "addresses": ("ibge-censo-2022",),   # 2.8.0: sem as ruas do OpenStreetMap
 }
 BY_ORIGIN = "satellite_detail"
 # arquivos cuja fonte vem do que o próprio PMTiles declara nos metadados (declared_origin): o satélite da UF e o
-# mapa padrão mundial (pode ser o recorte do Protomaps ou um mapa pronto); sem declaração reconhecível, sai sem
-# linhagem — nada de palpite
+# mapa padrão da raiz (Google, gerado no s_Mosaic_Sat); sem declaração reconhecível, sai sem linhagem — nada de palpite
 BY_METADATA_SATELLITE = "satellite_uf"
 BY_METADATA = {BY_METADATA_SATELLITE, "world_basemap"}
-# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem), por tipo de arquivo: um
-# satélite que só cita "OpenStreetMap" (rótulos) não vira mapa OSM, e o mapa mundial não vira imagem de satélite
+# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem), por tipo de arquivo: o
+# mapa padrão ("Mapa © Google", smosaic:source google-mapa) não vira imagem de satélite, e "Imagens © Google" não
+# vira mapa padrão
 SATELLITE_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
                      ("google", "google"), ("esri", "esri"))
-MAP_ORIGINS = (("protomaps", "protomaps"), ("openstreetmap", "osm"))
+MAP_ORIGINS = (("google-mapa", "google-mapa"), ("mapa © google", "google-mapa"))
 DECLARED_ORIGINS = {BY_METADATA_SATELLITE: SATELLITE_ORIGINS, "world_basemap": MAP_ORIGINS}
 
 
 def declared_origin(metadata: dict, kind: str = BY_METADATA_SATELLITE) -> str | None:
     """Origem que o PMTiles do tipo [kind] declara (attribution, description, name), ou None."""
-    text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name")).lower()
+    text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name", "smosaic:source")).lower()
     return next((origin for term, origin in DECLARED_ORIGINS[kind] if term in text), None)
 
 

@@ -4,8 +4,9 @@
   .venv\\Scripts\\python.exe build_uf.py --uf MT --publish --canal teste # gera e publica no canal de teste
 
 Abrir uma UF nova: acrescentar [regiao.<uf>] no config/regioes.toml e rodar este comando. Fontes que faltam são
-obtidas sozinhas (malha e CNEFE/setores do IBGE, mapa padrão recortado do Protomaps); rede elétrica, clientes e
-satélite entram só se estiverem em ../.data/sources/<uf>/. Publicar exige autorização explícita do usuário.
+obtidas sozinhas (malha e CNEFE/setores do IBGE, só como geometria e endereços); rede elétrica, clientes e satélite
+entram só se estiverem em ../.data/sources/<uf>/. O mapa padrão e o banco de endereços vão na raiz: depois rode o
+build_raiz.py. Publicar exige autorização explícita do usuário.
 """
 from __future__ import annotations
 
@@ -40,10 +41,9 @@ def main() -> int:
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--canal", choices=["prod", "teste"], default="prod")
     ap.add_argument("--so", choices=["base", "areas"], help="só o pacote base ou só os municípios")
-    ap.add_argument("--refazer-padrao", action="store_true", help="recorta de novo o mapa padrão (build_region.py)")
     a = ap.parse_args()
     region = regions.get(a.uf)
-    cmds = commands(region, a.publish, a.canal, a.so, ["--refazer-padrao"] if a.refazer_padrao else [])
+    cmds = commands(region, a.publish, a.canal, a.so, [])
     if not cmds:   # só acontece com --so areas numa UF sem areas
         print(f"{region.uf.upper()} não tem areas no config/regioes.toml: nada a gerar", file=sys.stderr)
         return 1

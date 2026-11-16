@@ -1,13 +1,12 @@
 """Crescimento por configuração: config/regioes.toml, mapa padrão recortado com a CLI pmtiles e o comando da UF."""
-import json
 from pathlib import Path
 
 import pytest
-from shapely.geometry import box, shape
+from shapely.geometry import box
 
 import build_region
 import build_uf
-from shub_pipeline import basemap, regions
+from shub_pipeline import regions
 
 MESH = {"features": [
     {"properties": {"codarea": "5103304"}, "geometry": box(-60.5, -13.8, -59.5, -12.8).__geo_interface__},
@@ -86,131 +85,22 @@ def test_cobertura_parcial_e_so_os_municipios():
         regions.coverage_geom(regions.Region("mt", "MT", 51, ("5199999",), ()), MESH)
 
 
-# ---------- mapa padrão (basemap.py) ----------
-
-def test_build_mais_recente_com_esquema_do_app():
-    builds = [{"key": "20261112.pmtiles", "version": "4.15.2"}, {"key": "20261113.pmtiles", "version": "5.0.0"},
-              {"key": "20261111.pmtiles", "version": "4.15.1"}, {"key": "x.json", "version": "4.15.2"}]
-    assert basemap.latest_build(builds)["key"] == "20261112.pmtiles"
-    with pytest.raises(RuntimeError):
-        basemap.latest_build([{"key": "a.pmtiles", "version": "3.0"}])
-
-
-def test_recorte_cobre_a_area_com_margem():
-    g = box(-61, -11, -60, -10)
-    area = shape(basemap.region_geojson(g)["geometry"])
-    assert area.contains(g) and area.contains(box(-61.03, -11.03, -59.97, -9.97))
-
-
-def test_extract_chama_a_cli_e_grava_atribuicao(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(basemap, "cli", lambda: "pmtiles")
-
-    class R:
-        stdout = json.dumps({"name": "Protomaps Basemap", "attribution": "x", "version": "4.15.2"})
-
-    def run(cmd, **kw):
-        calls.append(cmd)
-        if cmd[1] == "extract":
-            assert Path(cmd[3]).name.endswith(".partial") and cmd[5] == "--maxzoom=15"
-            assert json.loads(Path(cmd[4].removeprefix("--region=")).read_text(encoding="utf-8"))["type"] == "Feature"
-            Path(cmd[3]).write_bytes(b"PMTiles")
-        if cmd[1] == "edit":
-            meta = json.loads(Path(cmd[3].removeprefix("--metadata=")).read_text(encoding="utf-8"))
-            assert meta["attribution"] == basemap.ATTRIBUTION and "build 20261113" in meta["description"]
-            assert "MT, recorte" in meta["description"] and meta["version"] == "4.15.2"
-            assert meta[basemap.COVERAGE_KEY] == "5103304 5107578"
-        return R()
-
-    out = tmp_path / "padrao_mt.pmtiles"
-    b = basemap.extract(out, box(-61, -11, -60, -10), "MT, recorte", "5103304 5107578",
-                        build={"key": "20261113.pmtiles"}, run=run)
-    assert b["key"] == "20261113.pmtiles" and out.read_bytes() == b"PMTiles"
-    assert calls[0][2] == "https://build.protomaps.com/20261113.pmtiles"
-    assert [c[1] for c in calls] == ["extract", "show", "edit"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["padrao_mt.pmtiles"], "temporários apagados"
-
-
-def test_extract_que_falha_nao_deixa_arquivo_pela_metade(tmp_path, monkeypatch):
-    monkeypatch.setattr(basemap, "cli", lambda: "pmtiles")
-
-    def run(cmd, **kw):
-        Path(cmd[3]).write_bytes(b"meio")
-        raise RuntimeError("rede caiu")
-
-    with pytest.raises(RuntimeError):
-        basemap.extract(tmp_path / "padrao_mt.pmtiles", box(-61, -11, -60, -10), "MT", "uf",
-                        build={"key": "a.pmtiles"}, run=run)
-    assert list(tmp_path.iterdir()) == []
-
-
-def _pmtiles(path: Path, metadata: dict) -> Path:
-    """PMTiles mínimo e real (um tile) com os metadados pedidos."""
-    from pmtiles.tile import Compression, TileType, zxy_to_tileid
-    from pmtiles.writer import write
-    with write(str(path)) as w:
-        w.write_tile(zxy_to_tileid(0, 0, 0), b"\x1a\x00")
-        w.finalize({"tile_type": TileType.MVT, "tile_compression": Compression.NONE, "min_zoom": 0, "max_zoom": 0,
-                    "min_lon_e7": -620000000, "min_lat_e7": -140000000, "max_lon_e7": -580000000,
-                    "max_lat_e7": -90000000, "center_zoom": 0, "center_lon_e7": -600000000,
-                    "center_lat_e7": -115000000}, metadata)
-    return path
-
-
-def test_cobertura_lida_do_recorte_e_legado_vale_como_uf(tmp_path):
-    assert basemap.coverage_of(_pmtiles(tmp_path / "a.pmtiles", {basemap.COVERAGE_KEY: "5103304 5107578"})) \
-        == "5103304 5107578"
-    assert basemap.coverage_of(_pmtiles(tmp_path / "b.pmtiles", {"name": "Protomaps Basemap"})) == "uf"
-
-
-@pytest.mark.parametrize("onde, cobertura, refazer, recortes, devolve", [
-    ("src", MT.coverage_key, False, [], "src"),                 # mesma cobertura: usa o que tem
-    ("src", MT.coverage_key, True, [MT.coverage_key], "src"),   # --refazer-padrao
-    ("src", "5103304", False, [MT.coverage_key], "src"),        # recorte antigo, só Comodoro: a cobertura mudou
-    ("out", MT.coverage_key, False, [], "out"),                 # sem fonte neste PC: usa o já empacotado
-    (None, None, False, [MT.coverage_key], "src"),              # não existia
-])
-def test_mapa_padrao_so_e_recortado_quando_precisa(tmp_path, monkeypatch, onde, cobertura, refazer, recortes, devolve):
-    dirs = {"src": tmp_path / "src", "out": tmp_path / "out"}
-    for d in dirs.values():
-        d.mkdir()
-    calls = []
-
-    def extract(path, geom, label, coverage, **kw):   # grava um PMTiles real com a cobertura pedida
-        calls.append(coverage)
-        _pmtiles(path, {basemap.COVERAGE_KEY: coverage})
-        return {"key": "20261113.pmtiles", "version": "4.15.2"}
-
-    monkeypatch.setattr(basemap, "extract", extract)
-    if onde:
-        _pmtiles(dirs[onde] / "padrao_mt.pmtiles", {basemap.COVERAGE_KEY: cobertura})
-    p = build_region.ensure_basemap(MT, COVER, dirs["src"], dirs["out"], refazer)
-    assert calls == recortes and p == dirs[devolve] / "padrao_mt.pmtiles"
-    assert basemap.coverage_of(p) == MT.coverage_key
-
-
-def test_mapa_padrao_que_nao_pode_ser_recortado_para_antes_de_assinar(tmp_path, monkeypatch):
-    def no_tool(*a, **k):
-        raise FileNotFoundError("ferramenta pmtiles não encontrada")
-
-    monkeypatch.setattr(basemap, "extract", no_tool)
-    with pytest.raises(SystemExit, match="Nada foi assinado"):
-        build_region.ensure_basemap(MT, COVER, tmp_path, tmp_path, False)
-
-
 # ---------- pacote base (build_region.py) ----------
 
 def test_atribuicao_so_das_fontes_presentes():
-    osm, malhas = "© OpenStreetMap (ODbL) · Protomaps", "Malhas © IBGE"
     def files(*kinds):
         return [(k, f"{k}_ro") for k in kinds]
-    assert build_region.attribution(files("municipalities", "basemap")) == [osm, malhas]
-    full = build_region.attribution(files("network", "clients", "municipalities", "basemap", "satellite_uf"),
-                                    origins={"satellite_uf_ro": "sentinel2"})
-    assert full == [osm, "Contém dados modificados Copernicus Sentinel", malhas], "mesma lista e ordem de antes do registro"
-    google = build_region.attribution(files("basemap", "satellite_uf"), origins={"satellite_uf_ro": "google"})
-    assert google == [osm, "Imagens © Google"], "satélite da UF creditado pela origem declarada"
-    assert build_region.attribution(files("basemap")) == [osm], "sem a malha, sem crédito do IBGE"
+    assert build_region.attribution(files("network", "clients")) == [], "dados da distribuidora não têm crédito"
+    full = build_region.attribution(files("network", "clients", "satellite_uf"), origins={"satellite_uf_ro": "sentinel2"})
+    assert full == ["Contém dados modificados Copernicus Sentinel"]
+    google = build_region.attribution(files("network", "satellite_uf"), origins={"satellite_uf_ro": "google"})
+    assert google == ["Imagens © Google"], "satélite da UF creditado pela origem declarada; nada de OSM nem IBGE"
+
+
+def test_pacote_da_uf_sem_osm_nem_malha_do_ibge():
+    from shub_pipeline import layout
+    assert layout.BASE_KINDS == ("network", "clients", "satellite_uf")
+    assert build_region.map_files("ro") == [("satellite_uf", "satelite_ro.pmtiles")]
 
 
 @pytest.mark.parametrize("bounds, zoom", [

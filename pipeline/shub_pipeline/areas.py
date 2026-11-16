@@ -32,7 +32,6 @@ CBERS_ATTRIBUTION = "Imagem CBERS-4A © INPE (CC BY 4.0)"
 GOOGLE_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
 ESRI_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
 DEFAULT_ATTRIBUTION = "sHub / Operação de Campo Rondônia"
-OSM_ATTRIBUTION = "© OpenStreetMap (ODbL) · Protomaps"
 
 # Origens de satélite mapeadas para atribuição (incluindo Google e Esri para uso operacional interno)
 SATELLITE_ORIGINS = {
@@ -84,7 +83,7 @@ def attribution(files: list[tuple[str, Path]]) -> list[str]:
     """Atribuições do manifesto de um município, pelos arquivos que ele tem."""
     out = [SATELLITE_ORIGINS.get(satellite_origin(p), DEFAULT_ATTRIBUTION) for kind, p in files if kind == "satellite_detail"]
     if any(kind == "addresses" for kind, _ in files):
-        out += [addresses.IBGE_ATTRIBUTION, OSM_ATTRIBUTION]
+        out.append(addresses.IBGE_ATTRIBUTION)
     return out
 
 
@@ -99,7 +98,11 @@ def find_satellite(src_dir: Path, uf: str, area: str) -> Path | None:
 
 def _query_bbox(db: sqlite3.Connection, table: str, bounds: tuple[float, float, float, float]) -> Iterator[tuple]:
     w, s, e, n = bounds
-    cols = "t.nome, t.lon, t.lat" if table == "ponto" else ("t.bairro, t.urbano, t.geom" if table == "area" else "t.nome, t.geom")
+    if table == "area":
+        has_mun = any(r[1] == "municipio" for r in db.execute("PRAGMA table_info(area)"))
+        cols = "t.bairro, t.urbano, t.geom" + (", t.municipio, t.cd_mun" if has_mun else ", NULL, NULL")
+    else:
+        cols = "t.nome, t.lon, t.lat" if table == "ponto" else "t.nome, t.geom"
     yield from db.execute(
         f"SELECT {cols} FROM {table}_rtree r JOIN {table} t ON t.id = r.id "
         "WHERE r.max_lon >= ? AND r.min_lon <= ? AND r.max_lat >= ? AND r.min_lat <= ? ORDER BY t.id",
@@ -124,10 +127,10 @@ def split_addresses(state_db: Path, geom, out: Path, meta: dict[str, str] | None
                 roads.append((name, parts))
 
         areas = []
-        for bairro, urbano, blob in _query_bbox(src, "area", bounds):
+        for bairro, urbano, blob, municipio, cd_mun in _query_bbox(src, "area", bounds):
             parts = decode_parts(blob)
             if any(len(p) >= 3 and pz.intersects(Polygon(p)) for p in parts):
-                areas.append((bairro, bool(urbano), parts))
+                areas.append((bairro, bool(urbano), parts, municipio, cd_mun))
 
         rows = list(_query_bbox(src, "ponto", bounds))
     finally:

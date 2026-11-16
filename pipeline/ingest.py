@@ -7,7 +7,8 @@
 
 Jogue os .pmtiles (qualquer nome) em ../.data/entrada/. Para cada arquivo:
 1. lê o cabeçalho, diretórios e metadados do PMTiles (sem ler os blocos de tiles): tipo de tile (só imagem:
-   jpg/png/webp), zooms e limites; mapas padrão OSM/Protomaps (ex.: padrao_mundi.pmtiles) são ignorados;
+   jpg/png/webp), zooms e limites; mapas padrão (Google "mapa" do s_Mosaic_Sat ou OSM/Protomaps antigos, ex.:
+   padrao_mundi.pmtiles) são ignorados;
 2. descobre a origem pelos metadados verificáveis (sMosaic/INPE → cbers4a, Google, Esri, Copernicus/Sentinel), pelo
    nome do arquivo ou por --origem;
 3. identifica o estado (--uf, nome/sigla no arquivo/metadados ou limites nas regiões do config/regioes.toml) e busca
@@ -187,13 +188,16 @@ def tiles_for_polygon(geom, zmin: int, zmax: int) -> set[tuple[int, int, int]]:
 
 
 def is_world_basemap(meta: dict, filename: str = "") -> bool:
-    """True se os metadados/nome indicam mapa padrão OSM/Protomaps (não imagem de satélite)."""
+    """True se os metadados/nome indicam mapa padrão (Google "mapa" ou OSM/Protomaps), não imagem de satélite."""
+    if provenance.declared_origin(meta, "world_basemap") is not None:   # "Mapa © Google" antes de "google" (satélite)
+        return True
     if provenance.declared_origin(meta, "satellite_uf") is not None:
         return False
-    if provenance.declared_origin(meta, "world_basemap") is not None:
+    text = " ".join(str(meta.get(k, "")) for k in ("attribution", "description", "name")).lower()
+    if "openstreetmap" in text or "protomaps" in text:
         return True
     fn = normalize(Path(filename).stem)
-    return fn.startswith(("padrao ", "mapa mundi"))
+    return fn.startswith(("padrao ", "mapa mundi", "mapa brasil"))
 
 
 def origin_of(meta: dict, forced: str | None = None, filename: str = "") -> str:
@@ -310,7 +314,7 @@ def inspect_file(path: Path, mesh: dict, names: dict[str, str], forced_origin: s
         if tile_type is None:
             return {"file": path, "skip": f"não é imagem ({h['tile_type'].name}); o mapa padrão vetorial vai pelo build_region"}
         if not forced_origin and is_world_basemap(meta, path.name):
-            return {"file": path, "skip": "mapa padrão (OpenStreetMap/Protomaps), não é satélite (use build_mundi.py --de)"}
+            return {"file": path, "skip": "mapa padrão (Google ou OpenStreetMap), não é satélite (use build_raiz.py --mapa)"}
         h["tile_type"] = tile_type
         origin = origin_of(meta, forced_origin, path.name)
         zmin, zmax = h["min_zoom"], h["max_zoom"]
@@ -577,7 +581,7 @@ def main() -> int:
             print(f"[recusado] {path.name}: PMTiles ilegível ({e})")
             continue
         if not a.origem and is_world_basemap(meta_pre, path.name):
-            print(f"[recusado] {path.name}: mapa padrão (OpenStreetMap/Protomaps), não é satélite (use build_mundi.py --de)")
+            print(f"[recusado] {path.name}: mapa padrão (Google ou OpenStreetMap), não é satélite (use build_raiz.py --mapa)")
             continue
         uf_ibge = resolve_uf(a.uf, a.ibge, path, meta_pre)
         if uf_ibge is None:

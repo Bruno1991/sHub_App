@@ -6,7 +6,7 @@ import pytest
 from shapely.geometry import box
 
 import build_area
-from shub_pipeline import addresses, areas, basemap, layout, manifest, provenance
+from shub_pipeline import addresses, areas, layout, manifest, provenance
 from test_pipeline import _state_db
 
 # registro mínimo válido: todas as fontes que o pipeline usa (BY_KIND) e um satélite por origem
@@ -20,7 +20,7 @@ X = '[fonte.x]\nnome = "x"\nprovedor = "p"\n'
 def test_registro_minimo_na_ordem_do_arquivo():
     reg = provenance.parse(MIN)
     assert list(reg)[-1] == "sat" and reg["sat"].origin == "sat" and reg["sat"].license == "CC BY 4.0"
-    assert reg["sat"].verified is False and reg["ibge-malhas"].license == "", "licença e conferência começam vazias"
+    assert reg["sat"].verified is False and reg["ibge-censo-2022"].license == "", "licença e conferência começam vazias"
 
 
 @pytest.mark.parametrize("extra, problem", [
@@ -60,13 +60,14 @@ def test_registro_aceita_bom_e_origem_com_hifen(tmp_path):
 def test_registro_do_projeto_reproduz_os_creditos_de_hoje():
     """O config/fontes.toml vale e traz os mesmos textos que o código ainda usa (sem divergir até a troca)."""
     reg = provenance.load()
-    assert reg["osm-protomaps"].attribution == basemap.ATTRIBUTION == areas.OSM_ATTRIBUTION
     assert reg["ibge-censo-2022"].attribution == addresses.IBGE_ATTRIBUTION
+    assert reg["google-mapa"].attribution == "Mapa © Google" and reg["google-mapa"].origin == "google-mapa"
+    assert not any(sid.startswith("osm") or sid == "ibge-malhas" for sid in reg), "2.8.0: nada do OSM nem da malha do IBGE"
     assert reg["inpe-cbers4a"].attribution == areas.CBERS_ATTRIBUTION and reg["inpe-cbers4a"].origin == "cbers4a"
 
 
 def test_todo_tipo_entregue_tem_linhagem():
-    kinds = set(layout.DELIVERED) | set(layout.AREA_DELIVERED) | set(layout.ROOT_DELIVERED)
+    kinds = (set(layout.DELIVERED) | set(layout.AREA_DELIVERED) | set(layout.ROOT_DELIVERED)) - set(layout.LEGACY_KINDS)
     assert kinds == set(provenance.BY_KIND) | {provenance.BY_ORIGIN} | provenance.BY_METADATA
     with pytest.raises(ValueError, match="sem linhagem"):
         provenance.source_ids(provenance.parse(MIN), "futuro", "futuro_ro.sqlite")
@@ -103,9 +104,10 @@ def test_origem_do_satelite_da_uf_pelos_metadados(metadata, origin):
 
 
 @pytest.mark.parametrize("metadata, origin", [
-    ({"attribution": "OpenStreetMap Contributors"}, "osm"),
-    ({"attribution": "© OpenStreetMap (ODbL) · Protomaps"}, "protomaps"),
-    ({"attribution": "Imagens © Google"}, None),          # mapa padrão não vira imagem de satélite
+    ({"attribution": "Mapa © Google"}, "google-mapa"),
+    ({"name": "Mapa padrão do Brasil (Google)", "smosaic:source": "google-mapa"}, "google-mapa"),
+    ({"attribution": "OpenStreetMap Contributors"}, None),   # 2.8.0: mapa OSM não é mais aceito
+    ({"attribution": "Imagens © Google"}, None),          # imagem de satélite não vira mapa padrão
     ({}, None),
 ])
 def test_origem_do_mapa_mundial_pelos_metadados(metadata, origin):
@@ -122,15 +124,15 @@ def test_origem_do_mapa_mundial_pelos_metadados(metadata, origin):
 def test_linhagem_do_satelite_so_pela_origem_do_nome_padrao(name, sources):
     m = _files(("satellite_detail", name), ("addresses", "enderecos_ro_cacoal.sqlite"))
     assert provenance.annotate(m, provenance.parse(MIN)) == ([] if sources else [name])
-    assert [f["sources"] for f in m["files"]] == [sources, ["ibge-censo-2022", "osm-protomaps"]]
+    assert [f["sources"] for f in m["files"]] == [sources, ["ibge-censo-2022"]]
 
 
 def test_creditos_na_ordem_do_registro_sem_vazios_nem_repetidos():
     reg = provenance.parse(MIN.replace('atribuicao = "DISTRIBUIDORA-REDE"', 'atribuicao = ""')
-                           .replace('atribuicao = "IBGE-MALHAS"', 'atribuicao = "OSM-PROTOMAPS"'))
-    files = [("satellite_detail", "satelite-sat_ro_x_z12-16.pmtiles"), ("network", ""), ("basemap", ""),
-             ("municipalities", "")]
-    assert provenance.attribution(reg, files) == ["OSM-PROTOMAPS", "SAT"]
+                           .replace('atribuicao = "DISTRIBUIDORA-CLIENTES"', 'atribuicao = "IBGE-CENSO-2022"'))
+    files = [("satellite_detail", "satelite-sat_ro_x_z12-16.pmtiles"), ("network", ""), ("clients", ""),
+             ("addresses", "")]
+    assert provenance.attribution(reg, files) == ["IBGE-CENSO-2022", "SAT"]
 
 
 def test_manifesto_igual_fora_versao_e_data():
@@ -164,7 +166,7 @@ def test_municipio_ganha_linhagem_uma_vez_e_depois_mantem(tmp_path, pmtiles):
     sk = manifest.load_or_create_key(tmp_path / "k.pem")
     geom = box(-61.5, -11.5, -61.4, -11.4)
     m1 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk, reg)
-    assert [f["sources"] for f in m1["files"]] == [["sat"], ["ibge-censo-2022", "osm-protomaps"]]
+    assert [f["sources"] for f in m1["files"]] == [["sat"], ["ibge-censo-2022"]]
     # como estava publicado antes: mesmos arquivos, sem linhagem, versão antiga
     man = out / "teste" / areas.manifest_name("xx", "teste")
     old = json.loads(json.dumps(m1)) | {"version": "2026.11.13.1610"}
