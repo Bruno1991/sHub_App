@@ -174,10 +174,12 @@ fun GisScreen(
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
-        // camada Padrão: o mapa mundial (2.7.0) ou, sem ele, o padrao_<uf>; os rótulos sobre o satélite vêm do vetorial
-        val standard = region.worldBasemap?.let { BaseMap(it, region.worldBasemapRaster) } ?: region.basemap?.let { BaseMap(it) }
-        // nomes das ruas sobre o satélite sempre ligados quando houver mapa vetorial (2.8.0: sem ajuste)
-        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, streetNames = true, labels = region.basemap)
+        // camada Padrão (2.8.0): o padrao_<uf> do pacote da UF (Google, raster) ou, sem ele, o mapa da raiz (2.7.0)
+        val standard = region.basemap?.let { BaseMap(it, region.basemapRaster) }
+            ?: region.worldBasemap?.let { BaseMap(it, region.worldBasemapRaster) }
+        // nomes das ruas sobre o satélite só de um mapa vetorial (pacote antigo); o raster do Google não tem rótulos
+        val labels = region.basemap?.takeUnless { region.basemapRaster }
+        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, streetNames = true, labels = labels)
         val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->

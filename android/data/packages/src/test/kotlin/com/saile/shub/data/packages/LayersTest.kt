@@ -149,4 +149,15 @@ class LayersTest {
         val (store, _) = newStore()
         assertEquals("fica fora do que baixar sem o pedido", listOf("rede_ro.sqlite"), store.pending(m).map { it.name })
     }
+
+    @Test
+    fun `basemap_uf is the google standard map for this app and unknown to old apps`() {
+        assertEquals(PackageKind.BASEMAP, PackageKind.of("basemap_uf"))
+        assertEquals(PackageKind.BASEMAP, PackageKind.of("basemap"))
+        val m = RegionManifest.parse(testManifest("1", files = mapOf(
+            ("network" to "rede_ro.sqlite") to "rede", ("basemap_uf" to "padrao_ro.pmtiles") to "mapa")))
+        assertEquals("padrao_ro.pmtiles", m.file(PackageKind.BASEMAP)!!.name)
+        val (store, _) = newStore()
+        assertEquals("o mapa padrão faz parte do pacote", listOf("padrao_ro.pmtiles", "rede_ro.sqlite"), store.pending(m).map { it.name }.sorted())
+    }
 }

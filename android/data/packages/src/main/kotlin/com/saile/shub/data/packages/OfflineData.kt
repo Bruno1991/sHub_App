@@ -19,6 +19,7 @@ data class ActiveArea(
 /** Tudo o que a região ativa oferece offline. Campos nulos = pacote ainda não instalado. */
 data class ActiveRegion(
     val manifest: RegionManifest,
+    /** Mapa padrão da UF (2.8.0: Google, raster; até o 2.7: OpenStreetMap vetorial). */
     val basemap: File?,
     val satellite: File?,
     /** Mosaico de alta resolução de parte da região (por cima do [satellite]). */
@@ -26,7 +27,7 @@ data class ActiveRegion(
     val network: NetworkDb?,
     val clients: ClientsDb?,
     val municipalities: MunicipalityDb?,
-    /** Endereço offline do pacote base (legado, até o 2.3.x); desde o 2.4.0 os endereços vêm por área. */
+    /** Banco de endereços do pacote da UF (2.8.0: CNEFE com o município; até o 2.3, sem município). */
     val addresses: AddressDb? = null,
     /** Municípios baixados pelo usuário, em ordem de nome. */
     val areas: List<ActiveArea> = emptyList(),
@@ -34,8 +35,10 @@ data class ActiveRegion(
     val worldBasemap: File? = null,
     /** O mapa da raiz é imagem (raster) e não vetorial: sem rótulos próprios (lido do cabeçalho do PMTiles). */
     val worldBasemapRaster: Boolean = false,
-    /** Banco de endereços da raiz (2.8.0, CNEFE com o município): vale em qualquer camada, no sGis e no sFoto. */
+    /** Banco de endereços de um pacote da raiz (organização experimental de 16/11; hoje os endereços vêm por UF). */
     val rootAddresses: AddressDb? = null,
+    /** O padrão da UF é imagem (raster, Google) e não vetorial (lido do cabeçalho do PMTiles). */
+    val basemapRaster: Boolean = false,
     /** Créditos do pacote da raiz instalado (mapa padrão e endereços), lidos do manifesto assinado. */
     val rootAttribution: List<String> = emptyList(),
     /** O usuário pediu a camada satélite desta UF (opcional desde o 2.7.0). */
@@ -45,16 +48,15 @@ data class ActiveRegion(
     val satelliteDetails: List<File> get() = listOfNotNull(satelliteDetail) + areas.mapNotNull { it.satelliteDetail }
 
     /**
-     * Banco de endereços para o ponto: o da raiz (2.8.0); sem ele, o da área do município [code]; senão o da
-     * primeira área cujo retângulo contém o ponto; senão o do pacote base (legado).
+     * Banco de endereços para o ponto (vale em qualquer camada, no sGis e no sFoto): o da UF (2.8.0); sem ele, o da
+     * raiz; senão o da área do município [code] ou o da primeira área cujo retângulo contém o ponto (2.4 a 2.7).
      */
-    fun addressesFor(code: String?, lat: Double, lon: Double): AddressDb? = rootAddresses
+    fun addressesFor(code: String?, lat: Double, lon: Double): AddressDb? = addresses ?: rootAddresses
         ?: AreaChoice.pick(areas.filter { it.addresses != null }, code, lat, lon, { it.code }, { it.manifest.bounds })?.addresses
-        ?: addresses
 
-    /** Município do ponto: pelo banco de endereços da raiz (2.8.0) ou, em pacote antigo, pela malha da região. */
+    /** Município do ponto: pelo banco de endereços (setor censitário) ou, em pacote antigo, pela malha da região. */
     fun municipalityAt(lat: Double, lon: Double): Municipality? =
-        rootAddresses?.municipality(lat, lon) ?: municipalities?.find(lat, lon)
+        addresses?.municipality(lat, lon) ?: rootAddresses?.municipality(lat, lon) ?: municipalities?.find(lat, lon)
 
     /** Créditos de tudo o que está instalado: raiz (mapa e endereços), pacote da UF e municípios, sem repetidos. */
     val attribution: List<String>
@@ -104,11 +106,13 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
         val m = uf?.let { store.installed(it, verifier) }
         // um manifesto lido e verificado, reaproveitado para todos os arquivos do pacote base
         fun file(kind: PackageKind) = store.file(m!!, kind)
+        val base = if (m != null) file(PackageKind.BASEMAP) else null
         val root = store.installedMap(RegionManifest.WORLD_MAP, verifier)
         val world = root?.let { store.file(it, PackageKind.WORLD_BASEMAP) }
         _active.value = if (uf == null || m == null) null else ActiveRegion(
             manifest = m,
-            basemap = file(PackageKind.BASEMAP),
+            basemap = base,
+            basemapRaster = base?.let { PmtilesHeader.read(it)?.isRaster } ?: false,
             satellite = file(PackageKind.SATELLITE),
             satelliteDetail = file(PackageKind.SATELLITE_DETAIL),
             network = file(PackageKind.NETWORK)?.let { runCatching { NetworkDb(it) }.getOrNull() },
