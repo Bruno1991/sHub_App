@@ -66,7 +66,7 @@ def test_juncao_recusa_faixas_sobrepostas_ou_de_tipos_diferentes(tmp_path):
 def test_manifesto_do_mapa_mundial_assinado_e_com_linhagem(tmp_path):
     out = write_pmtiles(tmp_path / worldmap.NAME, "mvt", bounds=(-180, -85, 180, 85), zooms=(0, 15))
     reg = provenance.load()
-    origins = {out.name: provenance.declared_origin({"attribution": basemap.ATTRIBUTION})}
+    origins = {out.name: provenance.declared_origin({"attribution": basemap.ATTRIBUTION}, worldmap.KIND)}
     assert origins[out.name] == "protomaps"
     m = manifest.build_world({"name": "Mapa padrão (mundo)", "bounds": list(worldmap.WORLD_BOUNDS), "center": [-63, -10.8, 3],
                               "attribution": provenance.attribution(reg, [(worldmap.KIND, out.name)], origins)},
@@ -91,8 +91,8 @@ def test_mapa_entregue_raster_e_conferido_antes_de_entrar_e_mantido_depois(tmp_p
                         metadata={"attribution": "OpenStreetMap Contributors"})
     build_mundi.take_delivered(bom, out)
     assert out.read_bytes() == bom.read_bytes() and not (tmp_path / (worldmap.NAME + ".partial")).exists()
-    assert build_mundi.is_delivered(out), "sem a marca de cobertura do recorte"
-    assert provenance.declared_origin(checks.pmtiles_metadata(out)) == "osm"
+    assert basemap.COVERAGE_KEY not in checks.pmtiles_metadata(out), "sem a marca de cobertura do recorte"
+    assert provenance.declared_origin(checks.pmtiles_metadata(out), worldmap.KIND) == "osm"
     reg = provenance.load()
     assert provenance.attribution(reg, [(worldmap.KIND, out.name)], {out.name: "osm"}) == ["© OpenStreetMap contributors"]
     # mapa entregue quebrado: recusado e o atual fica

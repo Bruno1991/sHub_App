@@ -44,7 +44,7 @@ cd pipeline
 
 Rede, clientes e satélite da região são opcionais: sem a fonte, o arquivo fica fora do pacote (o app trata os três
 como opcionais) ou, se já foi gerado antes, é mantido (publicar sem ele o apagaria dos celulares). Para tirar um deles
-do pacote de propósito: `--remover network clients satellite` (os celulares apagam o arquivo na próxima atualização).
+do pacote de propósito: `--remover network clients satellite_uf` (os celulares apagam o arquivo na próxima atualização).
 Uma UF só com municípios + mapa padrão é válida (ex.: MT).
 `--ibge`/`--name` continuam aceitos, mas precisam bater com o `config/regioes.toml` (a configuração é a fonte única).
 

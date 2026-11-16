@@ -15,7 +15,6 @@ toa). --publish envia o mapa (como <nome>.novo e troca de nome, publish.publish_
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import subprocess
 import sys
@@ -80,8 +79,9 @@ def main() -> int:
         take_delivered(Path(a.de), out)
     else:
         label = regions_label()
-        current = basemap.coverage_of(out) if out.exists() else None
-        delivered = out.exists() and is_delivered(out)
+        meta = checks.pmtiles_metadata(out) if out.exists() else {}
+        current = str(meta.get(basemap.COVERAGE_KEY, "")) if out.exists() else None
+        delivered = out.exists() and basemap.COVERAGE_KEY not in meta   # sem a marca do recorte: entregue com --de
         if delivered and not a.refazer:
             print(f"[mapa] {out.name} é um mapa entregue (--de): mantido. Para recortar do Protomaps: --refazer", flush=True)
         elif a.refazer or current != label:
@@ -101,24 +101,26 @@ def main() -> int:
         raise SystemExit(f"{e}. Nada foi assinado.") from e
     print(f"   conferido: PMTiles v3 {h.type_name} z{h.min_zoom}-{h.max_zoom}", flush=True)
 
-    # crédito e linhagem pela origem que o arquivo declara (Protomaps ou OpenStreetMap)
-    origin = provenance.declared_origin(checks.pmtiles_metadata(out))
-    origins = {out.name: origin}
+    # crédito e linhagem pela origem que o arquivo declara (Protomaps ou OpenStreetMap); sem crédito não se assina
+    # (a ODbL exige o crédito do OpenStreetMap)
+    origin = provenance.declared_origin(checks.pmtiles_metadata(out), worldmap.KIND)
     if origin is None:
-        print(f"   linhagem  {out.name}: os metadados não declaram a origem; sai sem linhagem nem crédito", flush=True)
+        raise SystemExit(f"{out.name}: os metadados não declaram a origem (attribution com OpenStreetMap ou Protomaps). "
+                         "Corrija com `pmtiles edit` ou use o recorte do Protomaps. Nada foi assinado.")
+    origins = {out.name: origin}
     man = OUT / worldmap.MANIFEST
-    previous = json.loads(man.read_bytes()) if man.exists() else None
+    previous = manifest.read_previous(man)
     files = [(worldmap.KIND, out)]
     m = manifest.build_world({"name": "Mapa padrão (mundo)", "bounds": list(worldmap.WORLD_BOUNDS),
                               "center": [-63.0, -10.8, 3],
                               "attribution": provenance.attribution(registry, [(worldmap.KIND, out.name)], origins)},
                              files, manifest.next_version(previous["version"] if previous else None))
     provenance.annotate(m, registry, origins)
-    if manifest.same_content(previous, m) and man.with_name(man.name + ".sig").exists():
+    sk = manifest.load_signing_key()
+    if manifest.same_content(previous, m) and manifest.signature_still_valid(man, sk):
         m = previous
         print(f"[manifesto] mantido (versão {m['version']})", flush=True)
     else:
-        sk = manifest.load_signing_key()
         body, sig = manifest.sign(m, sk)
         manifest.check_signature(body, sig, sk)
         man.write_bytes(body)
@@ -134,11 +136,6 @@ def main() -> int:
         print(f"[publicar] {worldmap.NAME} e {worldmap.MANIFEST} no canal {a.canal}", flush=True)
     print(f"[ok] {time.time() - t0:.0f} s", flush=True)
     return 0
-
-
-def is_delivered(path: Path) -> bool:
-    """O mapa não tem a marca de cobertura do recorte: foi entregue pronto (--de)."""
-    return basemap.COVERAGE_KEY not in checks.pmtiles_metadata(path)
 
 
 if __name__ == "__main__":

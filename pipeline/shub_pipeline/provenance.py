@@ -33,18 +33,18 @@ BY_ORIGIN = "satellite_detail"
 # linhagem — nada de palpite
 BY_METADATA_SATELLITE = "satellite_uf"
 BY_METADATA = {BY_METADATA_SATELLITE, "world_basemap"}
-# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem)
-DECLARED_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
-                    ("google", "google"), ("esri", "esri"), ("protomaps", "protomaps"), ("openstreetmap", "osm"))
+# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem), por tipo de arquivo: um
+# satélite que só cita "OpenStreetMap" (rótulos) não vira mapa OSM, e o mapa mundial não vira imagem de satélite
+SATELLITE_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
+                     ("google", "google"), ("esri", "esri"))
+MAP_ORIGINS = (("protomaps", "protomaps"), ("openstreetmap", "osm"))
+DECLARED_ORIGINS = {BY_METADATA_SATELLITE: SATELLITE_ORIGINS, "world_basemap": MAP_ORIGINS}
 
 
-def declared_origin(metadata: dict) -> str | None:
-    """Origem declarada pelo PMTiles (attribution, description, name), ou None."""
+def declared_origin(metadata: dict, kind: str = BY_METADATA_SATELLITE) -> str | None:
+    """Origem que o PMTiles do tipo [kind] declara (attribution, description, name), ou None."""
     text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name")).lower()
-    return next((origin for term, origin in DECLARED_ORIGINS if term in text), None)
-
-
-satellite_origin = declared_origin   # nome antigo (2.7.0, satélite da UF)
+    return next((origin for term, origin in DECLARED_ORIGINS[kind] if term in text), None)
 
 
 @dataclass(frozen=True)

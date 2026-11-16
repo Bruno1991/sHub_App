@@ -43,7 +43,10 @@ sealed interface DownloadTarget {
          * região já inclui o satélite (não soma duas vezes no aviso de 1 GB).
          */
         fun satellite(r: RegionRow, s: SatelliteRow): DownloadTarget =
-            Region(r.uf, "Satélite de ${r.name}", if (s.wanted) r.pendingBytes else r.pendingBytes + s.pendingBytes, satellite = true)
+            // nunca menos que o satélite: o pendente da região pode estar zerado depois de um download (e o aviso de
+            // 1 GB nos dados móveis seria pulado)
+            Region(r.uf, "Satélite de ${r.name}",
+                if (s.wanted) r.pendingBytes.coerceAtLeast(s.pendingBytes) else r.pendingBytes + s.pendingBytes, satellite = true)
     }
 }
 

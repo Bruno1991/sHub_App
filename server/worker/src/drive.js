@@ -111,7 +111,14 @@ async function readCapped(r, max, race) {
   let complete = false;
   try {
     for (;;) {
-      const { done, value } = await race(reader.read());
+      let chunk;
+      try {
+        chunk = await race(reader.read());
+      } catch (e) {
+        if (e instanceof HttpError) throw e; // prazo esgotado (504)
+        throw new HttpError(502, "Falha de rede ao falar com o Drive"); // conexão caiu no meio do corpo
+      }
+      const { done, value } = chunk;
       if (done) {
         complete = true;
         break;
@@ -219,6 +226,9 @@ async function driveError(r, what, race) {
     err = new HttpError(503, "Drive com limite de uso atingido; tente de novo em instantes", { "Retry-After": RETRY_RATE_S });
   } else if (r.status === 403 && QUOTA_REASONS.has(reason)) {
     err = new HttpError(503, "Cota de download do Drive esgotada; tente de novo mais tarde", { "Retry-After": RETRY_QUOTA_S });
+  } else if (r.status === 403 && !reason) {
+    // sem motivo legível (HEAD sem corpo, corpo lento ou não JSON): trata como limite passageiro, não como permissão
+    err = new HttpError(503, "Drive com limite de uso atingido; tente de novo em instantes", { "Retry-After": RETRY_RATE_S });
   } else if (r.status === 403) err = new HttpError(502, "Sem permissão no Drive para este arquivo");
   else err = new HttpError(502, what);
   return upstream(err, "drive", r.status, reason);

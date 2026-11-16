@@ -226,6 +226,23 @@ def verify(body: bytes, sig_b64: str, public_der_b64: str) -> bool:
         return False
 
 
+def read_previous(path: Path) -> dict | None:
+    """Manifesto já gerado em [path]; None se não existe ou não dá para ler (gera versão nova em vez de falhar)."""
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
+def signature_still_valid(path: Path, sk: SigningKey) -> bool:
+    """A assinatura gravada ao lado de [path] confere com a chave de publicação ATUAL (troca de chave: assina de novo)."""
+    sig = path.with_name(path.name + ".sig")
+    try:
+        return verify(path.read_bytes(), sig.read_text().strip(), public_key_b64(sk))
+    except OSError:
+        return False
+
+
 def check_signature(body: bytes, sig_b64: str, sk: SigningKey) -> None:
     """Confere a assinatura recém-feita antes de gravar (checagem explícita: `assert` some com python -O)."""
     if not verify(body, sig_b64, public_key_b64(sk)):

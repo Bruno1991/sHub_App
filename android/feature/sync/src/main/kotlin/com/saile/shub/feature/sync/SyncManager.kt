@@ -88,7 +88,7 @@ class SyncManager(
             // satélite pedido que não chegou ao aparelho (cancelado ainda na fila ou no meio, ou com erro): o pedido sai
             val t = item.target
             if (t is DownloadTarget.Region && t.satellite && (outcome.cancelled || outcome.error)) {
-                scope.launch(Dispatchers.IO) { undoSatelliteWish(t.uf) }
+                scope.launch(Dispatchers.IO) { runCatching { undoSatelliteWish(t.uf) } }
             }
         },
         onEmpty = { scope.launch { runCatching { measureStorage() } } },
@@ -184,7 +184,7 @@ class SyncManager(
     /** "Agora não" ao aviso de tamanho: a camada satélite pedida ali deixa de ser pedida. */
     fun dismissConfirm() {
         val dropped = queue.dismissConfirm().filterIsInstance<DownloadTarget.Region>().filter { it.satellite }
-        if (dropped.isNotEmpty()) scope.launch(Dispatchers.IO) { dropped.forEach { undoSatelliteWish(it.uf) } }
+        if (dropped.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { dropped.forEach { undoSatelliteWish(it.uf) } } }
     }
 
     /** Continuar pelos dados móveis o que o usuário pediu e ainda falta (diálogo da tela ou ação da notificação). */
@@ -208,12 +208,17 @@ class SyncManager(
         val sat = r.satellite ?: return
         val target = DownloadTarget.satellite(r, sat)
         scope.launch(Dispatchers.IO) {   // disco fora da thread principal
-            store.setWantsSatellite(uf, true)
-            // o /regions/<uf> guardado foi calculado sem o satélite: sem esquecer, o download o reaproveitaria e
-            // diria "baixada" sem baixar nada
-            fresh.remove(uf.lowercase())
-            rows.refreshRegion(uf)
-            request(listOf(target))
+            runCatching {
+                // mesmo lock do desfazer: um "desfazer" atrasado de um pedido anterior nunca apaga este pedido
+                satelliteLock.withLock {
+                    store.setWantsSatellite(uf, true)
+                    // o /regions/<uf> guardado foi calculado sem o satélite: sem esquecer, o download o reaproveitaria
+                    // e diria "baixada" sem baixar nada
+                    fresh.remove(uf.lowercase())
+                    rows.refreshRegion(uf)
+                    request(listOf(target))   // a linha entra na fila aqui dentro, antes de o lock ser solto
+                }
+            }
         }
     }
 
@@ -311,8 +316,15 @@ class SyncManager(
         else "${update.manifest.name} atualizado (versão ${update.manifest.version})."
     }
 
-    /** Satélite pedido que não chegou ao aparelho: deixa de ser pedido (não vira "atualização" de 15 GB depois). */
-    private fun undoSatelliteWish(uf: String) {
+    /** Pedido do satélite e o seu desfazer, um de cada vez. */
+    private val satelliteLock = Mutex()
+
+    /**
+     * Satélite pedido que não chegou ao aparelho: deixa de ser pedido (não vira "atualização" de 15 GB depois). Se um
+     * pedido novo da mesma UF já está na fila, o desfazer (atrasado, do pedido anterior) não vale.
+     */
+    private suspend fun undoSatelliteWish(uf: String) = satelliteLock.withLock {
+        if (_state.value.downloads.any { it.key == "regiao:${uf.lowercase()}" }) return@withLock
         val installed = store.installed(uf)
         if (installed == null || store.file(installed, PackageKind.SATELLITE) == null) store.setWantsSatellite(uf, false)
         rows.refreshRegion(uf)

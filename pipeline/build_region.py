@@ -208,15 +208,15 @@ def main() -> int:
         "attribution": attribution([(k, p.name) for k, p in files], registry, origins),
     }
     man_path = out / f"manifest_{uf}.json"
-    previous = json.loads(man_path.read_bytes()) if man_path.exists() else None
+    previous = manifest.read_previous(man_path)   # ilegível = como se não houvesse (versão nova)
     m = manifest.build(info, files, manifest.next_version(previous.get("version") if previous else None))
     provenance.annotate(m, registry, origins)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
     m = manifest.validate(m)
-    if manifest.same_content(previous, m) and man_path.with_name(man_path.name + ".sig").exists():
+    sk = manifest.load_signing_key()
+    if manifest.same_content(previous, m) and manifest.signature_still_valid(man_path, sk):
         m = previous   # nada mudou além da versão e da data: os celulares não veem "atualização" à toa
         print(f"   manifesto mantido (versão {m['version']})", flush=True)
     else:
-        sk = manifest.load_signing_key()
         body, sig = manifest.sign(m, sk)
         manifest.check_signature(body, sig, sk)
         man_path.write_bytes(body)

@@ -25,7 +25,7 @@ import { listChildren, listFolder, readSmall } from "./drive.js";
 const MEMORY_TTL_MS = 60_000;
 const KV_TTL_S = 300;
 const FORCE_MIN_AGE_MS = 20_000;
-const INFLIGHT_MAX_MS = 90_000;
+const INFLIGHT_MAX_MS = 45_000; // menor que os 60 s que o app espera: uma leitura presa não derruba uma rodada inteira
 // v9: o formato inclui `map`. Chave própria por versão: durante deploy/rollback, isolates v8 e v9 convivem e não
 // podem ler o catálogo um do outro. Sem validade no KV: fresco se `at` < KV_TTL_S; mais velho só como reserva.
 const KV_KEY = "catalog:v9";
@@ -229,6 +229,7 @@ async function reloadFromDrive(env, ctx) {
       }
       return cache;
     }, async (err) => {
+      if (inflight !== entry) throw err; // descartada por idade: a leitura nova decide o cache (nem failedAt aqui)
       // Drive fora do ar ou cota esgotada: o último catálogo bom vale mais que um 502 (o app confere tudo).
       // failedAt segura novas tentativas no Drive por MEMORY_TTL_MS (não gastar cota enquanto ele está fora).
       const last = await env.SHUB_KV?.get(KV_KEY, "json").catch(() => null);

@@ -512,7 +512,8 @@ test("403/429 do Drive decididos pelo motivo do corpo (taxa, cota, sem permissã
     [403, "insufficientPermissions", 502, null, /Sem permissão no Drive para este arquivo/],
     [403, "cannotDownloadAbusiveFile", 502, null, /Sem permissão no Drive para este arquivo/],
     [403, "motivoQueAindaNaoExiste", 502, null, /Sem permissão no Drive para este arquivo/],
-    [403, null, 502, null, /Sem permissão no Drive para este arquivo/]
+    // sem motivo legível (corpo não JSON, HEAD sem corpo, corpo lento): limite passageiro, não permissão
+    [403, null, 503, "60", /limite de uso/]
   ];
   for (const [status, reason, want, retry, msg] of cases) {
     drv.status = status;
@@ -539,7 +540,7 @@ test("corpo de erro do Drive com teto: corpo enorme não é lido inteiro e é ca
     : real(url, init));
   try {
     const r = await call("/download/redeRO_1234567");
-    assert.equal(r.status, 502, "sem motivo legível: 403 sem permissão");
+    assert.equal(r.status, 503, "sem motivo legível: tratado como limite passageiro (Retry-After)");
     assert.equal(track.cancels, 1, "corpo cancelado ao passar do teto");
   } finally {
     globalThis.fetch = real;

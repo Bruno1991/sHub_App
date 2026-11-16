@@ -94,13 +94,22 @@ def test_linhagem_do_pacote_base():
     ({"attribution": "Google Maps Satélite / sHub Operação de Campo"}, "google"),
     ({"description": "Esri World Imagery"}, "esri"),
     ({"attribution": "Imagem CBERS-4A © INPE (CC BY 4.0)"}, "cbers4a"),
-    ({"attribution": "OpenStreetMap Contributors"}, "osm"),
-    ({"attribution": "© OpenStreetMap (ODbL) · Protomaps"}, "protomaps"),
     ({"name": "mosaico"}, None),
+    ({"attribution": "Rótulos © OpenStreetMap"}, None),   # satélite que só cita o OSM não vira mapa OSM
     ({}, None),
 ])
 def test_origem_do_satelite_da_uf_pelos_metadados(metadata, origin):
-    assert provenance.satellite_origin(metadata) == origin
+    assert provenance.declared_origin(metadata, "satellite_uf") == origin
+
+
+@pytest.mark.parametrize("metadata, origin", [
+    ({"attribution": "OpenStreetMap Contributors"}, "osm"),
+    ({"attribution": "© OpenStreetMap (ODbL) · Protomaps"}, "protomaps"),
+    ({"attribution": "Imagens © Google"}, None),          # mapa padrão não vira imagem de satélite
+    ({}, None),
+])
+def test_origem_do_mapa_mundial_pelos_metadados(metadata, origin):
+    assert provenance.declared_origin(metadata, "world_basemap") == origin
 
 
 @pytest.mark.parametrize("name, sources", [
