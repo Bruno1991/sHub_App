@@ -67,7 +67,8 @@ Distribuição no Drive (`energisa-data/`, padrão em `pipeline/shub_pipeline/la
 - raiz: `sHub_latest.apk` + `app_manifest.json(.sig)`; `mapa_mundi_osm.pmtiles` + `mapa_manifest.json(.sig)` (mapa
   padrão mundial, 2.7.0);
 - `<uf>/`: pacote base (`manifest_<uf>.json` + rede, clientes, municípios, `padrao_<uf>.pmtiles` de reserva e
-  `satelite_<uf>.pmtiles`); `<uf>/areas_<uf>.json` (índice dos municípios); `<uf>/<município>/` (satélite de alta
+  `satelite_<uf>.pmtiles` com o tipo `satellite_uf`: os apps < 2.7.0 ignoram o tipo e nunca baixam os GB da camada
+  sozinhos); `<uf>/areas_<uf>.json` (índice dos municípios); `<uf>/<município>/` (satélite de alta
   resolução e endereços do município); `<uf>/fontes/` nunca é entregue; `teste/` = canal de teste.
 
 ### Pipeline (`pipeline/`)
@@ -100,8 +101,9 @@ Multi-módulo com convention plugins em `android/build-logic` (`shub.android.lib
 - `:data:device` — HTTP com `NetAccess` por pedido (Wi-Fi sem cobrança; dados móveis só no que o usuário pede),
   GPS/bússola, `ExternalApps.openRoute` (Google Maps); `LegacyIdentity` apaga a chave/preferências do 2.1.0.
 
-Textos: as telas usam `res/values/strings.xml` de cada módulo; textos de funções puras testadas na JVM
-(`StampText`, `UpdateSummary`, `DownloadText`, `UserMessages`…) ficam no código. GPS e sensores das telas rodam só
+Textos: as telas usam `res/values/strings.xml` de cada módulo (frases com valores como recursos formatados); textos
+de funções puras testadas na JVM (`StampText`, `UpdateSummary`, `DownloadText`, `UserMessages`, `HomeHeader`…) ficam
+no código. GPS e sensores das telas rodam só
 com a tela visível (`repeatOnLifecycle(STARTED)`); a pilha de telas é salva (`Navigator.Saver`).
 
 ### sFoto (`:feature:camera`)
@@ -135,9 +137,11 @@ região com um submenu de versão por banco) seguem o padrão do sFoto e abrem r
 desligadas ficam guardadas pela chave estável (`LayerChoice`, guarda as **desligadas**: camada nova aparece ligada).
 
 Mapas (decisão do usuário em 15/11/2026, 2.7.0):
-- **Padrão** = mapa mundial `mapa_mundi_osm.pmtiles` (dados OSM; vetorial do Protomaps, ou raster se for o que estiver
-  publicado: o app lê o cabeçalho); sem ele, o `padrao_<uf>` da região. Ao abrir o app o sGis começa no Padrão.
-- **Satélite** (opcional, o usuário baixa em Atualizações): `satelite_<uf>.pmtiles` **mescla** com o Padrão — o
+- **Padrão** = mapa mundial `mapa_mundi_osm.pmtiles` (dados OSM; publicado em 16/11/2026 o raster WebP z0-13 entregue
+  pelo operador; o `build_mundi.py` também gera o vetorial do Protomaps; o app lê o cabeçalho); sem ele, o `padrao_<uf>`
+  da região. Ao abrir o app o sGis começa no Padrão. Com o mundial raster, os nomes das ruas sobre o satélite vêm do
+  `padrao_<uf>`.
+- **Satélite** (opcional, o usuário baixa em Atualizações; RO: Google WebP z0-16, ~14 GB): `satelite_<uf>.pmtiles` **mescla** com o Padrão — o
   padrão fica por baixo (aparece onde não há imagem), o satélite da UF por cima e, por cima dele, o satélite de cada
   município baixado (`satdet`, `satdet1`…). O MapLibre tira bounds/minzoom/maxzoom do cabeçalho do PMTiles. Exceção
   pedida em 10/11/2026: no Satélite, os **nomes das ruas** (só rótulos do mapa vetorial) vão por cima das imagens,

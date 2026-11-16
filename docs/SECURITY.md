@@ -35,8 +35,8 @@
   revisados (`config/fontes.toml`, `conferida = false`): a responsabilidade é do operador. Antes de qualquer
   distribuição fora da equipe ou adoção oficial: revisar os termos ou republicar sem esses pacotes (o app apaga o que
   sai do manifesto) e remover do Drive e do Worker (rotas `/tiles`) as imagens sem licença.
-- **Rotas `/tiles` do Worker** servem mosaicos fora de qualquer manifesto, com cache público e CORS aberto; o app não as
-  usa. Na lista P0 da avaliação de 15/11/2026, para decidir com o usuário (fechar ou proteger).
+- **Rotas `/tiles` e `/pmtiles` do Worker** (apelidos, mesmos mosaicos) servem mosaicos fora de qualquer manifesto,
+  com cache público e CORS aberto; o app não as usa. Na lista P0 da avaliação de 15/11/2026, para decidir com o usuário (fechar ou proteger).
 
 Contexto: laboratório regional (só RO, Drive + Worker; ver PLAN.md, "Fase atual"). As pendências abaixo são
 aceitas nesta fase e devem ser resolvidas na distribuição oficial, que terá outra origem e outra entrega.

@@ -134,7 +134,7 @@ Publicação sem janela de inconsistência (`shub_pipeline/publish.py`, usado pe
 4. manifesto e assinatura; 5. índice `areas_<uf>.json` (a cada município) e README.md.
 Upload resumível com retomada em falha de rede. A chave de assinatura precisa existir e ser o par de uma das chaves
 de `config/manifest_public_key.txt` (`load_signing_key`); senão a publicação é abortada (nunca se gera chave nova).
-O Worker guarda o catálogo no KV (`catalog:v8`, fresco por 5 min) e, se o Drive falhar, serve o último bom mesmo vencido.
+O Worker guarda o catálogo no KV (`catalog:v9`, fresco por 5 min; cada versão do Worker tem a sua chave) e, se o Drive falhar, serve o último bom mesmo vencido.
 
 Desde o 2.5.0 (docs/UPDATES.md): cada `.sqlite` sobe também como `<nome>.sqlite.gz` (gzip determinístico, declarado em
 `transport` no manifesto; os apps 2.4.x continuam baixando o cru). Canal de teste: acrescente `--canal teste` ao
@@ -220,7 +220,10 @@ cd pipeline
 .venv/Scripts/python build_mundi.py --publish --canal teste
 ```
 
-Faixas: mundo z0-6, américas z7-8, brasil z9-10 e as regiões do `regioes.toml` z11-15 (com a margem do mapa padrão),
+Publicado em 16/11/2026: o mapa raster WebP z0-13 entregue pelo operador (`--de padrao_mundi.pmtiles`, crédito
+"© OpenStreetMap contributors", fonte `osm-raster`). Um mapa entregue nunca é recortado por cima sem `--refazer`.
+
+Recorte do Protomaps (sem `--de`), faixas: mundo z0-6, américas z7-8, brasil z9-10 e as regiões do `regioes.toml` z11-15 (com a margem do mapa padrão),
 juntadas num arquivo só. Dados OSM pelo build do Protomaps: nada é baixado tile a tile do `tile.openstreetmap.org`
 (a política de uso da OSMF proíbe download em massa). Saída em `.data/packages/mundi/`. O app o baixa junto com os
 dados de qualquer região; "Atualizar tudo" e a atualização automática o trazem para quem já tem dados. O
@@ -229,8 +232,10 @@ estarem no 2.7.0.
 
 ### 1.6 Camada satélite da UF (2.7.0)
 
-`<uf>/satelite_<uf>.pmtiles` é **opcional** no app: só quem pede (Atualizações → Camada satélite) baixa e recebe as
-atualizações; no sGis ela se mescla com o mapa padrão (o padrão aparece onde não há imagem). Para gerar a partir de
+`<uf>/satelite_<uf>.pmtiles` (tipo `satellite_uf` no manifesto) é **opcional** no app: só quem pede (Atualizações →
+Camada satélite) baixa e recebe as atualizações; no sGis ela se mescla com o mapa padrão (o padrão aparece onde não há
+imagem). Apps < 2.7.0 ignoram o tipo (não baixam os GB sozinhos). Publicado em 16/11/2026 para RO: Google WebP z0-16,
+892.060 tiles, ~14 GB (o Sentinel anterior está em `.data/backup/sentinel-2026-11-15/`). Para gerar a partir de
 um mosaico (ferramentas em `pipeline/experimental/`, ver o README da pasta):
 
 ```bash

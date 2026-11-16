@@ -10,8 +10,10 @@
  *   GET  /app                     manifesto assinado do APK + link
  *   GET  /download/<id>           arquivo (Range); só IDs dos manifestos
  *   GET  /tiles, /tiles/<slug>    mosaicos PMTiles com IDs fixos em tiles.js, FORA dos manifestos (cache público,
- *                                 CORS aberto); o app não usa. Pendência P0 da avaliação de 15/11/2026: fechar ou
- *                                 proteger (docs/SECURITY.md)
+ *                                 CORS aberto); o app não usa
+ *   GET  /pmtiles, /pmtiles/<slug>  apelidos de /tiles e /tiles/<slug> (mesmo catálogo e mesmo streaming)
+ *                                 Pendência P0 da avaliação de 15/11/2026, para as QUATRO rotas (/tiles e /pmtiles,
+ *                                 com e sem <slug>): fechar ou proteger (docs/SECURITY.md)
  *
  * `?force=1` relê o Drive, no máximo uma vez a cada 20 s (ver catalog.js). Quem tem o app baixa os dados: o
  * controle de acesso, por ora, é o dono da pasta do Drive decidir com quem compartilha o link do APK. A

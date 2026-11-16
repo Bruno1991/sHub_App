@@ -127,11 +127,15 @@ do pacote base e de cada município, os ids das fontes de que ele foi feito:
   O app o guarda em `files/regions/_mapas/mundi/` com a mesma troca atômica (nunca vira região nem região ativa), o
   baixa junto com os dados de qualquer região e o atualiza no "Atualizar tudo" e na atualização automática. É a camada
   Padrão do sGis em qualquer região; o `padrao_<uf>` fica de reserva.
-- **Camada satélite opcional.** `satelite_<uf>.pmtiles` continua no manifesto da região, mas só entra no que baixar e
-  atualizar se o usuário pediu (marca em `files/regions/_satelite/<uf>`). O pedido usa o mesmo alvo da fila do pacote
+- **Camada satélite opcional.** `satelite_<uf>.pmtiles` continua no manifesto da região, com o tipo **`satellite_uf`**
+  (até o 2.6 era `satellite`, baixado com o pacote): os apps < 2.7.0 não conhecem o tipo e o ignoram — nunca baixam os
+  GB da camada sozinhos, nem pela atualização automática — e perdem o Sentinel antigo (sai do manifesto que eles
+  entendem). O 2.7.0 lê os dois tipos como a camada, que só entra no que baixar e atualizar se o usuário pediu (marca
+  em `files/regions/_satelite/<uf>`). O pedido usa o mesmo alvo da fila do pacote
   da região (nunca dois downloads do mesmo pacote); "Agora não" no aviso de tamanho, cancelar ou falhar sem instalar
-  desfazem o pedido. Satélite antigo que não confere mais com o manifesto é apagado na instalação seguinte; Remover
-  tira só a camada. No sGis o satélite se mescla com o padrão (o padrão aparece onde não há imagem).
+  desfazem o pedido (também cancelado ainda na fila). Satélite antigo não pedido (o Sentinel do 2.6) com versão nova
+  no servidor é avisado na verificação ("tem versão nova… a atual sai na próxima atualização dos dados") e apagado na
+  instalação seguinte; a linha mostra Atualizar e Remover. Remover tira só a camada. No sGis o satélite se mescla com o padrão (o padrão aparece onde não há imagem).
 - **Ao abrir o app** o sGis começa no Padrão; a escolha de Satélite vale até o app fechar.
 - **Tipo do mapa pelo cabeçalho.** O app lê o tipo de tile do PMTiles (byte 99): mundial vetorial usa o estilo do sGis
   e dá os nomes das ruas sobre o satélite; mundial raster é desenhado como imagem (os nomes sobre o satélite vêm então

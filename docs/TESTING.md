@@ -12,7 +12,7 @@ O CI (`.github/workflows/ci.yml`) roda os três a cada push/PR e em tags `app-v*
 `assembleRelease` sem assinatura, Worker com `npm ci` e empacotamento por `wrangler deploy --dry-run`, pipeline com
 `pyflakes`. O repositório ainda não tem remote: o CI roda no primeiro push.
 
-Contagem em 15/11/2026: Android 132 testes JVM (variante debug), pipeline 118, Worker 33 — todos passando; lint sem
+Contagem em 16/11/2026: Android 143 testes JVM (variante debug), pipeline 123, Worker 43 — todos passando; lint sem
 erros.
 
 ### Roteiro do 2.7.0 no A23

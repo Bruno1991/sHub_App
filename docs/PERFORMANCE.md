@@ -35,7 +35,7 @@ densidade da rede e se repete a cada arrasto; o limite de 6.000 por camada escon
    (ou publicar diferenças binárias) e manter a troca atômica por manifesto. Esperado: atualização mensal de poucos MB.
 3. **Satélite próprio.** Trocar o `satelite_ro.pmtiles` (Sentinel-2 2024, com lacunas pretas) por mosaico do sMosaic,
    WebP; corrigir a cor do CBERS de Cacoal. Ganho de qualidade, tamanho igual ou menor.
-4. **Worker** (v8 no ar; v9 com o mapa mundial pronto, aguardando deploy autorizado): `/catalog` (uma verificação = um
+4. **Worker** (v9 no ar desde 16/11/2026, com o mapa mundial): `/catalog` (uma verificação = um
    pedido, ETag/304), Drive lido em 2 listagens paginadas (raiz + todas as regiões numa consulta), cache no KV entre
    isolates, `force` limitado a 1 releitura a cada 20 s, ID novo relido antes de 404, token renovado em 401 e tempo
    limite nas chamadas ao Drive. Falta: limite de requisições por IP, já que as rotas são abertas (P0 da avaliação).

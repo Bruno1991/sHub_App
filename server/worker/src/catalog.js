@@ -11,10 +11,13 @@
  * Arquivo baixável = declarado num manifesto assinado (nome ou `transport.name`, ex.: rede_ro.sqlite.gz). Qualquer
  * outro arquivo do Drive (fontes brutas, mosaicos soltos, <uf>/fontes/) nunca é servido.
  *
- * Leitura do Drive por canal: raiz → arquivos de TODAS as pastas de região numa consulta só → manifestos,
- * assinaturas e índices de municípios em paralelo (independente do número de municípios). Cache em dois níveis:
- * memória do isolate (60 s) e KV (5 min fresco; mais velho só como reserva quando o Drive falha). `force` só relê o
- * Drive se o catálogo tiver mais de FORCE_MIN_AGE_MS (protege a cota do Drive: as rotas são abertas desde o v5).
+ * Leitura do Drive por canal: raiz → (arquivos de TODAS as pastas de região numa consulta só → manifestos,
+ * assinaturas e índices de municípios) em paralelo com o app e o mapa da raiz (independente do número de municípios;
+ * o /catalog frio precisa caber nos 60 s que o app espera). Cache em dois níveis: memória do isolate (60 s) e KV
+ * (5 min fresco; mais velho só como reserva quando o Drive falha). `force` só relê o Drive se o catálogo tiver mais
+ * de FORCE_MIN_AGE_MS (protege a cota do Drive: as rotas são abertas desde o v5).
+ * A releitura é uma promessa compartilhada pelos pedidos do isolate: fica no ctx.waitUntil de quem a criou (o
+ * cancelamento desse pedido não a deixa presa) e, se mesmo assim passar de INFLIGHT_MAX_MS, outra começa no lugar.
  */
 import { HttpError, b64ToBytes, bytesToB64 } from "./http.js";
 import { listChildren, listFolder, readSmall } from "./drive.js";
@@ -22,13 +25,16 @@ import { listChildren, listFolder, readSmall } from "./drive.js";
 const MEMORY_TTL_MS = 60_000;
 const KV_TTL_S = 300;
 const FORCE_MIN_AGE_MS = 20_000;
-const KV_KEY = "catalog:v8"; // sem validade no KV: fresco se `at` < KV_TTL_S; mais velho só como reserva
+const INFLIGHT_MAX_MS = 90_000;
+// v9: o formato inclui `map`. Chave própria por versão: durante deploy/rollback, isolates v8 e v9 convivem e não
+// podem ler o catálogo um do outro. Sem validade no KV: fresco se `at` < KV_TTL_S; mais velho só como reserva.
+const KV_KEY = "catalog:v9";
 export const CHANNELS = ["prod", "teste"];
 const AREA_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
 const AREAS_MAX_BYTES = 4 * 1024 * 1024;
-let cache = null; // { at, loadedAt, views: {prod, teste}: {regions: Map<uf, {...}>, app}, downloads: Map<id, name> }
-let inflight = null; // uma leitura do Drive por vez no isolate
+let cache = null; // { at, loadedAt, views: {prod, teste}: {regions: Map<uf, {...}>, app, map}, downloads: Map<id, name> }
+let inflight = null; // { at, promise }: uma leitura do Drive por vez no isolate
 
 /** Nomes de arquivo que um manifesto (bytes JSON) declara; null se ilegível. Única regra de "o que é baixável". */
 function declaredNames(bytes) {
@@ -79,15 +85,23 @@ async function readAreas(env, fileId) {
   return out.sort((x, y) => x.name.localeCompare(y.name, "pt-BR"));
 }
 
+const readText = async (env, id, max) => new TextDecoder().decode(await readSmall(env, id, max)).trim();
+
 /**
  * Uma árvore de distribuição (raiz de produção ou pasta teste/) → { regions: {uf: {base|null, areas}}, app|null,
- * map|null }.
+ * map|null }. Regiões, app e mapa são lidos ao mesmo tempo.
  * `base` null = UF sem manifesto nessa árvore (no teste, só os municípios podem estar lá).
  */
 async function readTree(env, top) {
+  const [regions, app, map] = await Promise.all([readRegions(env, top), readApp(env, top), readMap(env, top)]);
+  return { regions, app, map };
+}
+
+/** Pastas de região (<uf>/): pacote base e índice de municípios de cada uma. */
+async function readRegions(env, top) {
   const folders = top.filter((f) => f.folder && /^[a-z]{2}$/.test(f.name));
   const byParent = await listChildren(env, folders.map((f) => f.id));
-  const text = async (id, max) => new TextDecoder().decode(await readSmall(env, id, max)).trim();
+  const text = (id, max) => readText(env, id, max);
 
   const regionEntries = await Promise.all(folders.map(async (folder) => {
     const files = byParent.get(folder.id) || [];
@@ -114,30 +128,30 @@ async function readTree(env, top) {
     }
     return [folder.name, { base, areas }];
   }));
+  return Object.fromEntries(regionEntries.filter(Boolean));
+}
 
-  let app = null;
+/** APK da raiz: manifesto assinado + ID do arquivo; null se não publicado. */
+async function readApp(env, top) {
   const apk = top.find((f) => f.name === "sHub_latest.apk");
   const am = top.find((f) => f.name === "app_manifest.json");
   const as = top.find((f) => f.name === "app_manifest.json.sig");
-  if (apk && am && as) {
-    const [manifest, signature] = await Promise.all([readSmall(env, am.id).then(bytesToB64), text(as.id, 4096)]);
-    app = { manifest, signature, id: apk.id, name: apk.name };
-  }
+  if (!(apk && am && as)) return null;
+  const [manifest, signature] = await Promise.all([readSmall(env, am.id).then(bytesToB64), readText(env, as.id, 4096)]);
+  return { manifest, signature, id: apk.id, name: apk.name };
+}
 
-  // mapa padrão mundial (v9): manifesto assinado na raiz; baixável só o que ele declara
-  let map = null;
+/** Mapa padrão mundial (v9): manifesto assinado na raiz; baixável só o que ele declara. */
+async function readMap(env, top) {
   const mm = top.find((f) => !f.folder && f.name === "mapa_manifest.json");
   const ms = top.find((f) => !f.folder && f.name === "mapa_manifest.json.sig");
-  if (mm && ms) {
-    const [bytes, signature] = await Promise.all([readSmall(env, mm.id), text(ms.id, 4096)]);
-    const wanted = declaredNames(bytes);
-    if (wanted) {
-      const links = {};
-      for (const f of top) if (!f.folder && wanted.has(f.name)) links[f.name] = f.id;
-      map = { manifest: bytesToB64(bytes), signature, links };
-    }
-  }
-  return { regions: Object.fromEntries(regionEntries.filter(Boolean)), app, map };
+  if (!(mm && ms)) return null;
+  const [bytes, signature] = await Promise.all([readSmall(env, mm.id), readText(env, ms.id, 4096)]);
+  const wanted = declaredNames(bytes);
+  if (!wanted) return null;
+  const links = {};
+  for (const f of top) if (!f.folder && wanted.has(f.name)) links[f.name] = f.id;
+  return { manifest: bytesToB64(bytes), signature, links };
 }
 
 /** Lê o Drive e devolve o catálogo serializável { at, prod: árvore, teste: árvore|null }. */
@@ -192,7 +206,7 @@ function hydrate(raw) {
       app = { manifest: tree.app.manifest, signature: tree.app.signature, link: `/download/${tree.app.id}` };
       downloads.set(tree.app.id, tree.app.name);
     }
-    // catálogo guardado no KV antes do v9 não tem `map`
+    // defensivo: em catalog:v9 toda árvore tem `map` (null se não publicado); o do v8, sem ele, nunca é lido
     const map = tree.map ? { manifest: tree.map.manifest, signature: tree.map.signature, links: toLinks(tree.map.links) } : null;
     return { regions, app, map };
   };
@@ -202,8 +216,12 @@ function hydrate(raw) {
 }
 
 async function reloadFromDrive(env, ctx) {
+  // leitura com mais de INFLIGHT_MAX_MS está presa (ex.: o pedido que a criou foi cancelado e levou a E/S junto)
+  if (inflight && Date.now() - inflight.at > INFLIGHT_MAX_MS) inflight = null;
   if (!inflight) {
-    inflight = fromDrive(env).then((raw) => {
+    const entry = { at: Date.now(), promise: null };
+    entry.promise = fromDrive(env).then((raw) => {
+      if (inflight !== entry) return hydrate(raw); // descartada por idade: quem atualiza o cache é a leitura nova
       cache = hydrate(raw);
       if (env.SHUB_KV) {
         const put = env.SHUB_KV.put(KV_KEY, JSON.stringify(raw)).catch(() => {}); // uma escrita por releitura
@@ -218,9 +236,15 @@ async function reloadFromDrive(env, ctx) {
       if (!cache) throw err;
       cache.failedAt = Date.now();
       return cache;
-    }).finally(() => { inflight = null; });
+    }).finally(() => {
+      if (inflight === entry) inflight = null;
+    });
+    inflight = entry;
+    // a promessa é dividida com outros pedidos: o waitUntil mantém a leitura viva até o fim mesmo se o pedido que a
+    // criou for cancelado (cliente desconectou) antes dela terminar
+    if (ctx?.waitUntil) ctx.waitUntil(entry.promise.catch(() => {}));
   }
-  return inflight;
+  return inflight.promise;
 }
 
 /** force: relê o Drive (com proteção); fresh: ignora a memória e consulta o KV (barato) antes do Drive. */

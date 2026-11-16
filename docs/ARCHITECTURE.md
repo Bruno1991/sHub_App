@@ -35,7 +35,7 @@ zooms, limites cruzando a área do pacote e arquivo não truncado.
 | `clientes_<uf>.sqlite` | UCs (1 por UC/rota), com livro e rota como atributos | FTS4; cdc; medidor; (lon, lat) |
 | `municipios_<uf>.sqlite` | malha IBGE | R*Tree |
 | `padrao_<uf>.pmtiles` | OSM vetorial, esquema Protomaps v4 (reserva da camada Padrão e fonte das ruas do banco de endereços) | — |
-| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (2.7.0: só baixa se o usuário pedir); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
+| `satelite_<uf>.pmtiles` | camada satélite da UF, **opcional** (2.7.0: tipo `satellite_uf`, só baixa se o usuário pedir; apps antigos ignoram); origem declarada nos metadados (Sentinel-2, Google, Esri…) | — |
 | `manifest_<uf>.json` + `.sig` | nome, versão, limites, SHA-256 e tamanho de cada arquivo | assinatura ECDSA P-256 |
 
 ### Mapa padrão mundial (2.7.0)

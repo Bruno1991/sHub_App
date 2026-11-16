@@ -7,6 +7,29 @@ import * as catalog from "../src/catalog.js";
 import * as drive from "../src/drive.js";
 
 const { privateKey: saKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const KV_KEY = "catalog:v9";
+
+// avisos do Worker (erros do Drive) ficam guardados para os testes, sem poluir a saída
+const warns = [];
+console.warn = (...args) => warns.push(args.map(String).join(" "));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function deferred() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+/** Corpo que manda `first` e nunca termina (ou, com `endless`, nunca para de mandar); conta os cancelamentos. */
+function hangingBody(track, first = "", endless = false) {
+  return new ReadableStream({
+    start(c) { if (first) c.enqueue(new TextEncoder().encode(first)); },
+    pull(c) { if (endless) c.enqueue(new Uint8Array(4096)); },
+    cancel() { track.cancels++; }
+  });
+}
+/** Corpo de erro no formato do Drive v3. */
+const driveErrorBody = (code, reason) =>
+  JSON.stringify({ error: { code, message: "x", errors: [{ domain: "usageLimits", reason, message: "x" }] } });
 
 class KV {
   constructor() { this.m = new Map(); }
@@ -43,7 +66,7 @@ const CONTENT = {
 };
 const stats = { lists: 0, reads: 0, ranges: [], tokens: 0 };
 // comportamento do Drive simulado em cada teste: tokens revogados, status forçado, página, travamento
-const drv = { revoked: new Set(), status: null, page: 0, hang: false };
+const drv = { revoked: new Set(), status: null, body: null, page: 0, hang: false };
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url));
   if (u.hostname === "oauth2.googleapis.com") {
@@ -55,7 +78,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   const auth = (init.headers?.get?.("Authorization") || "").replace("Bearer ", "");
   if (drv.revoked.has(auth)) return new Response("{}", { status: 401 });
-  if (drv.status) return new Response("{}", { status: drv.status });
+  if (drv.status) return new Response(drv.body ?? "{}", { status: drv.status });
   if (u.pathname.endsWith("/files")) {
     stats.lists++;
     const ids = [...(u.searchParams.get("q") || "").matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
@@ -87,7 +110,8 @@ test.beforeEach(() => {
   drive._resetToken();
   FILES = BASE_FILES();
   Object.assign(stats, { lists: 0, reads: 0, ranges: [], tokens: 0 });
-  Object.assign(drv, { revoked: new Set(), status: null, page: 0, hang: false });
+  Object.assign(drv, { revoked: new Set(), status: null, body: null, page: 0, hang: false });
+  warns.length = 0;
 });
 
 test("health não expõe nada", async () => {
@@ -144,7 +168,7 @@ test("cache compartilhado no KV: outro isolate não relê o Drive", async () => 
   const kv = new KV();
   await call("/regions", {}, env(kv));
   await Promise.all(waits);
-  assert.ok(kv.m.has("catalog:v8"));
+  assert.ok(kv.m.has(KV_KEY));
   const before = stats.lists;
   catalog._reset(); // outro isolate: memória vazia
   const r = await (await call("/regions/ro", {}, env(kv))).json();
@@ -281,8 +305,8 @@ test("Drive fora do ar: serve o último catálogo bom do KV (mesmo vencido) em v
   const kv = new KV();
   await call("/catalog", {}, env(kv));
   await Promise.all(waits);
-  const raw = JSON.parse(kv.m.get("catalog:v8"));
-  kv.m.set("catalog:v8", JSON.stringify({ ...raw, at: raw.at - 3_600_000 })); // vencido há 1 h
+  const raw = JSON.parse(kv.m.get(KV_KEY));
+  kv.m.set(KV_KEY, JSON.stringify({ ...raw, at: raw.at - 3_600_000 })); // vencido há 1 h
   catalog._reset(); // outro isolate
   await withDriveDown(async (down) => {
     const r = await call("/catalog", {}, env(kv));
@@ -373,8 +397,8 @@ test("falha do Drive ao ler o índice de municípios usa a reserva (não some co
   const ok = await (await call("/catalog", {}, env(kv))).json();
   assert.equal(ok.regions[0].areas.length, 2);
   await Promise.all(waits);
-  const raw = JSON.parse(kv.m.get("catalog:v8"));
-  kv.m.set("catalog:v8", JSON.stringify({ ...raw, at: raw.at - 3_600_000 }));
+  const raw = JSON.parse(kv.m.get(KV_KEY));
+  kv.m.set(KV_KEY, JSON.stringify({ ...raw, at: raw.at - 3_600_000 }));
   catalog._reset();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => (String(url).includes("areasIdx_123456") ? new Response("x", { status: 500 }) : realFetch(url, init));
@@ -474,13 +498,160 @@ test("arquivo apagado do Drive volta 404 (o app relê o catálogo), não 502", a
   assert.match((await r.json()).error, /não encontrado/);
 });
 
-test("cota ou limite de taxa do Drive: 503 com Retry-After", async () => {
+test("403/429 do Drive decididos pelo motivo do corpo (taxa, cota, sem permissão) e registrados no log", async () => {
   await call("/catalog");
-  for (const status of [403, 429]) {
+  const cases = [
+    // [status, motivo (null = corpo que não é JSON), status do Worker, Retry-After, mensagem]
+    [403, "rateLimitExceeded", 503, "60", /limite de uso/],
+    [403, "userRateLimitExceeded", 503, "60", /limite de uso/],
+    [429, null, 503, "60", /limite de uso/],
+    [403, "downloadQuotaExceeded", 503, "3600", /[Cc]ota de download do Drive/],
+    [403, "dailyLimitExceeded", 503, "3600", /[Cc]ota de download do Drive/],
+    [403, "quotaExceeded", 503, "3600", /[Cc]ota de download do Drive/],
+    [403, "forbidden", 502, null, /Sem permissão no Drive para este arquivo/],
+    [403, "insufficientPermissions", 502, null, /Sem permissão no Drive para este arquivo/],
+    [403, "cannotDownloadAbusiveFile", 502, null, /Sem permissão no Drive para este arquivo/],
+    [403, "motivoQueAindaNaoExiste", 502, null, /Sem permissão no Drive para este arquivo/],
+    [403, null, 502, null, /Sem permissão no Drive para este arquivo/]
+  ];
+  for (const [status, reason, want, retry, msg] of cases) {
     drv.status = status;
+    drv.body = reason ? driveErrorBody(status, reason) : "<html>Forbidden</html>";
+    warns.length = 0;
     const r = await call("/download/redeRO_1234567");
-    assert.equal(r.status, 503);
-    assert.equal(r.headers.get("Retry-After"), "60");
+    const label = `${status} ${reason}`;
+    assert.equal(r.status, want, label);
+    assert.equal(r.headers.get("Retry-After"), retry, label);
+    assert.match((await r.json()).error, msg, label);
+    assert.equal(warns.length, 1, `um aviso por erro (${label})`);
+    assert.match(warns[0], new RegExp(`${status} ${reason || "sem motivo"}`), label);
+    assert.match(warns[0], /Falha no download/, "o log diz o que se tentava");
+    assert.doesNotMatch(warns[0], /redeRO_1234567|Bearer|\bt1\b/, "sem ID inteiro nem token no log");
+  }
+});
+
+test("corpo de erro do Drive com teto: corpo enorme não é lido inteiro e é cancelado", async () => {
+  await call("/catalog");
+  const real = globalThis.fetch;
+  const track = { cancels: 0 };
+  globalThis.fetch = async (url, init) => (String(url).includes("alt=media")
+    ? new Response(hangingBody(track, "", true), { status: 403 })
+    : real(url, init));
+  try {
+    const r = await call("/download/redeRO_1234567");
+    assert.equal(r.status, 502, "sem motivo legível: 403 sem permissão");
+    assert.equal(track.cancels, 1, "corpo cancelado ao passar do teto");
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("401: o corpo da resposta descartada é cancelado antes de tentar de novo", async () => {
+  await call("/catalog");
+  const real = globalThis.fetch;
+  const track = { cancels: 0 };
+  globalThis.fetch = async (url, init) => {
+    const auth = init?.headers?.get?.("Authorization") || "";
+    if (String(url).includes("alt=media") && auth === "Bearer t1") return new Response(hangingBody(track, "{}"), { status: 401 });
+    return real(url, init);
+  };
+  try {
+    const r = await call("/download/redeRO_1234567");
+    assert.equal(r.status, 200);
+    assert.equal(track.cancels, 1);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("401 atrasado não apaga o token novo que outro pedido já buscou", async () => {
+  await call("/catalog");                        // t1 em cache
+  drv.revoked.add("t1");
+  const real = globalThis.fetch;
+  const gate = deferred();
+  let held = 0;
+  globalThis.fetch = async (url, init) => {
+    const auth = init?.headers?.get?.("Authorization") || "";
+    if (String(url).includes("alt=media") && auth === "Bearer t1" && held++ === 0) await gate.promise; // 401 de B atrasa
+    return real(url, init);
+  };
+  try {
+    const b = call("/download/redeRO_1234567");  // B sai com t1 e fica esperando a resposta
+    while (held === 0) await sleep(1);
+    const a = await call("/download/redeRO_1234567"); // A: 401 com t1 → busca t2 → 200
+    assert.equal(a.status, 200);
+    assert.equal(stats.tokens, 2);
+    gate.resolve();                              // agora chega o 401 de B (ainda com t1)
+    assert.equal((await b).status, 200, "B tenta de novo com o t2 que já está em cache");
+    assert.equal(stats.tokens, 2, "o 401 atrasado não apagou o t2 (nenhum token a mais)");
+    assert.equal((await call("/download/redeRO_1234567")).status, 200);
+    assert.equal(stats.tokens, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("prazo também na leitura do corpo (listagem e manifesto que não terminam): 504 e corpo cancelado", { timeout: 5000 }, async () => {
+  const saved = { ...drive.TIMEOUT_MS };
+  Object.assign(drive.TIMEOUT_MS, { list: 30, read: 30 });
+  const real = globalThis.fetch;
+  try {
+    for (const slow of ["/drive/v3/files?", "manRO_12345678"]) {
+      catalog._reset();
+      const track = { cancels: 0 };
+      globalThis.fetch = async (url, init) => (String(url).includes(slow)
+        ? new Response(hangingBody(track, '{"files":['), { status: 200 })
+        : real(url, init));
+      const t0 = Date.now();
+      const r = await call("/catalog", {}, env(new KV()));
+      assert.equal(r.status, 504, slow);
+      assert.ok(Date.now() - t0 < 2000, slow);
+      assert.equal(track.cancels, 1, `corpo preso cancelado (${slow})`);
+      assert.ok(warns.some((w) => /→ 504/.test(w)), "tempo esgotado registrado no log");
+    }
+  } finally {
+    globalThis.fetch = real;
+    Object.assign(drive.TIMEOUT_MS, saved);
+  }
+});
+
+test("manifesto com Content-Length acima do teto é recusado sem ler o corpo", { timeout: 5000 }, async () => {
+  const real = globalThis.fetch;
+  const track = { cancels: 0 };
+  globalThis.fetch = async (url, init) => (String(url).includes("manRO_12345678")
+    ? new Response(hangingBody(track, "{"), { status: 200, headers: { "Content-Length": String(10 * 1024 * 1024) } })
+    : real(url, init));
+  try {
+    const r = await call("/catalog", {}, env(new KV()));
+    assert.equal(r.status, 502);
+    assert.match((await r.json()).error, /grande demais/);
+    assert.equal(track.cancels, 1);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("pedido de token preso há mais de 30 s é descartado e outro começa", { timeout: 5000 }, async () => {
+  const real = globalThis.fetch;
+  const realNow = Date.now;
+  const gate = deferred();
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("oauth2") && calls++ === 0) await gate.promise; // o primeiro pedido fica preso
+    return real(url, init);
+  };
+  try {
+    const first = drive.accessToken(env());
+    while (calls === 0) await sleep(1);
+    Date.now = () => realNow() + 31_000;
+    const second = await Promise.race([drive.accessToken(env()), sleep(1000).then(() => "preso")]);
+    assert.equal(second, "t1", "não esperou o pedido preso");
+    gate.resolve();
+    assert.equal(await first, "t2");
+  } finally {
+    Date.now = realNow;
+    globalThis.fetch = real;
+    gate.resolve();
   }
 });
 
@@ -514,15 +685,19 @@ test("isolate frio: pedidos simultâneos dividem um só pedido de token", async 
 
 // ---------- v9: mapa padrão mundial na raiz ----------
 
-test("mapa mundial: manifesto assinado da raiz no /catalog; baixável só o que ele declara", async () => {
-  const MAP = JSON.stringify({ schema: 1, map: "mundi", name: "Mapa padrão (mundo)", version: "2026.11.15.1500",
-    files: [{ kind: "world_basemap", name: "mapa_mundi_osm.pmtiles", size: 4, sha256: "x" }] });
+const MAP = JSON.stringify({ schema: 1, map: "mundi", name: "Mapa padrão (mundo)", version: "2026.11.15.1500",
+  files: [{ kind: "world_basemap", name: "mapa_mundi_osm.pmtiles", size: 4, sha256: "x" }] });
+function withMap() {
   FILES.rootFolder_123456.push(
     { id: "mapMan_1234567", name: "mapa_manifest.json", size: "10", mimeType: "application/json" },
     { id: "mapSig_1234567", name: "mapa_manifest.json.sig", size: "10", mimeType: "text/plain" },
     { id: "mapaPm_1234567", name: "mapa_mundi_osm.pmtiles", size: "4", mimeType: "application/octet-stream" },
     { id: "mundoRaster_12", name: "mapa_mundi_osm.mbtiles", size: "9", mimeType: "application/octet-stream" });
   Object.assign(CONTENT, { mapMan_1234567: MAP, mapSig_1234567: "SIG-MAP", mapaPm_1234567: "mapa", mundoRaster_12: "raster" });
+}
+
+test("mapa mundial: manifesto assinado da raiz no /catalog; baixável só o que ele declara", async () => {
+  withMap();
   const body = await (await call("/catalog")).json();
   assert.equal(Buffer.from(body.map.manifest, "base64").toString(), MAP, "bytes exatos do manifesto");
   assert.equal(body.map.signature, "SIG-MAP");
@@ -535,5 +710,93 @@ test("mapa mundial ausente: map null e o resto do catálogo igual", async () => 
   const body = await (await call("/catalog")).json();
   assert.equal(body.map, null);
   assert.equal(body.regions.length, 1);
+});
+
+// ---------- v9: cache no KV, leitura fria do catálogo, rotas /pmtiles ----------
+
+test("KV: catálogo gravado em catalog:v9; o do v8 (sem `map`) não serve nem de reserva", async () => {
+  const kv = new KV();
+  await call("/catalog", {}, env(kv));
+  await Promise.all(waits);
+  assert.ok(kv.m.has("catalog:v9"));
+  assert.ok(!kv.m.has("catalog:v8"), "não escreve na chave do v8 (isolates v8 e v9 convivem no deploy/rollback)");
+  const old = new KV();
+  old.m.set("catalog:v8", kv.m.get("catalog:v9")); // só um catálogo de isolate v8 no KV
+  catalog._reset();
+  await withDriveDown(async () => assert.equal((await call("/catalog", {}, env(old))).status, 502));
+});
+
+test("catálogo frio: app e mapa da raiz lidos em paralelo com as regiões", { timeout: 5000 }, async () => {
+  withMap();
+  const real = globalThis.fetch;
+  const gate = deferred();
+  const asked = new Set();
+  globalThis.fetch = async (url, init) => {
+    const id = String(url).match(/files\/([^/?]+)\?alt=media/)?.[1];
+    if (id) asked.add(id);
+    if (id === "manRO_12345678") await gate.promise; // a região demora
+    return real(url, init);
+  };
+  try {
+    const pending = call("/catalog", {}, env(new KV()));
+    for (let i = 0; i < 200 && !(asked.has("appMan_12345678") && asked.has("mapMan_1234567")); i++) await sleep(5);
+    assert.ok(asked.has("manRO_12345678"), "a região já foi pedida");
+    assert.ok(asked.has("appMan_12345678") && asked.has("appSig_12345678"), "app pedido sem esperar a região");
+    assert.ok(asked.has("mapMan_1234567") && asked.has("mapSig_1234567"), "mapa pedido sem esperar a região");
+    gate.resolve();
+    const body = await (await pending).json();
+    assert.equal(body.regions[0].uf, "RO");
+    assert.equal(body.app.signature, "SIG-APP");
+    assert.equal(body.map.signature, "SIG-MAP");
+  } finally {
+    gate.resolve();
+    globalThis.fetch = real;
+  }
+});
+
+test("releitura do Drive: promessa compartilhada no ctx.waitUntil; com mais de 90 s é descartada", { timeout: 5000 }, async () => {
+  const real = globalThis.fetch;
+  const realNow = Date.now;
+  const gate = deferred();
+  let rootLists = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("/drive/v3/files?") && String(url).includes("rootFolder_123456") && rootLists++ === 0) await gate.promise;
+    return real(url, init);
+  };
+  const ownWaits = [];
+  const ownCtx = { waitUntil: (p) => ownWaits.push(p) };
+  const e = env();
+  try {
+    const first = worker.fetch(new Request("https://w.example/catalog"), e, ownCtx); // fica preso na listagem da raiz
+    while (rootLists === 0) await sleep(1);
+    assert.equal(ownWaits.length, 1, "a leitura compartilhada fica no waitUntil de quem a criou, antes de terminar");
+    Date.now = () => realNow() + 91_000;           // o pedido que criou a leitura sumiu há mais de 90 s
+    const second = await Promise.race([
+      worker.fetch(new Request("https://w.example/catalog"), e, { waitUntil: () => {} }),
+      sleep(1000).then(() => null)
+    ]);
+    assert.ok(second, "o segundo pedido não ficou esperando a leitura presa");
+    assert.equal(second.status, 200);
+    gate.resolve();
+    assert.equal((await first).status, 200, "a leitura antiga ainda responde a quem esperava por ela");
+    await Promise.all(ownWaits);
+  } finally {
+    Date.now = realNow;
+    gate.resolve();
+    globalThis.fetch = real;
+  }
+});
+
+test("/pmtiles e /pmtiles/<slug> são apelidos de /tiles (pendência P0)", async () => {
+  const tilesList = await (await call("/tiles")).json();
+  assert.deepEqual(await (await call("/pmtiles")).json(), tilesList);
+  CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"] = "PMTilesMagic";
+  try {
+    const res = await call("/pmtiles/cacoal.pmtiles", { headers: { Range: "bytes=2-10" } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("Content-Type"), "application/vnd.pmtiles");
+  } finally {
+    delete CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"];
+  }
 });
 
