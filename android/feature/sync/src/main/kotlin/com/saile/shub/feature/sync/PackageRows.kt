@@ -62,9 +62,11 @@ internal class PackageRows(private val state: MutableStateFlow<SyncState>, priva
     /** Camada satélite da versão do servidor ([remote]) contra o que está no aparelho ([installed]). */
     fun satelliteRow(remote: RegionManifest, installed: RegionManifest?): SatelliteRow? {
         val f = remote.file(PackageKind.SATELLITE) ?: return null
-        val have = installed?.file(PackageKind.SATELLITE)?.sha256 == f.sha256 &&
-            installed?.let { store.file(it, PackageKind.SATELLITE) } != null
-        return SatelliteRow(f.size, store.wantsSatellite(remote.region), have, if (have) 0 else f.size)
+        // usável = o arquivo bate com o manifesto instalado (de qualquer versão); atual = é o do servidor
+        val usable = installed?.let { store.file(it, PackageKind.SATELLITE) } != null
+        val current = usable && installed?.file(PackageKind.SATELLITE)?.sha256 == f.sha256
+        return SatelliteRow(f.size, store.wantsSatellite(remote.region), usable, if (current) 0 else f.size,
+            outdated = usable && !current)
     }
 
     /** Linha do mapa padrão: o do servidor ([remoteMap]) contra o instalado. */

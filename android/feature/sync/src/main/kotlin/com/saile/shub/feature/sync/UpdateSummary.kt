@@ -61,6 +61,12 @@ object UpdateSummary {
                     else "${it.name} incompleto: faltam ${Formats.bytes(it.pendingBytes)} da versão ${it.installedVersion}."
                 )
             }
+            // satélite não pedido (ex.: o Sentinel que vinha no pacote até o 2.6) com versão nova: avisa antes de ele
+            // sair na próxima atualização dos dados
+            rows.filter { it.satellite?.let { s -> s.outdated && !s.wanted } == true }.forEach {
+                add("Camada satélite de ${it.name} tem versão nova (${Formats.bytes(it.satellite!!.size)}): baixe em " +
+                    "Atualizações se quiser; a atual sai na próxima atualização dos dados.")
+            }
             if (map != null && hasPending(map)) {
                 add("Mapa padrão mais recente: versão ${map.remoteVersion} (${toDownload(map.pendingBytes)}).")
             }

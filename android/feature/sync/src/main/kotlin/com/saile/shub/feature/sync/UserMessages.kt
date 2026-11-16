@@ -32,7 +32,8 @@ object UserMessages {
         is LinkGoneException -> "O arquivo mudou no servidor (publicação nova). Verifique as atualizações de novo."
         is DeniedException -> "O servidor recusou o pedido (${e.status}). Tente de novo mais tarde."
         is HttpStatusException ->
-            if (e.status >= 500) "O servidor está com problema agora (${e.status}). Tente de novo mais tarde."
+            if (e.status == 503) "O servidor está ocupado ou com o limite de uso do Drive atingido. Tente de novo em alguns minutos; o que já foi baixado é aproveitado."
+            else if (e.status >= 500) "O servidor está com problema agora (${e.status}). Tente de novo mais tarde."
             else "O servidor respondeu com erro (${e.status}). Tente de novo mais tarde."
         is SocketTimeoutException -> "A conexão ficou lenta demais. O que já foi baixado é aproveitado na próxima vez."
         is UnknownHostException, is ConnectException -> "Sem acesso ao servidor. Confira se a conexão tem internet."

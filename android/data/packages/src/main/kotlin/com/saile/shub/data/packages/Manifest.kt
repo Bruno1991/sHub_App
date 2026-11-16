@@ -20,7 +20,11 @@ enum class PackageKind(val code: String, val title: String) {
     WORLD_BASEMAP("world_basemap", "Mapa padrão");
 
     companion object {
-        fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code }
+        /**
+         * Tipo pelo código do manifesto. `satellite_uf` (desde o 2.7.0) é a camada satélite opcional da UF: os apps
+         * < 2.7.0 não conhecem o código e a ignoram (não baixam os GB sozinhos); este app lê os dois como [SATELLITE].
+         */
+        fun of(code: String): PackageKind? = if (code == "satellite_uf") SATELLITE else entries.firstOrNull { it.code == code }
     }
 }
 

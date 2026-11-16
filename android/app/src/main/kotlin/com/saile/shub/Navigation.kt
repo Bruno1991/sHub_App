@@ -71,6 +71,7 @@ fun ShubNavHost(container: AppContainer) {
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
 
     val region by container.offline.active.collectAsStateWithLifecycle()
+    val dataReady by container.offline.ready.collectAsStateWithLifecycle()
     val sync by container.sync.state.collectAsStateWithLifecycle()
     val syncSettings by container.sync.settings.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
@@ -141,7 +142,9 @@ fun ShubNavHost(container: AppContainer) {
                     val regions by rememberLoaded(emptyList<InstalledRegion>(), r) {
                         withContext(Dispatchers.IO) { container.offline.installedRegions() }
                     }
-                    if (r == null) LaunchedEffect(Unit) { nav.pop() } else GisScreen(
+                    // pilha restaurada depois de o Android matar o processo: espera a leitura do disco antes de
+                    // concluir que não há região (sem isso o sGis saía da pilha no primeiro quadro)
+                    if (r == null) { if (dataReady) LaunchedEffect(Unit) { nav.pop() } } else GisScreen(
                         region = r, regions = regions,
                         onSelectRegion = { uf -> container.sync.setActiveRegion(uf) },
                         onBack = { nav.pop() },

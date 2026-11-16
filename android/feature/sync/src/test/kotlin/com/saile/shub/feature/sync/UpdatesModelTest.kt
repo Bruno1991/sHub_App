@@ -83,4 +83,15 @@ class UpdatesModelTest {
         assertTrue((t as DownloadTarget.Region).satellite)
         assertEquals(15L * 1024 * mb, t.bytes)
     }
+
+    @Test fun `satellite already asked for is not counted twice and an old one is announced`() {
+        val gb = 1024L * mb
+        val wanted = SatelliteRow(size = 14 * gb, wanted = true, installed = false, pendingBytes = 14 * gb)
+        val withSat = ro.copy(pendingBytes = 14 * gb, satellite = wanted)   // pendente da região já inclui o satélite
+        assertEquals(14 * gb, DownloadTarget.satellite(withSat, wanted).bytes)
+        val old = SatelliteRow(size = 14 * gb, wanted = false, installed = true, pendingBytes = 14 * gb, outdated = true)
+        val msg = UpdateSummary.message(listOf(ro.copy(satellite = old)), null)
+        assertTrue(msg, msg.contains("Camada satélite de Rondônia tem versão nova (14,00 GB)"))
+        assertFalse(UpdateSummary.message(listOf(ro.copy(satellite = old.copy(wanted = true))), null).contains("Camada satélite"))
+    }
 }

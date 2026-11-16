@@ -77,6 +77,10 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
     private val _active = MutableStateFlow<ActiveRegion?>(null)
     val active: StateFlow<ActiveRegion?> = _active.asStateFlow()
 
+    /** A primeira leitura do disco terminou: [active] nulo daqui em diante quer dizer "sem região", não "carregando". */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
     @Synchronized
     fun reload() {
         val previous = _active.value
@@ -107,6 +111,7 @@ class OfflineData(private val store: RegionStore, private val verifier: Manifest
             satelliteWanted = store.wantsSatellite(uf),
         )
         previous?.databases()?.forEach { runCatching { it.close() } }
+        _ready.value = true
     }
 
     /** Regiões instaladas com assinatura válida, em ordem de UF. */

@@ -31,9 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -75,8 +79,13 @@ fun SettingsSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var open by rememberSaveable(title) { mutableStateOf(initiallyOpen) }
+    // leitor de tela: o cabeçalho é um título navegável e diz se a seção está expandida ou recolhida
+    val state = stringResource(if (open) R.string.ds_expanded else R.string.ds_collapsed)
     Row(
-        Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = if (nested) 0.dp else 16.dp, vertical = if (nested) 10.dp else 14.dp),
+        Modifier.fillMaxWidth()
+            .semantics { heading(); stateDescription = state }
+            .clickable { open = !open }
+            .padding(horizontal = if (nested) 0.dp else 16.dp, vertical = if (nested) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -102,18 +111,21 @@ fun <T> SettingsChoice(
     initiallyOpen: Boolean = false,
     onSelect: (T) -> Unit,
 ) = SettingsSection(title, initiallyOpen) {
-    options.forEach { (label, value) ->
-        val isSelected = value == selected
-        val colors = MaterialTheme.colorScheme
-        Text(
-            label,
-            Modifier.fillMaxWidth()
-                .background(if (isSelected) colors.secondaryContainer else colors.surface, RoundedCornerShape(50))
-                .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(value) })
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-        )
+    // grupo de rádio para o leitor de tela ("1 de 3"); mesmo espaçamento da seção entre as opções
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { (label, value) ->
+            val isSelected = value == selected
+            val colors = MaterialTheme.colorScheme
+            Text(
+                label,
+                Modifier.fillMaxWidth()
+                    .background(if (isSelected) colors.secondaryContainer else colors.surface, RoundedCornerShape(50))
+                    .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(value) })
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
     }
 }
 

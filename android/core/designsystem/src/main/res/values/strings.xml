@@ -4,4 +4,7 @@
     <string name="ds_settings">Configurações</string>
     <string name="ds_collapse">Recolher</string>
     <string name="ds_expand">Expandir</string>
+    <!-- Estado da seção de configurações lido pelo leitor de tela -->
+    <string name="ds_expanded">expandido</string>
+    <string name="ds_collapsed">recolhido</string>
 </resources>

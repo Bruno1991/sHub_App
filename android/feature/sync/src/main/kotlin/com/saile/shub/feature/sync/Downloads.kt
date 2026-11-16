@@ -38,9 +38,12 @@ sealed interface DownloadTarget {
         fun of(a: AreaRow): DownloadTarget = Area(a.uf, a.id, a.name, a.pendingBytes)
         fun app(versionName: String, size: Long): DownloadTarget = App("sHub $versionName", size)
         fun map(m: MapRow): DownloadTarget = WorldMap(m.name, m.pendingBytes)
-        /** Camada satélite: o pacote da região com o satélite; o tamanho mostrado é o que falta (satélite + o resto). */
+        /**
+         * Camada satélite: o pacote da região com o satélite; o tamanho mostrado é o que falta. Já pedida, o pendente da
+         * região já inclui o satélite (não soma duas vezes no aviso de 1 GB).
+         */
         fun satellite(r: RegionRow, s: SatelliteRow): DownloadTarget =
-            Region(r.uf, "Satélite de ${r.name}", r.pendingBytes + s.pendingBytes, satellite = true)
+            Region(r.uf, "Satélite de ${r.name}", if (s.wanted) r.pendingBytes else r.pendingBytes + s.pendingBytes, satellite = true)
     }
 }
 

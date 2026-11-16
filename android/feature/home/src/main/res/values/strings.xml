@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Textos das telas (pt-BR). Textos de funções puras testadas na JVM ficam no código. -->
 <resources>
+    <!-- Tela inicial (HomeScreen) -->
     <string name="home_primeiro_uso_texto">Baixe os dados que você usa (rede, clientes e mapas). Depois, tudo funciona sem internet. O sFoto já funciona sem os dados.</string>
     <string name="home_configuracoes">Configurações</string>
     <string name="home_dados_incompletos">Dados incompletos</string>
@@ -9,4 +10,54 @@
     <string name="home_ferramentas">Ferramentas</string>
     <string name="home_primeiro_uso">Primeiro uso</string>
     <string name="home_shub">sHub</string>
+    <string name="home_sem_dados">Sem dados</string>
+    <string name="home_pronto_offline">Pronto offline</string>
+    <string name="home_incompleto">Incompleto</string>
+    <string name="home_baixar_dados">Baixar dados</string>
+    <string name="home_completar">Completar</string>
+    <string name="home_sgis">sGis</string>
+    <string name="home_sgis_descricao">Mapa da rede elétrica e satélite; localize elementos da rede, UC, medidor e cliente, com rota pelo Google Maps.</string>
+    <string name="home_requer_os_dados_da_rede_e_dos_mapas">Requer os dados da rede e dos mapas</string>
+    <string name="home_sfoto">sFoto</string>
+    <string name="home_sfoto_descricao">Câmera técnica de campo com carimbo: UTM, GEO, altitude, azimute, data e hora, endereço e logo.</string>
+    <string name="home_baixar_atualizacao">Baixar atualização</string>
+    <!-- Aviso discreto de versão: %1$s = título do aviso, %2$s = texto do aviso -->
+    <string name="home_aviso">%1$s: %2$s</string>
+    <string name="home_ha_atualizacao_disponivel">Há atualização disponível</string>
+    <string name="home_sem_internet_trabalhando_offline">Sem internet · trabalhando offline</string>
+    <string name="home_dados_disponiveis_para_baixar">Dados disponíveis para baixar</string>
+    <string name="home_em_dia">Em dia</string>
+    <string name="home_ainda_nao_verificado">Ainda não verificado</string>
+    <!-- %1$s = data e hora da última verificação de atualizações -->
+    <string name="home_verificado_em">Verificado em %1$s</string>
+    <string name="home_offline">Offline</string>
+
+    <!-- Tela inicial e Configurações do app -->
+    <string name="home_atualizacoes">Atualizações</string>
+
+    <!-- Configurações do app (AppSettingsScreen) -->
+    <string name="home_dados_e_atualizacoes">Dados e atualizações</string>
+    <string name="home_armazenamento">Armazenamento</string>
+    <!-- %1$s = espaço ocupado pelo sHub (ex.: 1,2 GB) -->
+    <string name="home_armazenamento_usado">sHub: %1$s</string>
+    <!-- %1$s = espaço ocupado pelo sHub, %2$s = espaço livre no aparelho -->
+    <string name="home_armazenamento_usado_livre">sHub: %1$s · livre: %2$s</string>
+    <string name="home_sobre">Sobre</string>
+    <string name="home_versao_do_app">Versão do app</string>
+    <!-- %1$s = versão do app -->
+    <string name="home_versao_modo_de_testes">%1$s · modo de testes</string>
+    <string name="home_modo_de_testes_ligado">Modo de testes ligado</string>
+    <!-- %1$s = toques que faltam para ligar o modo de testes (número) -->
+    <string name="home_mais_toques">Mais %1$s toque(s) para o modo de testes</string>
+    <string name="home_dados_da_regiao">Dados da região</string>
+    <!-- %1$s = nome da região instalada, %2$s = versão dos dados -->
+    <string name="home_regiao_versao">%1$s · versão %2$s</string>
+    <string name="home_nenhuma_regiao_instalada">Nenhuma região instalada</string>
+    <!-- %1$s = fontes dos dados, uma por linha -->
+    <string name="home_fontes_dos_dados">Fontes dos dados:\n%1$s</string>
+    <string name="home_modo_de_testes">Modo de testes</string>
+    <string name="home_canal_de_teste">Canal de teste</string>
+    <string name="home_canal_de_teste_descricao">Recebe versões em teste antes da equipe (pasta teste/ do servidor).</string>
+    <string name="home_desligar_o_modo_de_testes">Desligar o modo de testes</string>
+    <string name="home_volta_para_o_canal_normal">Volta para o canal normal.</string>
 </resources>

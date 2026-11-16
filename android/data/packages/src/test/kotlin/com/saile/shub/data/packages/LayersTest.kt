@@ -138,4 +138,15 @@ class LayersTest {
         val f = java.nio.file.Files.createTempFile("m", ".pmtiles").toFile().apply { writeBytes(header(2)); deleteOnExit() }
         assertTrue(PmtilesHeader.read(f)!!.isRaster)
     }
+
+    @Test
+    fun `satellite_uf is the optional satellite layer for this app and unknown to old apps`() {
+        assertEquals(PackageKind.SATELLITE, PackageKind.of("satellite_uf"))
+        assertEquals(PackageKind.SATELLITE, PackageKind.of("satellite"))
+        val m = RegionManifest.parse(testManifest("1", files = mapOf(
+            ("network" to "rede_ro.sqlite") to "rede", ("satellite_uf" to "satelite_ro.pmtiles") to "google")))
+        assertEquals(PackageKind.SATELLITE, m.file(PackageKind.SATELLITE)!!.kind)
+        val (store, _) = newStore()
+        assertEquals("fica fora do que baixar sem o pedido", listOf("rede_ro.sqlite"), store.pending(m).map { it.name })
+    }
 }

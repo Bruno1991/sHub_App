@@ -28,8 +28,8 @@ internal class DownloadQueue(
     private val run: suspend (Item) -> DownloadOutcome,
     /** Pedido do usuário entrou na fila: o app liga o serviço em primeiro plano (tela bloqueada). */
     private val onUserEnqueue: () -> Unit = {},
-    /** Um item terminou (antes de liberar quem espera por ele). */
-    private val onItemDone: (Item) -> Unit = {},
+    /** Um item terminou, com o resultado (antes de liberar quem espera por ele). */
+    private val onItemDone: (Item, DownloadOutcome) -> Unit = { _, _ -> },
     /** A fila esvaziou. */
     private val onEmpty: () -> Unit = {},
     private val maxParallel: Int = SyncManager.MAX_PARALLEL,
@@ -144,7 +144,7 @@ internal class DownloadQueue(
 
     private fun finish(item: Item, outcome: DownloadOutcome) {
         if (!item.finishOnce()) return
-        onItemDone(item)
+        onItemDone(item, outcome)
         item.done.complete(outcome)
         val allDone: Boolean
         synchronized(gate) {

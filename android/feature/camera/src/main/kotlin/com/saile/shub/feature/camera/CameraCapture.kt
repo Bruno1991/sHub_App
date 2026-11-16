@@ -62,11 +62,19 @@ internal class CaptureActions(
     private val photoPainter: StampPainter,
     private val sound: MediaActionSound,
 ) {
+    /**
+     * Som do obturador. O fim de um vídeo chega DEPOIS de a tela sair (voltar encerra a gravação e sai na hora), quando o
+     * som já foi liberado: tocar um som liberado derrubaria o app, então o erro é engolido.
+     */
+    private fun play(kind: Int) {
+        runCatching { sound.play(kind) }
+    }
+
     fun takePhoto(capture: ImageCapture?, prefs: PhotoPrefs) {
         if (capture == null) { ui.message = "Câmera ainda não está pronta."; return }
         val d = stamp.data // dados do instante do disparo (os mesmos do EXIF)
         val name = StampText.photoName(System.currentTimeMillis())
-        if (prefs.playShutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        if (prefs.playShutterSound) play(MediaActionSound.SHUTTER_CLICK)
         ui.shotsInFlight++
         capture.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
@@ -117,11 +125,11 @@ internal class CaptureActions(
                 when (event) {
                     is VideoRecordEvent.Start -> {
                         ui.recordStart = System.currentTimeMillis(); ui.message = null
-                        if (prefs.playShutterSound) sound.play(MediaActionSound.START_VIDEO_RECORDING)
+                        if (prefs.playShutterSound) play(MediaActionSound.START_VIDEO_RECORDING)
                     }
                     is VideoRecordEvent.Finalize -> {
                         ui.recording = null
-                        if (prefs.playShutterSound) sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
+                        if (prefs.playShutterSound) play(MediaActionSound.STOP_VIDEO_RECORDING)
                         if (event.hasError() && event.error != VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
                             ui.message = "Falha na gravação (código ${event.error})."
                         } else CaptureSaver.scope.launch(Dispatchers.IO) {

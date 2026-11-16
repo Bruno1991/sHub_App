@@ -83,7 +83,14 @@ class SyncManager(
         // Android 12+ pode recusar o serviço em primeiro plano (app em segundo plano; Android 15: cota diária de
         // dataSync). Sem ele o download continua enquanto o processo vive; nunca derruba o app.
         onUserEnqueue = { runCatching { ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java)) } },
-        onItemDone = { item -> item.target.ufKey()?.let(fresh::remove) },   // o "pendente" da UF mudou (ou pode ter mudado)
+        onItemDone = { item, outcome ->
+            item.target.ufKey()?.let(fresh::remove)   // o "pendente" da UF mudou (ou pode ter mudado)
+            // satélite pedido que não chegou ao aparelho (cancelado ainda na fila ou no meio, ou com erro): o pedido sai
+            val t = item.target
+            if (t is DownloadTarget.Region && t.satellite && (outcome.cancelled || outcome.error)) {
+                scope.launch(Dispatchers.IO) { undoSatelliteWish(t.uf) }
+            }
+        },
         onEmpty = { scope.launch { runCatching { measureStorage() } } },
     )
 
@@ -176,7 +183,8 @@ class SyncManager(
 
     /** "Agora não" ao aviso de tamanho: a camada satélite pedida ali deixa de ser pedida. */
     fun dismissConfirm() {
-        queue.dismissConfirm().filterIsInstance<DownloadTarget.Region>().filter { it.satellite }.forEach { undoSatelliteWish(it.uf) }
+        val dropped = queue.dismissConfirm().filterIsInstance<DownloadTarget.Region>().filter { it.satellite }
+        if (dropped.isNotEmpty()) scope.launch(Dispatchers.IO) { dropped.forEach { undoSatelliteWish(it.uf) } }
     }
 
     /** Continuar pelos dados móveis o que o usuário pediu e ainda falta (diálogo da tela ou ação da notificação). */
@@ -198,9 +206,15 @@ class SyncManager(
     fun requestSatellite(uf: String) {
         val r = _state.value.regions.firstOrNull { it.uf.equals(uf, true) } ?: return
         val sat = r.satellite ?: return
-        store.setWantsSatellite(uf, true)
-        rows.refreshRegion(uf)
-        request(listOf(DownloadTarget.satellite(r, sat)))
+        val target = DownloadTarget.satellite(r, sat)
+        scope.launch(Dispatchers.IO) {   // disco fora da thread principal
+            store.setWantsSatellite(uf, true)
+            // o /regions/<uf> guardado foi calculado sem o satélite: sem esquecer, o download o reaproveitaria e
+            // diria "baixada" sem baixar nada
+            fresh.remove(uf.lowercase())
+            rows.refreshRegion(uf)
+            request(listOf(target))
+        }
     }
 
     /** Tira a camada satélite da UF do aparelho (o resto do pacote fica) e deixa de atualizá-la. */
@@ -280,21 +294,14 @@ class SyncManager(
     }
 
     private suspend fun fetchRegion(t: DownloadTarget.Region, item: DownloadQueue.Item): String {
-        var done = false
-        val update = try {
-            region(item, t.uf).update
-        } catch (e: Throwable) {
-            if (t.satellite) undoSatelliteWish(t.uf)
-            throw e
-        }
+        // satélite que não chegar (cancelado, erro) tem o pedido desfeito no fim do item (onItemDone da fila)
+        val update = region(item, t.uf).update
         try {
             if (!update.isUpToDate) packages.apply(update, item.access, queue.progressFor(item, update.pending))
             if (store.activeRegion == null) store.activeRegion = t.uf
-            done = true
         } finally {
             // instalado e cancelado logo depois: os bancos novos valem na hora mesmo assim
             withContext(NonCancellable) {
-                if (t.satellite && !done) undoSatelliteWish(t.uf)   // desistiu ou falhou: o pedido do satélite sai
                 offline.reload()
                 rows.refreshRegion(t.uf)
             }

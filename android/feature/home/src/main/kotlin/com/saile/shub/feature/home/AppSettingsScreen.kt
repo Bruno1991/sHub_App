@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -64,45 +65,51 @@ fun AppSettingsScreen(
     onTestChannel: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    // lido na composição: o aviso sai de dentro do onClick (que não é composable)
+    val testerOnText = stringResource(R.string.home_modo_de_testes_ligado)
     var taps by rememberSaveable { mutableIntStateOf(0) }
     SettingsScreen(onBack) {
         Column(Modifier.padding(horizontal = 8.dp)) {
-            Section("Dados e atualizações")
+            Section(stringResource(R.string.home_dados_e_atualizacoes))
             Item(
-                Icons.Filled.Sync, "Atualizações",
+                Icons.Filled.Sync, stringResource(R.string.home_atualizacoes),
                 info.updatesStatus, onClick = onOpenUpdates,
                 trailing = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
                 highlight = info.updatesAvailable,
             )
             info.storageUsed?.let { used ->
                 Item(
-                    Icons.Filled.Storage, "Armazenamento",
-                    "sHub: ${Formats.bytes(used)}" + (info.storageFree?.let { " · livre: ${Formats.bytes(it)}" } ?: ""),
+                    Icons.Filled.Storage, stringResource(R.string.home_armazenamento),
+                    info.storageFree?.let { stringResource(R.string.home_armazenamento_usado_livre, Formats.bytes(used), Formats.bytes(it)) }
+                        ?: stringResource(R.string.home_armazenamento_usado, Formats.bytes(used)),
                     onClick = onOpenUpdates,
                 )
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            Section("Sobre")
+            Section(stringResource(R.string.home_sobre))
             Item(
-                Icons.Filled.Info, "Versão do app", info.appVersion + if (info.testerMode) " · modo de testes" else "",
+                Icons.Filled.Info, stringResource(R.string.home_versao_do_app),
+                if (info.testerMode) stringResource(R.string.home_versao_modo_de_testes, info.appVersion) else info.appVersion,
                 onClick = {
                     if (info.testerMode) return@Item
                     taps += 1
                     val left = TESTER_TAPS - taps
                     when {
-                        left <= 0 -> { onTesterMode(true); taps = 0; Toast.makeText(context, "Modo de testes ligado", Toast.LENGTH_SHORT).show() }
-                        left <= 3 -> Toast.makeText(context, "Mais $left toque(s) para o modo de testes", Toast.LENGTH_SHORT).show()
+                        left <= 0 -> { onTesterMode(true); taps = 0; Toast.makeText(context, testerOnText, Toast.LENGTH_SHORT).show() }
+                        // o número de toques só existe no toque: formata aqui, fora da composição
+                        left <= 3 -> Toast.makeText(context, context.getString(R.string.home_mais_toques, left.toString()), Toast.LENGTH_SHORT).show()
                     }
                 },
             )
             Item(
-                Icons.Filled.Info, "Dados da região",
-                if (info.regionName != null) "${info.regionName} · versão ${info.dataVersion}" else "Nenhuma região instalada",
+                Icons.Filled.Info, stringResource(R.string.home_dados_da_regiao),
+                if (info.regionName != null) stringResource(R.string.home_regiao_versao, info.regionName, info.dataVersion.toString())
+                else stringResource(R.string.home_nenhuma_regiao_instalada),
             )
             if (info.attribution.isNotEmpty()) {
                 Text(
-                    info.attribution.joinToString(separator = "\n", prefix = "Fontes dos dados:\n"),
+                    stringResource(R.string.home_fontes_dos_dados, info.attribution.joinToString(separator = "\n")),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
@@ -110,13 +117,16 @@ fun AppSettingsScreen(
 
             if (info.testerMode) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Section("Modo de testes")
+                Section(stringResource(R.string.home_modo_de_testes))
                 Item(
-                    Icons.Filled.Science, "Canal de teste", "Recebe versões em teste antes da equipe (pasta teste/ do servidor).",
+                    Icons.Filled.Science, stringResource(R.string.home_canal_de_teste), stringResource(R.string.home_canal_de_teste_descricao),
                     onClick = { onTestChannel(!info.testChannel) },
                     trailing = { Switch(checked = info.testChannel, onCheckedChange = onTestChannel) },
                 )
-                Item(Icons.Filled.Science, "Desligar o modo de testes", "Volta para o canal normal.", onClick = { onTesterMode(false) })
+                Item(
+                    Icons.Filled.Science, stringResource(R.string.home_desligar_o_modo_de_testes),
+                    stringResource(R.string.home_volta_para_o_canal_normal), onClick = { onTesterMode(false) },
+                )
             }
         }
     }

@@ -39,10 +39,12 @@ data class AreaRow(
 data class SatelliteRow(
     val size: Long,
     val wanted: Boolean,
-    /** O arquivo da versão do servidor está no aparelho. */
+    /** Há uma camada satélite usável no aparelho (de qualquer versão). */
     val installed: Boolean,
-    /** Bytes a baixar para ter a camada (0 = já está). */
+    /** Bytes a baixar para ter a versão do servidor (0 = já está). */
     val pendingBytes: Long,
+    /** A do aparelho é de outra versão que a do servidor (atualizar, ou ela sai na próxima atualização dos dados). */
+    val outdated: Boolean = false,
 )
 
 /** Mapa padrão mundial (raiz do Drive, 2.7.0): a camada Padrão do sGis em qualquer região. */

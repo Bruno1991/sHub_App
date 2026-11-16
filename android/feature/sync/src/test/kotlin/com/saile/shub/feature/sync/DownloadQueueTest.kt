@@ -128,4 +128,21 @@ class DownloadQueueTest {
         advanceUntilIdle()
         assertEquals("anterior", h.state.value.message)
     }
+
+    @Test fun `cancelling a queued package reports a cancelled outcome to whoever started it`() = runTest(StandardTestDispatcher()) {
+        val state = MutableStateFlow(SyncState(net = NetKind.WIFI))
+        val done = mutableListOf<Pair<String, DownloadOutcome>>()
+        val gates = ConcurrentHashMap<String, CompletableDeferred<DownloadOutcome>>()
+        val queue = DownloadQueue(state, this, gate, run = { gates.getOrPut(it.target.key) { CompletableDeferred() }.await() },
+            onItemDone = { item, outcome -> done += item.target.key to outcome }, maxParallel = 1)
+        queue.request(listOf(area("a"), DownloadTarget.Region("RO", "Satélite de Rondônia", 10, satellite = true)))
+        advanceUntilIdle()
+        queue.cancel("regiao:ro")   // ainda na fila: nunca começou
+        advanceUntilIdle()
+        val (key, outcome) = done.single()
+        assertEquals("regiao:ro", key)
+        assertTrue("o SyncManager desfaz o pedido do satélite com isto", outcome.cancelled)
+        gates.getOrPut("area:ro:a") { CompletableDeferred() }.complete(DownloadOutcome("a", "ok"))
+        advanceUntilIdle()
+    }
 }

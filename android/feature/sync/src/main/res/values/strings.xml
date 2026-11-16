@@ -21,4 +21,87 @@
     <string name="sync_usar">Usar</string>
     <string name="sync_usar_dados_moveis">Usar dados móveis</string>
     <string name="sync_verificar_atualizacoes">Verificar atualizações</string>
+    <string name="sync_install">Instalar</string>
+    <string name="sync_in_queue">Na fila</string>
+    <string name="sync_update">Atualizar</string>
+    <string name="sync_download">Baixar</string>
+    <!-- %1$s = versão instalada, %2$s = tamanho -->
+    <string name="sync_map_installed">Versão %1$s · %2$s · camada Padrão do sGis</string>
+    <!-- %1$s = tamanho a baixar -->
+    <string name="sync_map_available">Camada Padrão do sGis em qualquer região · %1$s</string>
+    <!-- %1$s = nome da região -->
+    <string name="sync_region_title">Dados de %1$s</string>
+    <!-- %1$s = versão instalada -->
+    <string name="sync_region_installed">Versão %1$s · rede, clientes e mapas</string>
+    <!-- %1$s = tamanho a baixar -->
+    <string name="sync_region_available">Rede, clientes e mapas · %1$s</string>
+    <string name="sync_sat_title">Camada satélite</string>
+    <string name="sync_sat_optional">Camada satélite (opcional)</string>
+    <!-- %1$s = tamanho -->
+    <string name="sync_sat_installed">%1$s · mesclada com o mapa padrão no sGis</string>
+    <!-- %1$s = tamanho a baixar -->
+    <string name="sync_sat_outdated">Versão nova no servidor · %1$s a baixar</string>
+    <!-- %1$s = tamanho a baixar -->
+    <string name="sync_to_download">%1$s a baixar</string>
+    <!-- %1$s = nome da região -->
+    <string name="sync_sat_of">a camada satélite de %1$s</string>
+    <string name="sync_one_area">1 município</string>
+    <!-- %1$s = quantidade -->
+    <string name="sync_n_areas">%1$s municípios</string>
+    <!-- %1$s = tamanho -->
+    <string name="sync_areas_installed">%1$s · satélite detalhado e endereços</string>
+    <string name="sync_collapse_areas">Recolher municípios</string>
+    <string name="sync_show_areas">Mostrar municípios</string>
+    <!-- %1$s = versão, %2$s = tamanho -->
+    <string name="sync_area_installed">Versão %1$s · %2$s</string>
+    <!-- %1$s = versão, %2$s = tamanho -->
+    <string name="sync_area_installed_gone">Versão %1$s · %2$s · saiu do servidor</string>
+    <!-- %1$s = quantidade -->
+    <string name="sync_add_areas_n">Adicionar municípios (%1$s disponíveis)</string>
+    <string name="sync_empty_unchecked">Conecte à internet e toque em verificar para ver o que dá para baixar.</string>
+    <string name="sync_empty_nothing">Nada publicado no servidor.</string>
+    <!-- %1$s = o que sai do aparelho -->
+    <string name="sync_remove_q">Remover %1$s?</string>
+    <!-- %1$s = nome da região -->
+    <string name="sync_remove_sat_text">As imagens de satélite de %1$s saem do aparelho e deixam de ser atualizadas. O mapa padrão continua. Dá para baixar de novo depois.</string>
+    <!-- %1$s = município -->
+    <string name="sync_remove_area_text">O satélite detalhado e os endereços de %1$s saem do aparelho. Dá para baixar de novo depois.</string>
+    <!-- %1$s = tamanho -->
+    <string name="sync_confirm_title">Baixar %1$s sem Wi-Fi?</string>
+    <!-- %1$s = rede, %2$s = tamanho, %3$s = limite (1 GB) -->
+    <string name="sync_confirm_text_one">Você está em %1$s. O download soma %2$s, acima de %3$s, e vai consumir o seu plano de dados. No Wi-Fi não há esse custo.</string>
+    <!-- %1$s = rede, %2$s = quantidade, %3$s = tamanho, %4$s = limite (1 GB) -->
+    <string name="sync_confirm_text_many">Você está em %1$s. Os %2$s downloads somam %3$s, acima de %4$s, e vão consumir o seu plano de dados. No Wi-Fi não há esse custo.</string>
+    <!-- %1$s = tamanho que falta -->
+    <string name="sync_wifi_lost_text">Faltam %1$s para terminar. Continuar pelos dados móveis ou esperar o Wi-Fi voltar?</string>
+    <string name="sync_pick_none">Marque os municípios</string>
+    <!-- %1$s = quantidade, %2$s = tamanho -->
+    <string name="sync_pick_download">Baixar %1$s · %2$s</string>
+    <string name="sync_unmark_all">Desmarcar</string>
+    <string name="sync_mark_all">Marcar todos</string>
+    <string name="sync_install_update">Instalar atualização</string>
+    <!-- %1$s = tamanho -->
+    <string name="sync_update_all_size">Atualizar tudo · %1$s</string>
+    <string name="sync_update_all">Atualizar tudo</string>
+    <string name="sync_check_now">Verificar agora</string>
+    <string name="sync_check_offline">Verificar (precisa de internet)</string>
+    <string name="sync_downloading">Baixando</string>
+    <!-- %1$s = em andamento, %2$s = total -->
+    <string name="sync_downloading_n">Baixando %1$s de %2$s</string>
+    <string name="sync_cancel_all">Cancelar tudo</string>
+    <!-- %1$s = tamanho -->
+    <string name="sync_in_queue_size">Na fila · %1$s</string>
+    <string name="sync_starting">Começando…</string>
+    <!-- %1$s = pacote -->
+    <string name="sync_cancel_item">Cancelar %1$s</string>
+    <!-- %1$s = espaço usado -->
+    <string name="sync_storage_used">sHub: %1$s</string>
+    <!-- %1$s = usado, %2$s = livre -->
+    <string name="sync_storage_used_free">sHub: %1$s · livre no aparelho: %2$s</string>
+    <string name="sync_auto_title">Atualizar automaticamente</string>
+    <string name="sync_auto_text">Baixa e instala sozinho, só no Wi-Fi sem cobrança, o que você já tem (região e municípios).</string>
+    <string name="sync_charging_title">Só quando estiver carregando</string>
+    <string name="sync_charging_text">Recomendado: atualiza com o celular na tomada.</string>
+    <!-- %1$s = quantidade -->
+    <string name="sync_n_available">%1$s disponíveis</string>
 </resources>
