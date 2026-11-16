@@ -192,12 +192,10 @@ fun SyncScreen(manager: SyncManager, appVersion: String, activeUf: String? = nul
                             }
                             // a do aparelho é de outra versão: atualizar (ou ela sai na próxima atualização dos dados)
                             sat.outdated -> ItemRow(Icons.Filled.SatelliteAlt, stringResource(R.string.sync_sat_title),
-                                stringResource(R.string.sync_sat_outdated, Formats.bytes(sat.pendingBytes))) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = { removing = "sat:${r.uf}" }, enabled = !s.working) { Text(stringResource(R.string.sync_remover), color = ShubColors.Danger) }
-                                    Button(onClick = { manager.requestSatellite(r.uf) }, enabled = !inQueue && !s.busy) {
-                                        Text(stringResource(if (inQueue) R.string.sync_in_queue else R.string.sync_update))
-                                    }
+                                stringResource(R.string.sync_sat_outdated, Formats.bytes(sat.pendingBytes)), actionsBelow = true) {
+                                TextButton(onClick = { removing = "sat:${r.uf}" }, enabled = !s.working) { Text(stringResource(R.string.sync_remover), color = ShubColors.Danger) }
+                                Button(onClick = { manager.requestSatellite(r.uf) }, enabled = !inQueue && !s.busy) {
+                                    Text(stringResource(if (inQueue) R.string.sync_in_queue else R.string.sync_update))
                                 }
                             }
                             else -> ItemRow(Icons.Filled.SatelliteAlt, stringResource(R.string.sync_sat_optional),
@@ -609,13 +607,20 @@ private fun Header(text: String) {
 
 @Composable
 private fun ItemRow(
-    icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier, action: @Composable () -> Unit,
+    icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier,
+    // com duas ações, elas vão para baixo do texto: ao lado, espremem título e descrição numa coluna estreita
+    actionsBelow: Boolean = false, action: @Composable () -> Unit,
 ) {
     ListItem(
         headlineContent = { Text(title, style = MaterialTheme.typography.titleSmall) },
-        supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
+        supportingContent = {
+            if (actionsBelow) Column {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { action() }
+            } else Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        },
         leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        trailingContent = action,
+        trailingContent = if (actionsBelow) null else action,
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = modifier.fillMaxWidth(),
     )
