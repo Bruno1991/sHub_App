@@ -10,52 +10,9 @@ data class RegionRow(
     val name: String,
     val remoteVersion: String,
     val installedVersion: String?,
-    /** Bytes a baixar para ficar em dia (0 = atualizado). Não conta a camada satélite não pedida. */
+    /** Bytes a baixar para ficar em dia (0 = atualizado). */
     val pendingBytes: Long,
     val active: Boolean,
-    /** Municípios oferecidos para a região (e os baixados que saíram do servidor), em ordem de nome. */
-    val areas: List<AreaRow> = emptyList(),
-    /** Camada satélite da UF (opcional desde o 2.7.0); null = o pacote não tem satélite. */
-    val satellite: SatelliteRow? = null,
-)
-
-/** Um município (área) da região: o que o servidor oferece e o que está baixado no aparelho. */
-data class AreaRow(
-    val uf: String,
-    val id: String,
-    val code: String?,
-    val name: String,
-    /** Versão no servidor; null = baixado, mas não está mais no servidor. */
-    val remoteVersion: String?,
-    /** Versão baixada; null = não baixado. */
-    val installedVersion: String?,
-    /** Tamanho total no servidor (ou o baixado, se saiu do servidor). */
-    val size: Long,
-    /** Bytes a baixar para ficar em dia (para não baixado = tudo). */
-    val pendingBytes: Long,
-)
-
-/** Camada satélite opcional da UF (2.7.0): só baixa e atualiza se o usuário pediu ([wanted]). */
-data class SatelliteRow(
-    val size: Long,
-    val wanted: Boolean,
-    /** Há uma camada satélite usável no aparelho (de qualquer versão). */
-    val installed: Boolean,
-    /** Bytes a baixar para ter a versão do servidor (0 = já está). */
-    val pendingBytes: Long,
-    /** A do aparelho é de outra versão que a do servidor (atualizar, ou ela sai na próxima atualização dos dados). */
-    val outdated: Boolean = false,
-)
-
-/** Mapa padrão mundial (raiz do Drive, 2.7.0): a camada Padrão do sGis em qualquer região. */
-data class MapRow(
-    val name: String,
-    /** Versão no servidor; null = não está (ou não está mais) publicado. */
-    val remoteVersion: String?,
-    val installedVersion: String?,
-    val size: Long,
-    /** Bytes a baixar para ficar em dia (não instalado = tudo). */
-    val pendingBytes: Long,
 )
 
 data class SyncState(
@@ -70,8 +27,6 @@ data class SyncState(
     /** Bytes que faltam quando o Wi-Fi caiu num download grande: o app pergunta se continua pelos dados móveis. */
     val mobileAsk: Long? = null,
     val regions: List<RegionRow> = emptyList(),
-    /** Mapa padrão mundial; null = servidor sem mapa e nada instalado. */
-    val map: MapRow? = null,
     val appUpdate: AppUpdate? = null,
     val apkReady: File? = null,
     val lastCheck: Long? = null,
@@ -80,8 +35,6 @@ data class SyncState(
     /** Espaço ocupado pelos dados do sHub e livre no aparelho (bytes); null = ainda não medido. */
     val storageUsed: Long? = null,
     val storageFree: Long? = null,
-    /** Municípios baixados no aparelho, de todas as regiões; null = ainda não contado. */
-    val installedAreas: Int? = null,
 ) {
     val online: Boolean get() = net.online
 

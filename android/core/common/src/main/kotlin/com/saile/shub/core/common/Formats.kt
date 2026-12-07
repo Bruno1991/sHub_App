@@ -10,7 +10,6 @@ import java.util.Locale
 object Formats {
     val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
     private val dateTime = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", PT_BR)
-    private val dateTimeSeconds = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", PT_BR)
 
     fun bytes(value: Long): String {
         if (value <= 0) return "0 MB"
@@ -27,19 +26,10 @@ object Formats {
     fun dateTime(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         dateTime.format(Instant.ofEpochMilli(epochMs).atZone(zone))
 
-    fun dateTimeSeconds(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        dateTimeSeconds.format(Instant.ofEpochMilli(epochMs).atZone(zone))
-
     /** Distância legível: "850 m", "12,4 km". */
     fun distance(meters: Double): String = when {
         meters < 1000 -> String.format(PT_BR, "%.0f m", meters)
         meters < 100_000 -> String.format(PT_BR, "%.1f km", meters / 1000)
         else -> String.format(PT_BR, "%.0f km", meters / 1000)
-    }
-
-    /** Área legível: "320 m²", "2,35 ha". */
-    fun area(squareMeters: Double): String = when {
-        squareMeters < 10_000 -> String.format(PT_BR, "%.0f m²", squareMeters)
-        else -> String.format(PT_BR, "%.2f ha", squareMeters / 10_000)
     }
 }

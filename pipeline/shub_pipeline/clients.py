@@ -8,6 +8,7 @@ Tabelas:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from .common import finish_db, new_db, normalize
@@ -16,7 +17,7 @@ from .common import finish_db, new_db, normalize
 def _num(v) -> float | None:
     try:
         f = float(v)
-        return f if f == f and f != 0.0 else None
+        return f if math.isfinite(f) and f != 0.0 else None
     except (TypeError, ValueError):
         return None
 
@@ -60,37 +61,49 @@ def _merge_duplicates(items: list[dict]) -> tuple[list[dict], int]:
 
 def build(src: Path, out: Path, log=print) -> dict:
     data = json.loads(src.read_text(encoding="utf-8"))
-    recs = data if isinstance(data, list) else next(v for v in data.values() if isinstance(v, list))
+    if isinstance(data, list):
+        recs = data
+    elif isinstance(data, dict):
+        recs = next((v for v in data.values() if isinstance(v, list)), None)
+        if recs is None:
+            raise ValueError(f"{src.name}: objeto JSON sem lista de registros")
+    else:
+        raise ValueError(f"{src.name}: JSON inválido (esperada lista ou objeto com lista de registros)")
+    if not all(isinstance(r, dict) for r in recs):
+        raise ValueError(f"{src.name}: todos os registros devem ser objetos JSON")
     db = new_db(out)
-    db.executescript("""
-        CREATE TABLE uc(id INTEGER PRIMARY KEY, cdc TEXT, cliente TEXT, medidor TEXT, livro TEXT, rota TEXT,
-                        conta TEXT, seq INTEGER, lat REAL, lon REAL, precisao REAL);
-        CREATE VIRTUAL TABLE uc_fts USING fts4(content="", cdc, medidor, cliente);
-    """)
-    groups: dict[tuple[str, str], list[dict]] = {}
-    for r in recs:
-        key = (str(r.get("LIVRO") or "").strip(), str(r.get("ROTA") or "").strip())
-        groups.setdefault(key, []).append(r)
+    try:
+        db.executescript("""
+            CREATE TABLE uc(id INTEGER PRIMARY KEY, cdc TEXT, cliente TEXT, medidor TEXT, livro TEXT, rota TEXT,
+                            conta TEXT, seq INTEGER, lat REAL, lon REAL, precisao REAL);
+            CREATE VIRTUAL TABLE uc_fts USING fts4(content="", cdc, medidor, cliente);
+        """)
+        groups: dict[tuple[str, str], list[dict]] = {}
+        for r in recs:
+            key = (str(r.get("LIVRO") or "").strip(), str(r.get("ROTA") or "").strip())
+            groups.setdefault(key, []).append(r)
 
-    uid = 0
-    rows, fts = [], []
-    merged_total = 0
-    for (livro, rota), items in sorted(groups.items(), key=lambda kv: (_conta_key(kv[0][0]), _conta_key(kv[0][1]))):
-        items, merged = _merge_duplicates(items)
-        merged_total += merged
-        items.sort(key=lambda r: _conta_key(r.get("CONTA")))
-        for seq, r in enumerate(items, start=1):
-            uid += 1
-            lat, lon = _coord(r)
-            cdc, cli, med = (str(r.get(k) or "").strip() for k in ("CDC", "CLIENTE", "MEDIDOR"))
-            rows.append((uid, cdc, cli, med, livro, rota, str(r.get("CONTA") or "").strip(), seq, lat, lon, _precision(r)))
-            fts.append((uid, normalize(cdc), normalize(med), normalize(cli)))
-    db.executemany("INSERT INTO uc VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-    db.executemany("INSERT INTO uc_fts(docid, cdc, medidor, cliente) VALUES (?,?,?,?)", fts)
-    db.execute("CREATE INDEX uc_cdc ON uc(cdc)")
-    db.execute("CREATE INDEX uc_medidor ON uc(medidor)")
-    db.execute("CREATE INDEX uc_lonlat ON uc(lon, lat)")
-    stats = {"ucs": len(rows), "without_coords": sum(1 for r in rows if r[8] is None), "merged_duplicates": merged_total}
-    finish_db(db)
-    log(f"  clientes: {stats}")
-    return stats
+        uid = 0
+        rows, fts = [], []
+        merged_total = 0
+        for (livro, rota), items in sorted(groups.items(), key=lambda kv: (_conta_key(kv[0][0]), _conta_key(kv[0][1]))):
+            items, merged = _merge_duplicates(items)
+            merged_total += merged
+            items.sort(key=lambda r: _conta_key(r.get("CONTA")))
+            for seq, r in enumerate(items, start=1):
+                uid += 1
+                lat, lon = _coord(r)
+                cdc, cli, med = (str(r.get(k) or "").strip() for k in ("CDC", "CLIENTE", "MEDIDOR"))
+                rows.append((uid, cdc, cli, med, livro, rota, str(r.get("CONTA") or "").strip(), seq, lat, lon, _precision(r)))
+                fts.append((uid, normalize(cdc), normalize(med), normalize(cli)))
+        db.executemany("INSERT INTO uc VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        db.executemany("INSERT INTO uc_fts(docid, cdc, medidor, cliente) VALUES (?,?,?,?)", fts)
+        db.execute("CREATE INDEX uc_cdc ON uc(cdc)")
+        db.execute("CREATE INDEX uc_medidor ON uc(medidor)")
+        db.execute("CREATE INDEX uc_lonlat ON uc(lon, lat)")
+        stats = {"ucs": len(rows), "without_coords": sum(1 for r in rows if r[8] is None), "merged_duplicates": merged_total}
+        finish_db(db)
+        log(f"  clientes: {stats}")
+        return stats
+    finally:
+        db.close()

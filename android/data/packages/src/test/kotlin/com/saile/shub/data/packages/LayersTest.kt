@@ -10,117 +10,92 @@ import org.junit.Test
 import java.io.File
 import java.util.Base64
 
-/** 2.7.0: mapa padrão mundial na raiz (mapa_manifest.json) e camada satélite opcional por UF. */
+/**
+ * 2.9.0: só o pacote da UF (mapa base vetorial + camada de endereços, como um projeto do QField). Satélite,
+ * municípios e mapa da raiz saíram: o que vier deles no manifesto ou no catálogo é ignorado e o que sobrou no disco
+ * é apagado.
+ */
 class LayersTest {
 
-    private fun mapManifest(version: String, content: String = "mapa-v$version", mutate: (JSONObject) -> Unit = {}): ByteArray =
-        JSONObject()
-            .put("schema", 1).put("map", "mundi").put("name", "Mapa padrão (mundo)").put("version", version)
-            .put("bounds", JSONArray("[-180,-85.05,180,85.05]")).put("center", JSONArray("[-63,-10.8,3]"))
-            .put("attribution", JSONArray(listOf("© OpenStreetMap (ODbL) · Protomaps")))
-            .put("files", JSONArray(listOf(JSONObject().put("kind", "world_basemap").put("name", "mapa_mundi_osm.pmtiles")
-                .put("size", content.length).put("sha256", sha(content)))))
-            .also(mutate).toString().toByteArray()
-
-    private fun baseWithSatellite(version: String, sat: String = "sat-v$version") = testManifest(version, files = mapOf(
+    /** Manifesto como o do 2.8.0: padrão do Google raster (`basemap_uf`) e satélite opcional (`satellite_uf`). */
+    private fun manifest28(version: String) = testManifest(version, files = mapOf(
         ("network" to "rede_ro.sqlite") to "rede-v$version",
-        ("satellite" to "satelite_ro.pmtiles") to sat,
+        ("addresses" to "enderecos_ro.sqlite") to "end-v$version",
+        ("basemap_uf" to "padrao_ro.pmtiles") to "google-v$version",
+        ("satellite_uf" to "satelite_ro.pmtiles") to "sat-v$version",
     ))
 
-    // ---------- manifesto do mapa ----------
+    private fun signed(raw: ByteArray) =
+        JSONObject().put("manifest", Base64.getEncoder().encodeToString(raw)).put("signature", TestKeys.sign(raw))
 
     @Test
-    fun `map manifest has no region and is rejected with region or area`() {
-        val m = RegionManifest.parse(mapManifest("2026.11.15.1500"))
-        assertEquals("mundi", m.map)
-        assertEquals("", m.region)
-        assertEquals(PackageKind.WORLD_BASEMAP, m.files.single().kind)
-        assertTrue(runCatching { RegionManifest.parse(mapManifest("1") { it.put("region", "RO") }) }.isFailure)
-        assertTrue(runCatching { RegionManifest.parse(mapManifest("1") { it.put("area", "cacoal") }) }.isFailure)
-        assertTrue(runCatching { RegionManifest.parse(mapManifest("1") { it.put("map", "../x") }) }.isFailure)
+    fun `old package keeps only what this app knows and the new vector basemap is pending`() {
+        val (store, root) = newStore()
+        // aparelho que veio do 2.8.0: os quatro arquivos no disco, manifesto antigo instalado
+        val dir = File(root, "ro").apply { mkdirs() }
+        listOf("rede_ro.sqlite" to "rede-v1", "enderecos_ro.sqlite" to "end-v1", "padrao_ro.pmtiles" to "google-v1", "satelite_ro.pmtiles" to "sat-v1")
+            .forEach { (n, c) -> File(dir, n).writeText(c) }
+        store.commitManifest("ro", manifest28("1"), "sig")
+        val old = store.installed("ro")!!
+        assertEquals(listOf(PackageKind.NETWORK, PackageKind.ADDRESSES), old.files.map { it.kind })
+
+        // pacote novo: mesmo nome, agora o mapa base vetorial (tipo "basemap"): vira pendência, o resto já está
+        val v2 = RegionManifest.parse(testManifest("2", files = mapOf(
+            ("network" to "rede_ro.sqlite") to "rede-v1",
+            ("addresses" to "enderecos_ro.sqlite") to "end-v1",
+            ("basemap" to "padrao_ro.pmtiles") to "osm-v2",
+        )))
+        assertEquals(listOf("padrao_ro.pmtiles"), store.pending(v2).map { it.name })
     }
 
     @Test
-    fun `catalog map is verified and region manifests can not pose as the map`() {
+    fun `legacy cleanup removes satellite, municipalities and root map and keeps the uf package`() {
+        val (store, root) = newStore()
+        val dir = File(root, "ro").apply { mkdirs() }
+        listOf("rede_ro.sqlite" to "rede-v1", "enderecos_ro.sqlite" to "end-v1", "padrao_ro.pmtiles" to "google-v1", "satelite_ro.pmtiles" to "sat-v1")
+            .forEach { (n, c) -> File(dir, n).writeText(c) }
+        store.commitManifest("ro", manifest28("1"), "sig")
+        File(root, "_mapas/mundi").apply { mkdirs() }.resolve("mapa_mundi.pmtiles").writeText("mundo")
+        File(root, "_satelite").apply { mkdirs() }.resolve("ro").writeText("")
+        File(dir, "areas/cacoal").apply { mkdirs() }.resolve("satelite-cbers4a_ro_cacoal.pmtiles").writeText("cbers")
+        File(dir, ".partial").apply { mkdirs() }.resolve("rede_ro.sqlite.aaaaaaaaaaaa").writeText("p")
+
+        val freed = store.cleanupLegacy()
+        assertFalse(File(root, "_mapas").exists())
+        assertFalse(File(root, "_satelite").exists())
+        assertFalse(File(dir, "areas").exists())
+        assertFalse("satélite (tipo retirado) sai do disco", File(dir, "satelite_ro.pmtiles").exists())
+        assertFalse("mapa do Google raster (basemap_uf) também", File(dir, "padrao_ro.pmtiles").exists())
+        assertTrue(File(dir, "rede_ro.sqlite").exists())
+        assertTrue(File(dir, "enderecos_ro.sqlite").exists())
+        assertTrue("parciais ficam para a limpeza da verificação", File(dir, ".partial/rede_ro.sqlite.aaaaaaaaaaaa").exists())
+        assertEquals("1", store.installed("ro")!!.version)
+        assertEquals(listOf("ro"), store.installedRegions())
+        assertEquals(("mundo" + "sat-v1" + "google-v1" + "cbers").length.toLong(), freed)
+        assertEquals("idempotente", 0L, store.cleanupLegacy())
+    }
+
+    @Test
+    fun `catalog ignores municipalities and root map of old workers`() {
         val (store, _) = newStore()
         val sync = PackageSync(FakeTransport(), store, TestKeys.verifier, java.nio.file.Files.createTempDirectory("c").toFile())
-        val raw = mapManifest("2026.11.15.1500")
-        val ok = JSONObject().put("manifest", Base64.getEncoder().encodeToString(raw)).put("signature", TestKeys.sign(raw))
-            .put("links", JSONObject().put("mapa_mundi_osm.pmtiles", "/download/abc"))
-        val update = sync.parseMap(ok)
-        assertEquals(listOf("mapa_mundi_osm.pmtiles"), update.pending.map { it.name })
-        val bad = JSONObject(ok.toString()).put("signature", TestKeys.sign("outro".toByteArray()))
-        assertTrue(runCatching { sync.parseMap(bad) }.exceptionOrNull() is ManifestRejectedException)
-        val region = testManifest("1")
-        val posing = JSONObject().put("manifest", Base64.getEncoder().encodeToString(region)).put("signature", TestKeys.sign(region))
-            .put("links", JSONObject())
-        assertTrue(runCatching { sync.parseMap(posing) }.isFailure)
-        // catálogo com o mapa quebrado: o resto continua
-        val catalog = sync.parseCatalog(JSONObject().put("regions", JSONArray()).put("map", bad))
-        assertNull(catalog.map)
+        val raw = testManifest("2026.11.16.1200", files = mapOf(("network" to "rede_ro.sqlite") to "rede", ("basemap" to "padrao_ro.pmtiles") to "osm"))
+        val region = signed(raw).put("uf", "RO").put("name", "Rondônia").put("version", "2026.11.16.1200").put("size", 7)
+            .put("links", JSONObject().put("rede_ro.sqlite", "/download/a").put("padrao_ro.pmtiles", "/download/b"))
+            .put("areas", JSONArray().put(JSONObject().put("id", "cacoal")))
+        val catalog = sync.parseCatalog(JSONObject().put("regions", JSONArray().put(region)).put("map", JSONObject().put("x", 1)))
+        val r = catalog.regions.single()
+        assertEquals(listOf("padrao_ro.pmtiles", "rede_ro.sqlite"), r.update.pending.map { it.name }.sorted())
+        assertNull(catalog.app)
     }
 
     @Test
-    fun `installed map lives apart and never counts as a region`() {
-        val (store, root) = newStore()
-        val raw = mapManifest("1")
-        val m = RegionManifest.parse(raw)
-        val part = File(store.partialDirFor(m), "x").apply { writeText("mapa-v1") }
-        store.install(m, "sig", listOf(m.files.single() to part))
-        assertEquals("1", store.installedMap("mundi")!!.version)
-        assertEquals(File(root, "_mapas/mundi/mapa_mundi_osm.pmtiles"), store.file(store.installedMap("mundi")!!, PackageKind.WORLD_BASEMAP))
-        assertEquals(emptyList<String>(), store.installedRegions())
-        assertNull("mapa não vira região ativa", store.activeRegion)
-        assertEquals(emptyList<PackageFile>(), store.pending(m))
-    }
-
-    // ---------- camada satélite opcional ----------
-
-    @Test
-    fun `satellite stays out of the download until the user asks for it`() {
+    fun `municipality or root map manifest can not pose as a region`() {
         val (store, _) = newStore()
-        val m = RegionManifest.parse(baseWithSatellite("1"))
-        assertEquals(listOf("rede_ro.sqlite"), store.pending(m).map { it.name })
-        store.setWantsSatellite("RO", true)
-        assertTrue(store.wantsSatellite("ro"))
-        assertEquals(listOf("rede_ro.sqlite", "satelite_ro.pmtiles"), store.pending(m).map { it.name })
-        // municípios e mapas não são afetados pela escolha
-        val area = RegionManifest.parse(testManifest("1", area = "cacoal", files = mapOf(("satellite_detail" to "s.pmtiles") to "x")))
-        store.setWantsSatellite("RO", false)
-        assertEquals(listOf("s.pmtiles"), store.pending(area).map { it.name })
-    }
-
-    @Test
-    fun `old satellite that no longer matches the package is removed, the same one stays`() {
-        val (store, root) = newStore()
-        val dir = File(root, "ro")
-        store.setWantsSatellite("RO", true)
-        val v1 = RegionManifest.parse(baseWithSatellite("1"))
-        store.install(v1, "s1", v1.files.map { f -> f to File(store.partialDirFor(v1), f.name).apply { writeText(if (f.kind == PackageKind.SATELLITE) "sat-v1" else "rede-v1") } })
-        assertTrue(File(dir, "satelite_ro.pmtiles").exists())
-        // o usuário desliga o satélite; a versão 2 mantém o mesmo satélite: fica no aparelho, sem rebaixar
-        store.setWantsSatellite("RO", false)
-        val v2 = RegionManifest.parse(baseWithSatellite("2", sat = "sat-v1"))
-        store.install(v2, "s2", store.pending(v2, store.installed("ro")).map { f -> f to File(store.partialDirFor(v2), f.name).apply { writeText("rede-v2") } })
-        assertTrue(File(dir, "satelite_ro.pmtiles").exists())
-        // versão 3 troca o satélite e ele não foi pedido: o arquivo velho não vale mais e é apagado
-        val v3 = RegionManifest.parse(baseWithSatellite("3", sat = "sat-v3-novo"))
-        store.install(v3, "s3", store.pending(v3, store.installed("ro")).map { f -> f to File(store.partialDirFor(v3), f.name).apply { writeText("rede-v3") } })
-        assertFalse(File(dir, "satelite_ro.pmtiles").exists())
-        assertEquals("rede-v3", File(dir, "rede_ro.sqlite").readText())
-    }
-
-    @Test
-    fun `removing the satellite layer keeps the rest of the package`() {
-        val (store, root) = newStore()
-        store.setWantsSatellite("RO", true)
-        val v1 = RegionManifest.parse(baseWithSatellite("1"))
-        store.install(v1, "s1", v1.files.map { f -> f to File(store.partialDirFor(v1), f.name).apply { writeText(if (f.kind == PackageKind.SATELLITE) "sat-v1" else "rede-v1") } })
-        store.deleteSatellite("RO")
-        assertFalse(store.wantsSatellite("RO"))
-        assertFalse(File(root, "ro/satelite_ro.pmtiles").exists())
-        assertTrue(File(root, "ro/rede_ro.sqlite").exists())
-        assertEquals("sem pedido, satélite ausente não é pendência", emptyList<PackageFile>(), store.pending(store.installed("ro")!!))
+        val sync = PackageSync(FakeTransport(), store, TestKeys.verifier, java.nio.file.Files.createTempDirectory("c").toFile())
+        val area = testManifest("1") { it.put("area", "cacoal") }
+        val posing = signed(area).put("links", JSONObject())
+        assertTrue(runCatching { sync.parseRegion("RO", posing) }.isFailure)
     }
 
     // ---------- cabeçalho do PMTiles ----------
@@ -140,24 +115,22 @@ class LayersTest {
     }
 
     @Test
-    fun `satellite_uf is the optional satellite layer for this app and unknown to old apps`() {
-        assertEquals(PackageKind.SATELLITE, PackageKind.of("satellite_uf"))
-        assertEquals(PackageKind.SATELLITE, PackageKind.of("satellite"))
-        val m = RegionManifest.parse(testManifest("1", files = mapOf(
-            ("network" to "rede_ro.sqlite") to "rede", ("satellite_uf" to "satelite_ro.pmtiles") to "google")))
-        assertEquals(PackageKind.SATELLITE, m.file(PackageKind.SATELLITE)!!.kind)
-        val (store, _) = newStore()
-        assertEquals("fica fora do que baixar sem o pedido", listOf("rede_ro.sqlite"), store.pending(m).map { it.name })
-    }
-
-    @Test
-    fun `basemap_uf is the google standard map for this app and unknown to old apps`() {
-        assertEquals(PackageKind.BASEMAP, PackageKind.of("basemap_uf"))
-        assertEquals(PackageKind.BASEMAP, PackageKind.of("basemap"))
-        val m = RegionManifest.parse(testManifest("1", files = mapOf(
-            ("network" to "rede_ro.sqlite") to "rede", ("basemap_uf" to "padrao_ro.pmtiles") to "mapa")))
-        assertEquals("padrao_ro.pmtiles", m.file(PackageKind.BASEMAP)!!.name)
-        val (store, _) = newStore()
-        assertEquals("o mapa padrão faz parte do pacote", listOf("padrao_ro.pmtiles", "rede_ro.sqlite"), store.pending(m).map { it.name }.sorted())
+    fun `raster file declared as basemap is not used as the vector map`() {
+        val (store, root) = newStore()
+        fun header(type: Int) = ByteArray(127).also { "PMTiles".toByteArray().copyInto(it); it[7] = 3; it[99] = type.toByte() }
+        for ((type, expectVector) in listOf(1 to true, 4 to false)) {
+            val bytes = header(type)
+            val raw = JSONObject(String(testManifest("1"), Charsets.UTF_8)).apply {
+                put("files", JSONArray().put(JSONObject().put("kind", "basemap").put("name", "padrao_ro.pmtiles").put("size", bytes.size)
+                    .put("sha256", PackageSync.sha256(File.createTempFile("hdr", ".bin").apply { writeBytes(bytes); deleteOnExit() }))))
+            }.toString().toByteArray()
+            File(root, "ro").mkdirs()
+            File(root, "ro/padrao_ro.pmtiles").writeBytes(bytes)
+            store.commitManifest("ro", raw, TestKeys.sign(raw))
+            store.activeRegion = "ro"
+            val data = OfflineData(store, TestKeys.verifier)
+            data.reload()
+            assertEquals("tipo de tile $type", expectVector, data.active.value!!.basemap != null)
+        }
     }
 }

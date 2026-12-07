@@ -1,4 +1,4 @@
-/** Respostas HTTP padronizadas com CORS e suporte a streaming de PMTiles. */
+/** Respostas HTTP padronizadas com CORS (Range para a retomada dos downloads). */
 export const BASE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -31,8 +31,11 @@ export function b64ToBytes(b64) {
 }
 
 export function bytesToB64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let s = "";
-  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  for (let i = 0; i < u8.length; i += 8192) {
+    s += String.fromCharCode(...u8.subarray(i, i + 8192));
+  }
   return btoa(s);
 }
 

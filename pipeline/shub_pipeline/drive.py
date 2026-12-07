@@ -1,11 +1,14 @@
-"""Acesso à pasta privada do Google Drive (listar, baixar com retomada, enviar resumível).
+"""Acesso à pasta privada do Google Drive (listar, ler manifestos, enviar resumível).
 
 Credencial: `gcloud auth print-access-token` da conta dona da pasta (nunca impressa nem gravada).
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import re
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -19,8 +22,15 @@ GCLOUD = r"C:\google-cloud-sdk\bin\gcloud.cmd"
 API = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 FOLDER_MIME = "application/vnd.google-apps.folder"
-RETRIES = 6         # tentativas seguidas em falha de rede (download e upload)
+DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+RETRIES = 6         # tentativas seguidas em falha de rede no envio
 BACKOFF_S = 3       # espera = BACKOFF_S × tentativa
+
+
+def _check_drive_id(value: str) -> str:
+    if not isinstance(value, str) or not DRIVE_ID_RE.fullmatch(value):
+        raise ValueError(f"ID do Drive inválido: {value!r}")
+    return value
 
 
 @dataclass
@@ -50,7 +60,7 @@ class Drive:
         try:
             return urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=h), timeout=120)
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
+            if e.code == 401:
                 # Token expirado durante uploads longos: atualiza via gcloud e tenta novamente
                 self._token = self._gcloud_token()
                 h["Authorization"] = f"Bearer {self._token}"
@@ -63,12 +73,24 @@ class Drive:
             return json.loads(r.read())
 
     def list(self, folder_id: str) -> list[DriveFile]:
-        q = urllib.parse.urlencode({
-            "q": f"'{folder_id}' in parents and trashed = false",
-            "fields": "files(id,name,size,md5Checksum,mimeType)", "pageSize": 1000,
-            "supportsAllDrives": "true", "includeItemsFromAllDrives": "true",
-        })
-        files = self._json(f"{API}/files?{q}")["files"]
+        _check_drive_id(folder_id)
+        files: list[dict] = []
+        page_token: str | None = None
+        while True:
+            params = {
+                "q": f"'{folder_id}' in parents and trashed = false",
+                "fields": "nextPageToken,files(id,name,size,md5Checksum,mimeType)",
+                "pageSize": 1000,
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._json(f"{API}/files?{urllib.parse.urlencode(params)}")
+            files.extend(data.get("files", []))
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
         return [DriveFile(f["id"], f["name"], int(f.get("size", 0)), f.get("md5Checksum", ""), f["mimeType"]) for f in files]
 
     def folder(self, name: str, parent: str = ROOT_FOLDER_ID, create: bool = False) -> str | None:
@@ -78,28 +100,6 @@ class Drive:
         if not create:
             return None
         return self._json(f"{API}/files?supportsAllDrives=true", "POST", {"name": name, "mimeType": FOLDER_MIME, "parents": [parent]})["id"]
-
-    def download(self, f: DriveFile, dest: Path, chunk: int = 8 << 20) -> Path:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists() and dest.stat().st_size == f.size and md5(dest) == f.md5:
-            return dest
-        part = dest.with_suffix(dest.suffix + ".part")
-        for attempt in range(1, RETRIES + 1):
-            have = part.stat().st_size if part.exists() else 0
-            try:
-                with self._req(f"{API}/files/{f.id}?alt=media&supportsAllDrives=true",
-                               headers={"Range": f"bytes={have}-"} if have else None) as r, open(part, "ab" if have else "wb") as out:
-                    while b := r.read(chunk):
-                        out.write(b)
-                break
-            except (urllib.error.URLError, TimeoutError) as e:
-                print(f"  retry {attempt}: {e}", flush=True)
-                time.sleep(BACKOFF_S * attempt)
-        if f.md5 and md5(part) != f.md5:
-            part.unlink()
-            raise RuntimeError(f"MD5 divergente em {f.name}")
-        part.replace(dest)
-        return dest
 
     def read_bytes(self, file_id: str) -> bytes:
         """Conteúdo de um arquivo pequeno (manifestos)."""
@@ -171,10 +171,10 @@ class Drive:
                         raise
                     else:
                         err = e
-                except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ssl.SSLError) as e:
                     err = e
                 failures += 1  # falha de rede, 5xx ou sem avanço: espera e pergunta ao Drive quanto chegou
-                if failures > RETRIES:
+                if failures >= RETRIES:
                     raise RuntimeError(f"upload de {name} falhou {failures} vezes seguidas") from err
                 time.sleep(BACKOFF_S * failures)
                 probe = True

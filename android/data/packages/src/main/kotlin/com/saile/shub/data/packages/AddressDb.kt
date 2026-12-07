@@ -10,15 +10,46 @@ import kotlin.math.sqrt
 /** Endereço offline de uma coordenada. Campos nulos = não há dado confiável para aquele ponto. */
 data class OfflineAddress(val street: String?, val district: String?, val urban: Boolean?)
 
+/** Logradouro achado na busca: nome, bairro e município (quando houver) e o ponto onde o mapa centraliza. */
+data class Street(val name: String, val district: String?, val municipality: String?, val lat: Double, val lon: Double) {
+    /** "Bairro · Município" (só o que houver). */
+    val place: String get() = listOfNotNull(district?.trim()?.ifBlank { null }, municipality?.trim()?.ifBlank { null }).joinToString(" · ")
+}
+
 /**
- * Endereço offline (enderecos_<uf>.sqlite, gerado pelo pipeline — contrato em pipeline/shub_pipeline/addresses.py):
- * - `area` (+ `area_rtree`): setores censitários do IBGE com situação urbana/rural e nome do bairro;
- * - `via` (+ `via_rtree`): trechos de rua com nome (linhas no formato do [Codec]);
- * - `ponto` (+ `ponto_rtree`): endereços pontuais com o nome do logradouro (ex.: CNEFE do IBGE).
- * A escolha entre eles está em [AddressRules] (função pura, testada).
+ * Camada de endereços da UF (enderecos_<uf>.sqlite, gerado pelo pipeline — contrato em
+ * pipeline/shub_pipeline/addresses.py), usada como uma camada de projeto do QField:
+ * - `area` (+ `area_rtree`): setores censitários do IBGE com situação urbana/rural, bairro e município;
+ * - `via` (+ `via_rtree`): trechos de rua com nome do OpenStreetMap (linhas no formato do [Codec]);
+ * - `ponto` (+ `ponto_rtree`): endereços pontuais com o nome do logradouro (CNEFE do IBGE);
+ * - `logradouro` (+ `logradouro_fts`, 2.9.0): um ponto por logradouro com bairro e município, para a busca do sGis
+ *   (como o localizador do QField, que procura nas camadas). Banco antigo sem a tabela: busca vazia.
+ * O endereço de um ponto ([lookup], como `overlay_nearest`/`overlay_within` nos formulários do QField) é escolhido
+ * por [AddressRules] (função pura, testada).
  */
 class AddressDb(file: File) : Closeable {
     private val db = ReadOnlyDb(file)
+
+    /** O banco tem a tabela de busca de logradouros (pacotes do 2.9.0 em diante). Lido uma vez. */
+    private val hasStreets: Boolean by lazy {
+        runCatching { db.query(HAS_STREETS_SQL) { it.text(0) }.isNotEmpty() }.getOrDefault(false)
+    }
+
+    /**
+     * Logradouros cujo nome, bairro ou município começam pelos termos digitados (mesma normalização e termos com `*`
+     * da busca de rede e clientes — contrato Python ↔ Kotlin). Ordem e limite em [StreetSearch.rank]. Banco sem a
+     * tabela (pacote antigo) ou consulta inválida: lista vazia, sem erro.
+     */
+    fun searchStreets(text: String, limit: Int = 25): List<Street> {
+        val q = Codec.ftsQuery(text) ?: return emptyList()
+        if (!hasStreets) return emptyList()
+        val rows = runCatching {
+            db.query(STREETS_SQL, q, limit * StreetSearch.FETCH_FACTOR) { r ->
+                Street(r.text(0), r.textOrNull(1), r.textOrNull(2), r.double(3), r.double(4))
+            }
+        }.getOrDefault(emptyList())
+        return StreetSearch.rank(rows, text, limit)
+    }
 
     fun lookup(lat: Double, lon: Double): OfflineAddress {
         val area = area(lat, lon)
@@ -39,8 +70,8 @@ class AddressDb(file: File) : Closeable {
     }
 
     /**
-     * Município do ponto pelo setor censitário que o contém (colunas `municipio`/`cd_mun`, banco da raiz do 2.8.0);
-     * null fora dos setores ou em banco antigo, sem as colunas (aí vale o MunicipalityDb do pacote antigo).
+     * Município do ponto pelo setor censitário que o contém (colunas `municipio`/`cd_mun`, 2.8.0); null fora dos
+     * setores ou em banco antigo, sem as colunas (aí vale o MunicipalityDb do pacote antigo).
      */
     fun municipality(lat: Double, lon: Double): Municipality? = runCatching {
         db.firstOf(
@@ -82,6 +113,58 @@ class AddressDb(file: File) : Closeable {
     }
 
     override fun close() = db.close()
+
+    internal companion object {
+        /** A tabela de busca existe? (banco antigo não tem). */
+        const val HAS_STREETS_SQL = "SELECT name FROM sqlite_master WHERE name = 'logradouro_fts'"
+
+        /** Busca FTS4 (`logradouro_fts.docid` = `logradouro.id`); parâmetros: termos com `*` e a janela de linhas. */
+        const val STREETS_SQL = "SELECT l.nome, l.bairro, l.municipio, l.lat, l.lon FROM logradouro_fts " +
+            "JOIN logradouro l ON l.id = logradouro_fts.docid WHERE logradouro_fts MATCH ? LIMIT ?"
+    }
+}
+
+/** Ordem e limite da busca de logradouros (função pura, testada na JVM). */
+object StreetSearch {
+    /** Linhas lidas do índice por resultado pedido: a ordem final é feita aqui, não pelo FTS. */
+    const val FETCH_FACTOR = 20
+
+    private data class RankedStreet(
+        val street: Street,
+        val score: Int,
+        val normName: String,
+        val normDistrict: String,
+        val normCity: String,
+    )
+
+    /**
+     * Nome igual ao digitado primeiro; depois nome que começa pelo digitado; depois nome com todos os termos; por
+     * último o que bateu só pelo bairro/município. Empate: nome mais curto, depois ordem alfabética (bairro e município
+     * desempatam). Repetidos (mesmo nome, bairro e município) saem; no máximo [limit].
+     */
+    fun rank(rows: List<Street>, text: String, limit: Int): List<Street> {
+        val q = Codec.normalize(text)
+        val terms = q.split(' ').filter { it.isNotEmpty() }
+        return rows.asSequence()
+            .filter { it.name.isNotBlank() }
+            .map { s ->
+                val normName = Codec.normalize(s.name)
+                val words = normName.split(' ')
+                val score = when {
+                    normName == q -> 0
+                    normName.startsWith(q) -> 1
+                    terms.all { t -> words.any { it.startsWith(t) } } -> 2
+                    else -> 3
+                }
+                RankedStreet(s, score, normName, Codec.normalize(s.district), Codec.normalize(s.municipality))
+            }
+            .distinctBy { Triple(it.normName, it.normDistrict, it.normCity) }
+            .sortedWith(compareBy<RankedStreet>({ it.score }, { it.street.name.length }, { it.normName },
+                { it.normDistrict }, { it.normCity }))
+            .take(limit.coerceAtLeast(0))
+            .map { it.street }
+            .toList()
+    }
 }
 
 /** Regra do endereço offline e a geometria local (metros), sem Android: testável na JVM. */
@@ -90,7 +173,7 @@ object AddressRules {
     const val ON_STREET_M = 12.0
     /** Endereço pontual (porta/lote, CNEFE do IBGE, erro de ~6 m) até esta distância: resolve o meio da quadra. */
     const val PONTO_MAX_M = 40.0
-    /** Sem endereço pontual perto: a rua com nome (OpenStreetMap) até esta distância. */
+    /** Sem endereço pontual perto: a rua com nome do OpenStreetMap (tabela `via`) até esta distância. */
     const val VIA_MAX_M = 30.0
     private const val M_PER_DEG = 111_320.0
 

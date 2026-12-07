@@ -72,7 +72,7 @@ fun ShubNavHost(container: AppContainer) {
     val syncSettings by container.sync.settings.collectAsStateWithLifecycle()
     val version = BuildConfig.VERSION_NAME
     // uma regra só para "há atualização" (ponto na engrenagem, aviso da Home e Configurações): o modelo da tela
-    val updates = remember(sync.regions, sync.map, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
+    val updates = remember(sync.regions, sync.appUpdate, sync.apkReady, sync.lastCheck, region?.uf) {
         UpdatesModel.from(sync, region?.uf, version)
     }
 
@@ -86,10 +86,9 @@ fun ShubNavHost(container: AppContainer) {
                         message = sync.message, isError = sync.isError,
                         updatesAvailable = updates.hasUpdates,
                         newAppVersion = sync.appUpdate?.manifest?.versionName,
-                        // só versão realmente mais nova (de qualquer base ou município baixado); arquivo faltando não entra
+                        // só versão realmente mais nova (de qualquer região baixada); arquivo faltando não entra
                         newDataVersion = sync.regions.filter { it.installedVersion != null }
                             .mapNotNull(UpdateSummary::newDataLabel).joinToString(", ").ifEmpty { null },
-                        installedAreas = sync.installedAreas,
                     ),
                     appVersion = version,
                     onOpen = {
@@ -138,15 +137,15 @@ fun ShubNavHost(container: AppContainer) {
                         onBack = { nav.pop() },
                     )
                 }
-                // município do carimbo pelo pacote offline da região ativa (lido na hora: segue as atualizações); rua e
-                // bairro pelo banco de endereços do município baixado (2.4.0) ou, em pacote antigo, o da região
+                // endereço do carimbo pela camada de endereços da região ativa (lida na hora: segue as atualizações):
+                // município pelo setor censitário, rua e bairro pelo AddressRules (rua do OSM, ponto do CNEFE, setor)
                 Screen.Camera -> CameraScreen(
                     onBack = { nav.pop() },
                     place = { p ->
-                        region?.let { r ->
+                        container.offline.active.value?.let { r ->
                             val city = r.municipalityAt(p.lat, p.lon) ?: return@let null   // fora da região: nada
                             // falha no banco de endereços não pode apagar a cidade já encontrada
-                            val a = runCatching { r.addressesFor(city.code, p.lat, p.lon)?.lookup(p.lat, p.lon) }.getOrNull()
+                            val a = runCatching { r.addresses?.lookup(p.lat, p.lon) }.getOrNull()
                             OfflinePlace(city.name, r.ufOf(city), a?.street, a?.district, a?.urban)
                         }
                     },

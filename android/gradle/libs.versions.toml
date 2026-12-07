@@ -12,6 +12,7 @@ maplibre = "12.3.1"
 junit = "4.13.2"
 orgJson = "20240303"
 sqliteBundled = "2.5.2"
+sqliteJdbc = "3.41.2.2"
 androidsvg = "1.4"
 work = "2.10.0"
 
@@ -39,6 +40,8 @@ maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "mapl
 junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqliteBundled" }
+# só nos testes JVM: confere o SQL da busca de logradouros num SQLite real (FTS4)
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
 # build-logic
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }

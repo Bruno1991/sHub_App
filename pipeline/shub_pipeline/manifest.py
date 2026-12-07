@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,6 +56,8 @@ def load_or_create_key(path: Path = DEFAULT_KEY) -> SigningKey:
     path.parent.mkdir(parents=True, exist_ok=True)
     sk = SigningKey.generate(curve=NIST256p)
     path.write_text(sk.to_pem().decode())
+    if os.name != "nt":
+        os.chmod(path, 0o600)
     return sk
 
 
@@ -112,19 +115,10 @@ def next_version(previous: str | None = None, now: datetime | None = None) -> st
     return previous + "1"
 
 
-def previous_version(path: Path) -> str | None:
-    """Versão do manifesto já gerado em [path]; None se não houver ou não der para ler."""
-    try:
-        return str(json.loads(path.read_bytes())["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
 def build(region: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
     """[files] = [(kind, caminho)].
 
-    kinds: network, clients, addresses, basemap_uf (padrao_<uf>.pmtiles, Google raster, 2.8.0), satellite_uf
-    (satelite_<uf>.pmtiles, camada satélite opcional da UF, 2.7.0) e satellite_detail (legado). O app ignora kinds
+    kinds: network, clients, addresses e basemap (padrao_<uf>.pmtiles, OpenStreetMap vetorial). O app ignora kinds
     que não conhece: é assim que os apps antigos não recebem o que não sabem ler.
     """
     now = datetime.now(timezone.utc)
@@ -142,8 +136,8 @@ def build(region: dict, files: list[tuple[str, Path]], version: str | None = Non
 
 
 def validate(m: dict) -> dict:
-    """Mesmas regras do Manifest.parse do app: nomes únicos e seguros, tamanhos ≥ 0, bounds com 4 números, center com
-    2+, área com slug e código IBGE de 7 dígitos. Falha aqui na publicação em vez de o pacote sumir no aparelho."""
+    """Mesmas regras do Manifest.parse do app: nomes únicos e seguros, tamanhos ≥ 0, bounds com 4 números e center com
+    2+. Falha aqui na publicação em vez de o pacote sumir no aparelho."""
     import re
 
     names = [f["name"] for f in m["files"]]
@@ -160,23 +154,9 @@ def validate(m: dict) -> dict:
             problems.append(f"transporte inválido: {f['name']}")
     if len(m["bounds"]) != 4 or len(m["center"]) < 2:
         problems.append("bounds/center malformados")
-    if "area" in m and (not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", m["area"]) or not re.fullmatch(r"\d{7}", m.get("code", ""))):
-        problems.append(f"área/código inválidos: {m.get('area')}/{m.get('code')}")
     if problems:
         raise ValueError("manifesto inválido: " + "; ".join(problems))
     return m
-
-
-def build_area(area: dict, files: list[tuple[str, Path]], version: str | None = None) -> dict:
-    """Manifesto de um município (shub_pipeline/areas.py), mesma chave e mesmo formato canônico do da região.
-
-    area = {uf, id (slug), code (IBGE), name, bounds, center, attribution}. kinds: satellite_detail e addresses.
-    """
-    m = build({"uf": area["uf"], "name": area["name"], "bounds": area["bounds"], "center": area["center"],
-               "attribution": area.get("attribution", [])}, files, version)
-    m["area"] = area["id"]
-    m["code"] = str(area["code"])
-    return validate(m)
 
 
 VOLATILE = ("version", "createdAt")
@@ -211,7 +191,8 @@ def verify(body: bytes, sig_b64: str, public_der_b64: str) -> bool:
 def read_previous(path: Path) -> dict | None:
     """Manifesto já gerado em [path]; None se não existe ou não dá para ler (gera versão nova em vez de falhar)."""
     try:
-        return json.loads(path.read_bytes())
+        data = json.loads(path.read_bytes())
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 

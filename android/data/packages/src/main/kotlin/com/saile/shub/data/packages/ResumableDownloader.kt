@@ -60,6 +60,7 @@ internal class ResumableDownloader(
     ): String {
         DownloadRules.checkLink(link)
         if (size < 0) throw IOException("Tamanho inválido no manifesto: $size")
+        part.parentFile?.mkdirs()
         val md = MessageDigest.getInstance("SHA-256")
         var hashed = -1L
         var failures = 0
@@ -69,7 +70,7 @@ internal class ResumableDownloader(
             if (have > size) { part.delete(); have = 0L }
             if (hashed != have) { hashPrefix(md, part, have); hashed = have }
             if (have == size) {
-                if (size > 0) RandomAccessFile(part, "rw").use { it.fd.sync() } else part.createNewFile()
+                if (size > 0) RandomAccessFile(part, "rw").use { it.fd.sync() } else { part.parentFile?.mkdirs(); part.createNewFile() }
                 return hex(md)
             }
             var conn: HttpURLConnection? = null

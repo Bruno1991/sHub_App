@@ -7,26 +7,22 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
 /**
- * Tipo de arquivo do manifesto. [aliases] = códigos novos que os apps antigos ignoram de propósito e este lê como o
- * mesmo tipo: `satellite_uf` (2.7.0, satélite opcional da UF: os apps < 2.7.0 não baixam os GB sozinhos) e
- * `basemap_uf` (2.8.0, mapa padrão do Google, raster: os apps < 2.8.0 só leem o vetorial).
+ * Tipo de arquivo do manifesto. Tipo desconhecido é ignorado (o arquivo não é baixado nem conta como pacote): é assim
+ * que os tipos do satélite (`satellite`, `satellite_uf`, `satellite_detail`), o mapa do Google (`basemap_uf`) e o mapa
+ * da raiz (`world_basemap`), retirados no 2.9.0, saem do aparelho sozinhos.
  */
-enum class PackageKind(val code: String, val title: String, vararg val aliases: String) {
+enum class PackageKind(val code: String, val title: String) {
     NETWORK("network", "Rede elétrica"),
     CLIENTS("clients", "Clientes (UCs)"),
     MUNICIPALITIES("municipalities", "Municípios"),
-    BASEMAP("basemap", "Mapa padrão", "basemap_uf"),
-    SATELLITE("satellite", "Satélite", "satellite_uf"),
-    /** Mosaico de alta resolução de parte da região (ex.: CBERS-4A 2 m de um município), por cima do satélite. */
-    SATELLITE_DETAIL("satellite_detail", "Satélite detalhado"),
-    /** Endereço offline (rua, bairro, urbano/rural) para o carimbo do sFoto sem internet. */
-    ADDRESSES("addresses", "Endereços"),
-    /** Mapa padrão mundial (raiz do Drive, mapa_manifest.json): a camada Padrão em qualquer região (2.7.0). */
-    WORLD_BASEMAP("world_basemap", "Mapa padrão");
+    /** Mapa base vetorial da UF + 10 km (OpenStreetMap, esquema Protomaps basemap v4), como o mapa base do QField. */
+    BASEMAP("basemap", "Mapa padrão"),
+    /** Camada de endereços (logradouros, setores do IBGE e pontos do CNEFE): busca e endereço no ponto. */
+    ADDRESSES("addresses", "Endereços");
 
     companion object {
-        /** Tipo pelo código do manifesto (ou um dos [aliases]); null = tipo desconhecido, ignorado. */
-        fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code || code in it.aliases }
+        /** Tipo pelo código do manifesto; null = tipo desconhecido, ignorado. */
+        fun of(code: String): PackageKind? = entries.firstOrNull { it.code == code }
     }
 }
 
@@ -46,10 +42,8 @@ data class PackageFile(
 data class Transport(val encoding: String, val name: String, val size: Long, val sha256: String)
 
 /**
- * Manifesto (já verificado) do pacote base de uma região, de uma ÁREA (município) dela ou de um MAPA da raiz. [raw]
- * guarda os bytes exatos assinados. Área (2.4.0): pasta `<uf>/<slug>/` no Drive com `manifest_<uf>_<slug>.json`; traz
- * [area] (o slug) e [code] (código IBGE do município) e é instalada à parte, só se o usuário escolher. Mapa (2.7.0):
- * `mapa_manifest.json` na raiz, com [map] (ex.: "mundi") no lugar da região ([region] vazio).
+ * Manifesto (já verificado) do pacote de uma UF (`<uf>/fontes/manifest_<uf>.json` no Drive). [raw] guarda os bytes
+ * exatos assinados. Manifestos de município (`area`, 2.4.0) e do mapa da raiz (`map`, 2.7.0) não são mais aceitos.
  */
 data class RegionManifest(
     val region: String,
@@ -62,12 +56,6 @@ data class RegionManifest(
     val attribution: List<String>,
     val files: List<PackageFile>,
     val raw: ByteArray,
-    /** Slug da área (ex.: "cacoal", "porto-velho"); null = pacote base da região. */
-    val area: String? = null,
-    /** Código IBGE do município da área (ex.: "1100049"). */
-    val code: String? = null,
-    /** Mapa da raiz (ex.: "mundi"); null = pacote de região ou área. */
-    val map: String? = null,
 ) {
     val totalSize: Long get() = files.sumOf { it.size }
     fun file(kind: PackageKind) = files.firstOrNull { it.kind == kind }
@@ -76,15 +64,8 @@ data class RegionManifest(
     val createdAtMillis: Long? get() = createdAtMillis(createdAt, version)
 
     companion object {
-        /** Nome de arquivo seguro (sem barra nem ".."): ex. rede_ro.sqlite, satelite-cbers4a_ro_cacoal_z12-16.pmtiles. */
+        /** Nome de arquivo seguro (sem barra nem ".."): ex. rede_ro.sqlite, padrao_ro.pmtiles. */
         private val NAME = Regex("^[a-z0-9]+(?:[-_][a-z0-9]+)*\\.(sqlite|pmtiles)$")
-        /** Mapa padrão mundial na raiz do Drive (mapa_manifest.json; Worker v9). */
-        const val WORLD_MAP = "mundi"
-
-        /** Slug de área: vira nome de pasta no aparelho, então só minúsculas, dígitos e hífens. */
-        val AREA_ID = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
-        /** Código IBGE de município: 7 dígitos. */
-        private val IBGE_CODE = Regex("^[0-9]{7}$")
         private val SHA256 = Regex("^[0-9a-f]{64}$")
 
         /** `transport` do arquivo: só gzip com o nome `<arquivo>.gz`; encoding desconhecido = ignorado (baixa o cru). */
@@ -119,15 +100,11 @@ data class RegionManifest(
             fun doubles(key: String) = o.getJSONArray(key).let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
             val bounds = doubles("bounds").also { require(it.size == 4) { "bounds inválido" } }
             val center = doubles("center").also { require(it.size >= 2) { "center inválido" } }
-            val code = o.optString("code").takeIf { it.isNotBlank() }?.also { require(IBGE_CODE.matches(it)) { "código IBGE inválido: $it" } }
             val attr = o.optJSONArray("attribution")
-            val area = o.optString("area").takeIf { it.isNotBlank() }?.also { require(AREA_ID.matches(it)) { "área inválida: $it" } }
-            val map = o.optString("map").takeIf { it.isNotBlank() }?.also {
-                require(AREA_ID.matches(it)) { "mapa inválido: $it" }
-                require(area == null && !o.has("region")) { "manifesto de mapa com região ou área" }
-            }
+            // município (área) e mapa da raiz saíram no 2.9.0: só o pacote da UF é aceito
+            require(o.optString("area").isBlank() && o.optString("map").isBlank()) { "manifesto de município ou de mapa (legado)" }
             return RegionManifest(
-                region = if (map != null) "" else o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
+                region = o.getString("region").uppercase().also { require(Regex("^[A-Z]{2}$").matches(it)) },
                 name = o.getString("name"),
                 version = o.getString("version"),
                 createdAt = o.optString("createdAt").takeIf { it.isNotBlank() },
@@ -136,9 +113,6 @@ data class RegionManifest(
                 attribution = (0 until (attr?.length() ?: 0)).map { attr!!.getString(it) },
                 files = files,
                 raw = raw,
-                area = area,
-                code = code,
-                map = map,
             )
         }
 

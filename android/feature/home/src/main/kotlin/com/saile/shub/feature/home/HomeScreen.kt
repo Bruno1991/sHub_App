@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -51,7 +50,6 @@ import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.designsystem.StatusLevel
 import com.saile.shub.core.designsystem.StatusPill
 import com.saile.shub.data.packages.ActiveRegion
-import com.saile.shub.data.packages.PackageKind
 
 enum class Tool { GIS, CAMERA }
 
@@ -72,20 +70,14 @@ data class HomeStatus(
     val newAppVersion: String? = null,
     /** Versão nova dos dados da região ativa conhecida pela última verificação. */
     val newDataVersion: String? = null,
-    /** Municípios baixados e espaço ocupado pelos dados (null = ainda não medido). */
-    val installedAreas: Int? = null,
 )
 
 /**
- * Linha de baixo do "sHub" (função pura, testada): versão do app e municípios baixados. O app não tem região nem
- * estado "dele"; o espaço ocupado fica só em Configurações → Armazenamento (2.8.0).
+ * Linha de baixo do "sHub" (função pura, testada): só a versão do app. O app não tem região nem estado "dele"; o
+ * espaço ocupado fica em Configurações → Armazenamento (2.8.0) e não há mais municípios baixados à parte (2.9.0).
  */
 object HomeHeader {
-    fun line(appVersion: String, areas: Int?): String {
-        val parts = mutableListOf("App $appVersion")
-        if (areas != null && areas > 0) parts += if (areas == 1) "1 município" else "$areas municípios"
-        return parts.joinToString(" · ")
-    }
+    fun line(appVersion: String): String = "App $appVersion"
 }
 
 @Composable
@@ -106,7 +98,7 @@ fun HomeScreen(
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.home_shub), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                 Text(
-                    HomeHeader.line(appVersion, status.installedAreas),
+                    HomeHeader.line(appVersion),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

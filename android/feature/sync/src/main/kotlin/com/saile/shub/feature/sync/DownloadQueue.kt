@@ -59,31 +59,46 @@ internal class DownloadQueue(
      * ([SyncState.confirm]); senão, põe na fila na hora. Sem internet também entra na fila: começa quando a conexão voltar.
      */
     fun request(targets: List<DownloadTarget>) {
-        val s = state.value
-        val queued = s.downloads.map { it.key }.toSet()
-        val new = targets.distinctBy { it.key }.filter { it.key !in queued }
-        if (new.isEmpty()) return
-        val total = MobileData.remaining(s.downloads) + new.sumOf { it.bytes }
-        if (MobileData.askBeforeStart(s.net, total)) {
-            synchronized(gate) { waitingConfirm = new }
-            state.update { it.copy(confirm = MobileConfirm(new.size, new.sumOf { t -> t.bytes })) }
-        } else {
-            enqueue(new, auto = false)
+        var userEnqueued = false
+        synchronized(gate) {
+            val s = state.value
+            val known = running.keys + queue.map { it.target.key } + s.downloads.map { it.key }
+            val new = targets.distinctBy { it.key }.filter { it.key !in known }
+            if (new.isEmpty()) return
+            val total = MobileData.remaining(s.downloads) + new.sumOf { it.bytes }
+            if (MobileData.askBeforeStart(s.net, total)) {
+                waitingConfirm = new
+                state.update { it.copy(confirm = MobileConfirm(new.size, new.sumOf { t -> t.bytes })) }
+            } else {
+                userEnqueued = enqueueLocked(new, auto = false, mobileConfirmed = false).isNotEmpty()
+            }
+        }
+        if (userEnqueued) {
+            onUserEnqueue()
+            pump()
         }
     }
 
     /** "Sim" ao aviso de tamanho: estes pacotes podem ir pelos dados móveis. */
     fun confirmMobile() {
-        val targets = synchronized(gate) { waitingConfirm.also { waitingConfirm = emptyList() } }
-        state.update { it.copy(confirm = null) }
-        if (targets.isNotEmpty()) enqueue(targets, auto = false, mobileConfirmed = true)
+        val enqueued = synchronized(gate) {
+            val targets = waitingConfirm
+            waitingConfirm = emptyList()
+            state.update { it.copy(confirm = null) }
+            targets.isNotEmpty() && enqueueLocked(targets, auto = false, mobileConfirmed = true).isNotEmpty()
+        }
+        if (enqueued) {
+            onUserEnqueue()
+            pump()
+        }
     }
 
     /** "Agora não" ao aviso de tamanho. Devolve os pacotes que não vão mais baixar. */
-    fun dismissConfirm(): List<DownloadTarget> {
-        val dropped = synchronized(gate) { waitingConfirm.also { waitingConfirm = emptyList() } }
+    fun dismissConfirm(): List<DownloadTarget> = synchronized(gate) {
+        val dropped = waitingConfirm
+        waitingConfirm = emptyList()
         state.update { it.copy(confirm = null) }
-        return dropped
+        dropped
     }
 
     /** Continuar pelos dados móveis o que o usuário pediu e ainda falta (diálogo da tela ou ação da notificação). */
@@ -97,26 +112,29 @@ internal class DownloadQueue(
 
     /** Põe na fila (o que já está nela fica como está) e começa até [maxParallel]. */
     fun enqueue(targets: List<DownloadTarget>, auto: Boolean, mobileConfirmed: Boolean = false): List<Item> {
-        val added = synchronized(gate) {
-            val known = running.keys + queue.map { it.target.key }
-            val new = targets.distinctBy { it.key }.filter { it.key !in known }
-            if (new.isEmpty()) return emptyList()
-            // pedido pequeno (com o que já falta) segue pelos dados se o Wi-Fi cair; grande, só com o "sim" do usuário
-            val rows = state.value.downloads + new.map { DownloadRow(it.key, it.title, it.bytes, auto = auto) }
-            val mobile = mobileConfirmed || MobileData.allowedWithoutAsking(MobileData.remaining(rows))
-            val items = new.map { Item(it, auto, mobile) }
-            queue += items
-            state.update { s ->
-                s.copy(
-                    downloads = s.downloads + items.map { DownloadRow(it.target.key, it.target.title, it.target.bytes, auto = auto) },
-                    message = if (auto) s.message else null, isError = if (auto) s.isError else false,
-                )
-            }
-            items
-        }
+        val added = synchronized(gate) { enqueueLocked(targets, auto, mobileConfirmed) }
+        if (added.isEmpty()) return emptyList()
         if (!auto) onUserEnqueue()
         pump()
         return added
+    }
+
+    private fun enqueueLocked(targets: List<DownloadTarget>, auto: Boolean, mobileConfirmed: Boolean): List<Item> {
+        val known = running.keys + queue.map { it.target.key }
+        val new = targets.distinctBy { it.key }.filter { it.key !in known }
+        if (new.isEmpty()) return emptyList()
+        // pedido pequeno (com o que já falta) segue pelos dados se o Wi-Fi cair; grande, só com o "sim" do usuário
+        val rows = state.value.downloads + new.map { DownloadRow(it.key, it.title, it.bytes, auto = auto) }
+        val mobile = mobileConfirmed || MobileData.allowedWithoutAsking(MobileData.remaining(rows))
+        val items = new.map { Item(it, auto, mobile) }
+        queue += items
+        state.update { s ->
+            s.copy(
+                downloads = s.downloads + items.map { DownloadRow(it.target.key, it.target.title, it.target.bytes, auto = auto) },
+                message = if (auto) s.message else null, isError = if (auto) s.isError else false,
+            )
+        }
+        return items
     }
 
     /** Começa o que cabe ([maxParallel]); espera um trabalho exclusivo (verificação, remoção) terminar. */
@@ -144,8 +162,6 @@ internal class DownloadQueue(
 
     private fun finish(item: Item, outcome: DownloadOutcome) {
         if (!item.finishOnce()) return
-        onItemDone(item, outcome)
-        item.done.complete(outcome)
         val allDone: Boolean
         synchronized(gate) {
             running.remove(item.target.key)
@@ -162,6 +178,8 @@ internal class DownloadQueue(
                 state.update { s -> end?.let { (msg, err) -> s.copy(message = msg, isError = err, mobileAsk = null) } ?: s.copy(mobileAsk = null) }
             }
         }
+        onItemDone(item, outcome)
+        item.done.complete(outcome)
         if (allDone) onEmpty() else pump()
     }
 

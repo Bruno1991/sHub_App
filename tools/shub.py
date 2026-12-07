@@ -34,6 +34,8 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 def env() -> dict[str, str]:
+    if not ENV_FILE.exists():
+        return {}
     out = {}
     for line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
         m = re.match(r"^\s*([A-Za-z0-9_-]+)\s*=\s*(.*)$", line)
@@ -48,7 +50,11 @@ def wrangler(args: list[str], stdin: str | None = None) -> int:
         if subprocess.run(["cmd.exe", "/c", "npm", "ci", "--no-audit", "--no-fund"], cwd=WORKER).returncode:
             sys.exit("npm ci falhou no server/worker")
     e = env()
-    proc_env = {**os.environ, "CLOUDFLARE_API_TOKEN": e.get("CloudeFlareAPIToken", ""), "CLOUDFLARE_ACCOUNT_ID": e.get("CloudeFlareAccountID", "")}
+    proc_env = {**os.environ}
+    if e.get("CloudeFlareAPIToken"):
+        proc_env["CLOUDFLARE_API_TOKEN"] = e["CloudeFlareAPIToken"]
+    if e.get("CloudeFlareAccountID"):
+        proc_env["CLOUDFLARE_ACCOUNT_ID"] = e["CloudeFlareAccountID"]
     p = subprocess.run(["cmd.exe", "/c", "npx", "--no-install", "wrangler", *args], cwd=WORKER, env=proc_env, input=stdin,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(p.stdout.strip())
@@ -69,14 +75,30 @@ def git_tag(name: str, message: str) -> None:
     print(f"tag {name} criada{note}")
 
 
-def get(path: str) -> dict:
+def get(path: str, allow_404: bool = False) -> dict | None:
     """GET público no Worker (rotas de leitura, sem credencial)."""
-    req = urllib.request.Request(env()["SHUB_CLOUD_SYNC_URL"].rstrip("/") + path, headers={"User-Agent": "sHub-admin/3"})
+    base = env().get("SHUB_CLOUD_SYNC_URL") or os.environ.get("SHUB_CLOUD_SYNC_URL", "")
+    if not base:
+        sys.exit(f"SHUB_CLOUD_SYNC_URL ausente (defina em {ENV_FILE} ou variável de ambiente)")
+    req = urllib.request.Request(base.rstrip("/") + path, headers={"User-Agent": "sHub-admin/3"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as err:
+        if allow_404 and err.code == 404:
+            return None
         sys.exit(f"HTTP {err.code}: {err.read().decode(errors='replace')}")
+    except (urllib.error.URLError, TimeoutError, OSError) as err:
+        sys.exit(f"Erro de rede ao acessar {path}: {err}")
+
+
+def _find_aapt() -> Path:
+    sdk_root = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk")
+    sdk = Path(sdk_root) / "build-tools"
+    candidates = list(sdk.glob("*/aapt.exe"))
+    if not candidates:
+        sys.exit(f"aapt.exe não encontrado em {sdk}; instale o Android SDK build-tools")
+    return max(candidates, key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.name)))
 
 
 def publish_app(apk: Path, canal: str = "prod") -> None:
@@ -85,14 +107,19 @@ def publish_app(apk: Path, canal: str = "prod") -> None:
     from shub_pipeline.common import DATA_ROOT
     from shub_pipeline import publish
     from shub_pipeline.drive import Drive, sha256
+    if not apk.exists():
+        sys.exit(f"APK não encontrado: {apk}")
     # versionCode/versionName via aapt (build-tools do SDK)
-    sdk = Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "build-tools"
-    aapt = sorted(sdk.glob("*/aapt.exe"))[-1]
-    badge = subprocess.run([str(aapt), "dump", "badging", str(apk)], capture_output=True, text=True).stdout
+    aapt = _find_aapt()
+    try:
+        badge = subprocess.run([str(aapt), "dump", "badging", str(apk)], capture_output=True, text=True, check=True).stdout
+    except subprocess.CalledProcessError as err:
+        sys.exit(f"aapt falhou ao ler {apk}: {(err.stderr or err.stdout or '').strip()}")
     m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badge)
     if not m or m.group(1) != "com.saile.shub":
         sys.exit("APK inválido")
-    bad = zipfile.ZipFile(apk).testzip()   # devolve o 1º arquivo com CRC ruim (não lança exceção)
+    with zipfile.ZipFile(apk) as zf:
+        bad = zf.testzip()   # devolve o 1º arquivo com CRC ruim (não lança exceção)
     if bad:
         sys.exit(f"APK corrompido ({bad})")
     body_obj = {"package": m.group(1), "versionCode": int(m.group(2)), "versionName": m.group(3),
@@ -127,8 +154,12 @@ def main() -> int:
         import base64
         for r in get("/regions?force=1")["regions"]:
             print(f"{r['uf']}  {r['name']}  versão {r['version']}  {r['size'] / 2**20:,.1f} MB")
-        app = json.loads(base64.b64decode(get("/app")["manifest"]))
-        print(f"App {app['versionName']} (versionCode {app['versionCode']})")
+        app_resp = get("/app", allow_404=True)
+        if app_resp is None:
+            print("App: não publicado (HTTP 404)")
+        else:
+            app = json.loads(base64.b64decode(app_resp["manifest"]))
+            print(f"App {app['versionName']} (versionCode {app['versionCode']})")
     elif a.cmd == "deploy":
         if subprocess.run(["cmd.exe", "/c", "npm", "test"], cwd=WORKER).returncode:
             sys.exit("Testes do Worker falharam; deploy cancelado.")

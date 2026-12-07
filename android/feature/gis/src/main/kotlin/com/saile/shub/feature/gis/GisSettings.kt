@@ -18,41 +18,24 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.SettingsCheckbox
-import com.saile.shub.core.designsystem.SettingsChoice
 import com.saile.shub.core.designsystem.SettingsScreen
 import com.saile.shub.core.designsystem.SettingsSection
-import com.saile.shub.core.map.BaseMode
 import com.saile.shub.core.map.NetworkSymbols
-import com.saile.shub.data.packages.ActiveRegion
 import com.saile.shub.data.packages.NetworkLayer
-import com.saile.shub.data.packages.PackageKind
 
 /**
- * Configurações do sGis, no mesmo padrão das do sFoto: "Mapas" (Padrão/Satélite) e "Elementos GPKG" (o que desenhar
- * da rede). Desde o 2.8.0 não há escolha de região, ajuste de nomes das ruas nem "Dados da região": o banco de
- * endereços da raiz vale em qualquer camada, e versões e tamanhos ficam em Atualizações e nas configurações do sHub.
+ * Configurações do sGis, no mesmo padrão das do sFoto: só "Elementos GPKG" (o que desenhar da rede). O mapa base é
+ * um só (o vetorial da UF, 2.9.0: sem escolha de mapa nem satélite); versões e tamanhos ficam em Atualizações e nas
+ * configurações do sHub.
  */
 @Composable
 internal fun GisSettingsScreen(
     ui: GisUi,
-    region: ActiveRegion,
     icons: Map<String, Bitmap>,
     controller: GisController,
     onBack: () -> Unit,
 ) {
     SettingsScreen(onBack) {
-        val hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty()
-        val modes = BaseMode.entries.filter {
-            if (it == BaseMode.STANDARD) region.worldBasemap != null || region.basemap != null else hasSatellite
-        }
-        SettingsChoice(stringResource(R.string.gis_mapas), modes.map { it.label to it }, ui.baseMode, onSelect = controller::setBaseMode)
-        if (region.satellite == null && region.manifest.file(PackageKind.SATELLITE) != null) {
-            Text(
-                stringResource(R.string.gis_baixe_satelite, region.manifest.name),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
         SettingsSection(stringResource(R.string.gis_elementos_gpkg)) {
             if (ui.layers.isEmpty()) Text(stringResource(R.string.gis_sem_elementos_da_rede_nesta_regiao), color = MaterialTheme.colorScheme.onSurfaceVariant)
             ui.layers.forEach { l ->

@@ -55,27 +55,22 @@ class DownloadsTest {
     }
 
     @Test fun `targets have one format wherever they are asked for`() {
-        val cacoal = AreaRow("RO", "cacoal", "1100049", "Cacoal", "2", "1", 100, 10)
-        val ro = RegionRow("RO", "Rondônia", "2", "1", 50, active = true, areas = listOf(cacoal))
-        assertEquals(DownloadTarget.Area("RO", "cacoal", "Cacoal", 10), DownloadTarget.of(cacoal))
-        assertEquals("area:ro:cacoal", DownloadTarget.of(cacoal).key)
+        val ro = RegionRow("RO", "Rondônia", "2", "1", 50, active = true)
         assertEquals(DownloadTarget.Region("RO", "Dados de Rondônia", 50), DownloadTarget.of(ro))
         assertEquals("regiao:ro", DownloadTarget.of(ro).key)
         assertEquals("app", DownloadTarget.app("2.6.0", 5).key)
         // a lista de atualizações pede os mesmos pacotes (mesma chave = "Na fila" certo na tela)
         val m = UpdatesModel.from(SyncState(regions = listOf(ro), lastCheck = 1L), "RO", "2.5.0")
-        assertEquals(listOf(DownloadTarget.of(ro), DownloadTarget.of(cacoal)), m.updates.map { it.target })
+        assertEquals(listOf(DownloadTarget.of(ro)), m.updates.map { it.target })
     }
 
     @Test fun `downloaded data of any region gets updates, not only the active one`() {
-        val vilhena = AreaRow("RO", "vilhena", "1100304", "Vilhena", "2", "1", 100, 10)
-        val comodoro = AreaRow("MT", "comodoro", "5103304", "Comodoro", "2", "1", 100, 20)
-        val ro = RegionRow("RO", "Rondônia", "1", "1", 0, active = true, areas = listOf(vilhena))
-        val mt = RegionRow("MT", "Mato Grosso", "1", "1", 0, active = false, areas = listOf(comodoro))
-        val m = UpdatesModel.from(SyncState(regions = listOf(mt, ro), lastCheck = 1L), "RO", "2.6.0")
-        assertEquals(listOf("Vilhena", "Comodoro"), m.updates.map { it.title })
+        val ro = RegionRow("RO", "Rondônia", "2", "1", 10, active = true)
+        val mt = RegionRow("MT", "Mato Grosso", "2", "1", 20, active = false)
+        val ac = RegionRow("AC", "Acre", "2", null, 99, active = false)   // não baixada: não é atualização
+        val m = UpdatesModel.from(SyncState(regions = listOf(mt, ac, ro), lastCheck = 1L), "RO", "2.6.0")
+        assertEquals(listOf("Dados de Rondônia", "Dados de Mato Grosso"), m.updates.map { it.title })
         assertEquals(30L, m.totalBytes)
-        assertTrue(m.manyRegions)
         assertNull("APK pronto não baixa nada", UpdatesModel.from(
             SyncState(appUpdate = null, lastCheck = 1L), null, "2.6.0").updates.firstOrNull()?.target)
     }

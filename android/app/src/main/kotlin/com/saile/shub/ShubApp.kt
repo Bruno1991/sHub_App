@@ -50,7 +50,11 @@ class AppContainer(app: Application) {
         // atualização automática: agenda agora e reagenda quando os ajustes mudam
         UpdateScheduler.schedule(app, syncPrefs.value)
         sync.onSettingsChanged = { UpdateScheduler.schedule(app, it) }
-        scope.launch(Dispatchers.IO) { offline.reload() }   // abre os bancos da região fora da thread principal
+        scope.launch(Dispatchers.IO) {
+            // 2.9.0: satélite, municípios e mapa da raiz saíram; o que sobrou deles no disco sai antes de abrir os bancos
+            runCatching { store.cleanupLegacy() }
+            offline.reload()   // abre os bancos da região fora da thread principal
+        }
         scope.launch(Dispatchers.IO) { LegacyIdentity.cleanup(app) }   // restos da ativação do 2.1.0
     }
 }

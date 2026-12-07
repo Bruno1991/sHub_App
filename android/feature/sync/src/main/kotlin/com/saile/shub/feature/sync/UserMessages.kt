@@ -24,7 +24,7 @@ object UserMessages {
     fun of(e: Throwable): String = when (e) {
         is NoSpaceException ->
             "Sem espaço no aparelho: faltam ${Formats.bytes((e.needed - e.free).coerceAtLeast(0))}. " +
-                "Libere espaço (fotos, vídeos ou municípios que não usa) e tente de novo."
+                "Libere espaço (fotos, vídeos ou apps que não usa) e tente de novo."
         is NoWifiException -> "Sem Wi-Fi. A atualização automática só acontece no Wi-Fi sem cobrança."
         is NoNetworkException -> "Sem internet. Conecte ao Wi-Fi ou aos dados móveis e tente de novo."
         is ManifestRejectedException -> "Dados recusados: assinatura inválida. Avise o responsável pelos dados."

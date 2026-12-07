@@ -1,7 +1,8 @@
 package com.saile.shub.feature.gis
 
-import com.saile.shub.core.map.BaseMode
 import com.saile.shub.data.packages.NetworkLayer
+import com.saile.shub.data.packages.OfflineAddress
+import com.saile.shub.data.packages.Street
 import com.saile.shub.data.packages.Viewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,12 +11,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GisRulesTest {
-    @Test fun `saved base map only when the region has it`() {
-        assertEquals(BaseMode.STANDARD, BaseModes.resolve(BaseMode.STANDARD, hasStandard = true, hasSatellite = true))
-        assertEquals(BaseMode.SATELLITE, BaseModes.resolve(BaseMode.STANDARD, hasStandard = false, hasSatellite = true))
-        assertEquals(BaseMode.STANDARD, BaseModes.resolve(BaseMode.SATELLITE, hasStandard = true, hasSatellite = false))
-        assertEquals(BaseMode.SATELLITE, BaseModes.resolve(null, hasStandard = false, hasSatellite = true))
-        assertEquals(BaseMode.STANDARD, BaseModes.resolve(null, hasStandard = true, hasSatellite = true))
+    @Test fun `point panel shows street, district and zone only when the address layer knows them`() {
+        assertEquals(
+            listOf("Logradouro" to "Avenida Sete de Setembro", "Bairro" to "Centro", "Zona" to "Urbana"),
+            AddressText.pointAttributes(OfflineAddress("Avenida Sete de Setembro", "Centro", true)),
+        )
+        assertEquals(listOf("Logradouro" to "Linha 184", "Zona" to "Rural"), AddressText.pointAttributes(OfflineAddress("Linha 184", null, false)))
+        assertEquals(emptyList<Pair<String, String>>(), AddressText.pointAttributes(null))
+        assertEquals(emptyList<Pair<String, String>>(), AddressText.pointAttributes(OfflineAddress(null, null, null)))
+    }
+
+    @Test fun `street hit lists district and municipality when present`() {
+        val st = Street("Rua João Pessoa", "Princesa Isabel", "Cacoal", -11.43, -61.44)
+        assertEquals(listOf("Bairro" to "Princesa Isabel", "Município" to "Cacoal"), AddressText.streetAttributes(st))
+        assertEquals(listOf("Município" to "Cacoal"), AddressText.streetAttributes(st.copy(district = " ")))
+        assertEquals("Princesa Isabel · Cacoal", st.place)
     }
 
     @Test fun `small pans inside the loaded area are covered`() {

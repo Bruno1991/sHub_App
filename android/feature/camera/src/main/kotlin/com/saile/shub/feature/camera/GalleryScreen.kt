@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
+import com.saile.shub.core.common.Formats
 import com.saile.shub.core.designsystem.rememberLoaded
 import com.saile.shub.data.device.ExternalApps
 import java.text.SimpleDateFormat
@@ -331,7 +332,7 @@ private fun MetadataDialog(repo: MediaRepository, item: MediaItem, onClose: () -
         "Nome: ${item.name}",
         "Tipo: ${if (item.isVideo) "Vídeo" else "Imagem"}",
         "Tamanho: ${String.format(Locale.US, "%.2f", item.size / 1_048_576.0)} MB",
-        "Data: ${SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).format(Date(item.dateMs))}",
+        "Data: ${SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Formats.PT_BR).format(Date(item.dateMs))}",
     )
     AlertDialog(
         onDismissRequest = onClose,
@@ -405,6 +406,11 @@ private fun VideoPage(repo: MediaRepository, item: MediaItem, isCurrent: Boolean
                     setVideoURI(item.uri)
                     setOnPreparedListener { mp -> duration = mp.duration; seekTo(1) }
                     setOnCompletionListener { playing = false; position = duration }
+                    setOnErrorListener { _, _, _ ->
+                        playing = false
+                        Toast.makeText(ctx, "Não foi possível reproduzir o vídeo.", Toast.LENGTH_SHORT).show()
+                        true
+                    }
                 }.also { player = it }
             },
             modifier = Modifier.align(Alignment.Center).fillMaxWidth(),
@@ -468,5 +474,9 @@ private fun loadFull(context: Context, uri: Uri): Bitmap? = runCatching {
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > screen) sample *= 2
     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
     val rotation = ExifInterface(bytes.inputStream()).rotationDegrees
-    if (rotation == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+    if (rotation == 0) bmp else {
+        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        if (rotated !== bmp) bmp.recycle()
+        rotated
+    }
 }.getOrNull()

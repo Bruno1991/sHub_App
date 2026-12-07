@@ -1,24 +1,25 @@
-"""Gera (e opcionalmente publica) o pacote base de uma região. Para a UF completa (base + municípios): build_uf.py.
+"""Gera (e opcionalmente publica) o pacote de uma UF.
 
   .venv\\Scripts\\python.exe build_region.py --uf RO             # só gera (nome, código e cobertura: config/regioes.toml)
   .venv\\Scripts\\python.exe build_region.py --uf RO --publish   # gera e envia ao Drive
 
-Fontes esperadas em ../.data/sources/<uf>/ (padrão de nomes em shub_pipeline/layout.py): rede_<uf>.gpkg,
-clientes_<uf>.json (os nomes antigos rd_/uc_ ainda são aceitos), padrao_<uf>.pmtiles e satelite_<uf>.pmtiles (os dois
-do Google, z0-16, polígono da UF + 10 km, gerados no s_Mosaic_Sat: tools/google_tiles.py). Rede, clientes, mapa e
-satélite são opcionais: sem fonte, o já gerado é mantido (as fontes podem não estar neste PC, e publicar sem o arquivo
-o apagaria dos celulares); --remover tira do pacote de propósito.
-2.8.0 (16/11/2026): tudo por UF — mapa padrão (Google) e banco de endereços (CNEFE, com o município) vão no pacote da
-UF; a raiz do Drive só tem o APK. A malha de municípios do IBGE saiu do pacote e fica só como geometria da cobertura
-(limites e conferência).
-Saída em ../.data/packages/<uf>/ (pacote base, entregue a todos). Com --publish, envia ao Drive <uf>/ só o que mudou,
-o manifesto por último e atualiza o <uf>/README.md.
+Decisão do operador (16/11/2026): exatamente como o QField offline — mapa base vetorial do OpenStreetMap da área do
+projeto (polígono da cobertura + 10 km) e endereços como camada do projeto (busca e preenchimento por proximidade).
+
+Pacote (../.data/packages/<uf>/, publicado em <uf>/fontes/ no Drive):
+- padrao_<uf>.pmtiles: recorte vetorial do build diário do Protomaps (shub_pipeline/basemap.py, z0-15), feito quando
+  falta ou quando a cobertura do regioes.toml (ou a margem) muda, ou com --refazer-padrao. Fica em
+  ../.data/sources/<uf>/ e é copiado para o pacote; sem ele nada é assinado;
+- enderecos_<uf>.sqlite: CNEFE e setores do IBGE (baixados sozinhos se faltarem) + ruas do mapa padrão, com a tabela
+  de logradouros e a busca (shub_pipeline/addresses.py); com --skip addresses, o existente é mantido;
+- rede_<uf>.sqlite e clientes_<uf>.sqlite, das fontes rede_<uf>.gpkg e clientes_<uf>.json (os nomes antigos rd_/uc_
+  ainda são aceitos). Opcionais: sem fonte, o já gerado é mantido (as fontes podem não estar neste PC, e publicar sem
+  o arquivo o apagaria dos celulares); --remover tira do pacote de propósito.
+A malha de municípios do IBGE é só a geometria da cobertura (limites, câmera e recortes), nunca entregue.
 
 O manifesto leva a linhagem de cada arquivo e os créditos das fontes, ambos do config/fontes.toml
-(shub_pipeline/provenance.py).
-
-O banco de endereços da UF (enderecos_<uf>.sqlite, CNEFE e setores do IBGE, baixados sozinhos se faltarem) é gerado
-aqui, direto no pacote; com --skip addresses, o existente é mantido.
+(shub_pipeline/provenance.py). Com --publish, envia ao Drive <uf>/fontes/ só o que mudou, o manifesto por último e
+atualiza o <uf>/README.md.
 """
 from __future__ import annotations
 
@@ -26,60 +27,26 @@ import argparse
 import json
 import math
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 
-from shub_pipeline import addresses, checks, clients, layout, manifest, municipalities, network, provenance, regions
+from shub_pipeline import addresses, basemap, checks, clients, layout, manifest, municipalities, network, provenance, regions
 from shub_pipeline import publish
-from shub_pipeline.common import DATA_ROOT, WORK
+from shub_pipeline.common import DATA_ROOT
 from shub_pipeline.drive import Drive
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
-OPTIONAL = ("network", "clients", "basemap_uf", "satellite_uf")   # sem fonte, o já gerado é mantido; --remover tira do pacote
+OPTIONAL = ("network", "clients")   # sem fonte, o já gerado é mantido; --remover tira do pacote
 
 
-def map_files(uf: str) -> list[tuple[str, str]]:
-    """(kind, arquivo) dos PMTiles do pacote base: o mapa padrão e o satélite da UF (opcional no app)."""
-    return [(k, layout.delivered_name(uf, k)) for k in ("basemap_uf", "satellite_uf")]
-
-
-def copy_maps(uf: str, src: Path, out: Path, skip=()) -> list[tuple[str, Path]]:
-    """Copia os PMTiles das fontes que mudaram (tamanho ou data; copy2 preserva a data) e devolve os da saída."""
-    for kind, name in map_files(uf):
-        s, o = src / name, out / name
-        if kind not in skip and s.exists() and (
-                not o.exists() or (o.stat().st_size, o.stat().st_mtime) != (s.stat().st_size, s.stat().st_mtime)):
-            shutil.copy2(s, o)
-    return [(k, out / n) for k, n in map_files(uf) if (out / n).exists()]
-
-
-def attribution(files: list[tuple[str, str]], registry: dict[str, provenance.Source] | None = None,
-                origins: dict[str, str | None] | None = None) -> list[str]:
-    """Créditos do pacote base: os das fontes (config/fontes.toml) dos arquivos [(kind, nome)] que fazem parte dele;
-    [origins]: origem declarada do satélite da UF (nome → origem)."""
-    return provenance.attribution(registry if registry is not None else provenance.load(), files, origins)
-
-
-def declared_origins(files: list[tuple[str, Path]]) -> dict[str, str | None]:
-    """Origem que o satélite e o mapa padrão da UF declaram nos metadados (Google, Esri, Sentinel-2, CBERS…). Satélite
-    sem declaração sai sem linhagem (aviso); mapa padrão sem declaração não é assinado: sairia sem o crédito
-    ("Mapa © Google") para todos os celulares."""
-    out = {}
-    for kind, p in files:
-        if kind not in provenance.BY_METADATA:
-            continue
-        out[p.name] = provenance.declared_origin(checks.pmtiles_metadata(p), kind)
-        if out[p.name] is None and kind == "basemap_uf":
-            raise SystemExit(f"{p.name}: os metadados não declaram a origem (attribution \"Mapa © Google\" ou "
-                             "smosaic:source google-mapa). Corrija com `pmtiles edit`. Nada foi assinado.")
-        if out[p.name] is None:
-            print(f"   linhagem  {p.name}: os metadados não declaram a origem (attribution/description); "
-                  "sai sem linhagem nem crédito", flush=True)
-    return out
+def attribution(kinds, registry: dict[str, provenance.Source] | None = None) -> list[str]:
+    """Créditos do pacote: os das fontes (config/fontes.toml) dos tipos de arquivo que fazem parte dele."""
+    return provenance.attribution(registry if registry is not None else provenance.load(), kinds)
 
 
 def fit_camera(bounds, width_dp: int = 400, height_dp: int = 700) -> list[float]:
@@ -88,10 +55,61 @@ def fit_camera(bounds, width_dp: int = 400, height_dp: int = 700) -> list[float]
     Rondolândia (MT, ~350 km entre si) → 7,5, os dois na tela."""
     w, s, e, n = bounds
     ys, yn = (math.asinh(math.tan(math.radians(v))) for v in (s, n))   # latitude → y de Mercator
-    zx = math.log2(width_dp * 360 / (256 * (e - w)))
-    zy = math.log2(height_dp * 2 * math.pi / (256 * (yn - ys)))
+    dx = max(e - w, 1e-6)
+    dy = max(yn - ys, 1e-6)
+    zx = math.log2(width_dp * 360 / (256 * dx))
+    zy = math.log2(height_dp * 2 * math.pi / (256 * dy))
     lat = math.degrees(math.atan(math.sinh((yn + ys) / 2)))
     return [round((w + e) / 2, 5), round(lat, 5), math.floor(min(zx, zy) * 2) / 2]
+
+
+def is_current_basemap(path: Path, coverage: str) -> bool:
+    """O arquivo é o recorte vetorial (MVT) da cobertura atual? Um padrao_<uf> antigo (mapa do Google, raster) ou de
+    outra cobertura/margem não é: é recortado de novo."""
+    try:
+        return checks.read_header(path).tile_type == checks.MVT and basemap.coverage_of(path) == coverage
+    except (OSError, ValueError, checks.PackageCheckError):
+        return False
+
+
+def ensure_basemap(region: regions.Region, cover, src: Path, out: Path, refazer: bool) -> Path:
+    """padrao_<uf>.pmtiles da cobertura atual: o das fontes (ou o já empacotado), recortado de novo se faltar, se a
+    cobertura do regioes.toml (ou a margem) mudou, se não for vetorial ou a pedido. Sem mapa padrão nada é assinado
+    (publicar sem ele apagaria o mapa dos celulares), por isso este passo vem antes da rede e dos clientes: falha em
+    segundos, não depois de minutos."""
+    name = layout.delivered_name(region.uf, "basemap")
+    coverage = basemap.coverage_id(region.coverage_key)
+    have = next((p for p in (src / name, out / name) if p.exists()), None)
+    if have and not refazer and is_current_basemap(have, coverage):
+        print(f"   {name} da cobertura atual ({coverage})", flush=True)
+        return have
+    why = "a pedido" if refazer else ("não é o recorte vetorial da cobertura atual" if have else "não existia")
+    try:
+        b = basemap.extract(src / name, cover, region.name, coverage)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
+        raise SystemExit(f"{name} ({why}) não foi recortado: {e}. Nada foi assinado; ver docs/OPERATIONS.md §1.3") from e
+    print(f"   {name} recortado ({why}) do build {b['key']} (basemap {b['version']}) · "
+          f"{(src / name).stat().st_size / 1e6:.1f} MB", flush=True)
+    return src / name
+
+
+def copy_basemap(padrao: Path, out: Path) -> Path:
+    """Copia o mapa padrão para o pacote se mudou (tamanho ou data; copy2 preserva a data) e devolve o do pacote."""
+    o = out / padrao.name
+    if padrao != o and (not o.exists() or (o.stat().st_size, o.stat().st_mtime) != (padrao.stat().st_size, padrao.stat().st_mtime)):
+        shutil.copy2(padrao, o)
+    return o
+
+
+def remove_legacy(uf: str, out: Path) -> None:
+    """Apaga da saída o que não é mais gerado (malha do IBGE, satélites). O padrao_<uf> do Google tem o mesmo nome do
+    mapa vetorial: quem o troca é o ensure_basemap."""
+    current = {layout.delivered_name(uf, k) for k in layout.BASE_KINDS}
+    for kind in layout.LEGACY_KINDS:
+        p = out / layout.delivered_name(uf, kind)
+        if p.name not in current and p.exists():
+            p.unlink()
+            print(f"   {p.name}: fora do pacote (apagado da saída)", flush=True)
 
 
 def remove(uf: str, out: Path, kinds) -> None:
@@ -123,9 +141,11 @@ def main() -> int:
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--canal", choices=["prod", "teste"], default="prod",
                     help="teste publica em energisa-data/teste/ (canal de teste, docs/UPDATES.md §3)")
-    ap.add_argument("--skip", nargs="*", default=[], help="network clients addresses basemap_uf satellite_uf")
+    ap.add_argument("--skip", nargs="*", default=[], help="network clients addresses")
     ap.add_argument("--remover", nargs="*", default=[], choices=OPTIONAL,
                     help="tira do pacote (apaga o já gerado); os celulares apagam o deles na próxima atualização")
+    ap.add_argument("--refazer-padrao", action="store_true",
+                    help="recorta de novo o padrao_<uf>.pmtiles do build mais recente do Protomaps")
     a = ap.parse_args()
     uf = a.uf.lower()
     region = regions.get(uf)
@@ -135,6 +155,7 @@ def main() -> int:
             sys.exit(f"{flag} {given!r} difere do config/regioes.toml ({configured!r}): a configuração é a fonte única")
     src = DATA_ROOT / "sources" / uf
     out = DATA_ROOT / "packages" / uf
+    src.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     skip = set(a.skip) | set(a.remover)
     t0 = time.time()
@@ -142,17 +163,13 @@ def main() -> int:
 
     print("[1/6] cobertura (malha do IBGE só como geometria; não é entregue)", flush=True)
     mesh, names = municipalities.fetch(region.ibge)
-    for legacy_kind in layout.LEGACY_KINDS:   # até o 2.7 a malha do IBGE ia no pacote
-        p = out / layout.delivered_name(uf, legacy_kind)
-        if p.exists():
-            p.unlink()
-            print(f"   {p.name}: fora do pacote desde o 2.8.0 (apagado da saída)", flush=True)
+    remove_legacy(uf, out)
     cover = regions.coverage_geom(region, mesh)
     print("   cobertura: " + ("UF inteira" if region.whole_state else ", ".join(names.get(x, x) for x in region.coverage)),
           flush=True)
 
-    print("[2/6] mapa padrão e satélite da UF", flush=True)
-    copy_maps(uf, src, out, skip)
+    print(f"[2/6] mapa padrão (OpenStreetMap vetorial, cobertura + {basemap.MARGIN_M // 1000} km)", flush=True)
+    padrao = copy_basemap(ensure_basemap(region, cover, src, out, a.refazer_padrao), out)
 
     print("[3/6] rede elétrica", flush=True)
     optional_db("network", src, uf, out / layout.delivered_name(uf, "network"), skip, network.build)
@@ -160,19 +177,16 @@ def main() -> int:
     print("[4/6] clientes", flush=True)
     optional_db("clients", src, uf, out / layout.delivered_name(uf, "clients"), skip, clients.build)
 
-    print("[5/6] endereços da UF", flush=True)
+    print("[5/6] endereços da UF (CNEFE, setores do IBGE e ruas do mapa padrão)", flush=True)
     adr = out / layout.delivered_name(uf, "addresses")
-    legacy = WORK / uf / f"enderecos_{uf}.sqlite"  # 2.4 a 2.7: intermediário fora do pacote
-    if legacy.exists() and not adr.exists():
-        legacy.replace(adr)
     if "addresses" in skip:
         print("   (pulado; " + ("usa o banco existente)" if adr.exists() else "sem banco de endereços)"), flush=True)
     else:
         try:
             counts = addresses.build_from_sources(
-                adr, None, addresses.ibge_sources(uf, region.ibge, src), cover.buffer(addresses.ZONE_MARGIN_DEG),
-                meta={"source": addresses.IBGE_ATTRIBUTION, "scope": "cobertura: " + region.coverage_key,
-                      "uf": uf.upper()})
+                adr, padrao, addresses.ibge_sources(uf, region.ibge, src), cover.buffer(addresses.ZONE_MARGIN_DEG),
+                meta={"source": addresses.IBGE_ATTRIBUTION + " · ruas © OpenStreetMap",
+                      "scope": "cobertura: " + region.coverage_key, "uf": uf.upper()})
             print(f"   {counts} · {adr.stat().st_size / 1e6:.1f} MB", flush=True)
         except Exception as e:  # noqa: BLE001 — endereço é opcional: o resto do pacote não pode ser perdido
             print(f"   AVISO: endereços não gerados ({e!r}); "
@@ -180,24 +194,20 @@ def main() -> int:
 
     print("[6/6] manifesto assinado", flush=True)
     files = [(k, p) for k in layout.BASE_KINDS if (p := out / layout.delivered_name(uf, k)).exists()]
-    if not files:   # sem rede, clientes nem satélite: um manifesto vazio viraria "região instalada" sem nada
-        raise SystemExit(f"{uf.upper()}: nenhum arquivo do pacote (rede, clientes, endereços, mapa ou satélite). "
-                         "Nada foi assinado.")
     try:
         checks.check_files(files, area_bounds=cover.bounds)   # banco pela metade ou PMTiles errado não é assinado
     except checks.PackageCheckError as e:
         raise SystemExit(f"{e}. Nada foi assinado.") from e
-    origins = declared_origins(files)
     info = {
         "uf": uf.upper(), "name": region.name,
         "bounds": [round(v, 5) for v in cover.bounds],
         "center": fit_camera(cover.bounds),
-        "attribution": attribution([(k, p.name) for k, p in files], registry, origins),
+        "attribution": attribution([k for k, _ in files], registry),
     }
     man_path = out / f"manifest_{uf}.json"
     previous = manifest.read_previous(man_path)   # ilegível = como se não houvesse (versão nova)
     m = manifest.build(info, files, manifest.next_version(previous.get("version") if previous else None))
-    provenance.annotate(m, registry, origins)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
+    provenance.annotate(m)  # linhagem: `sources` em cada arquivo (UPDATES.md §7)
     m = manifest.validate(m)
     sk = manifest.load_signing_key()
     if manifest.same_content(previous, m) and manifest.signature_still_valid(man_path, sk):
@@ -206,11 +216,16 @@ def main() -> int:
     else:
         body, sig = manifest.sign(m, sk)
         manifest.check_signature(body, sig, sk)
-        man_path.write_bytes(body)
-        man_path.with_name(man_path.name + ".sig").write_text(sig)
+        sig_path = man_path.with_name(man_path.name + ".sig")
+        man_part = man_path.with_name(man_path.name + ".partial")
+        sig_part = sig_path.with_name(sig_path.name + ".partial")
+        man_part.write_bytes(body)
+        sig_part.write_text(sig)
+        man_part.replace(man_path)
+        sig_part.replace(sig_path)
     print(json.dumps({k: m[k] for k in ("region", "version")}), f"{len(m['files'])} arquivos", flush=True)
     for f in m["files"]:
-        print(f"   {f['kind']:15s} {f['name']:26s} {f['size'] / 1e6:9.1f} MB  {f['sha256'][:12]}", flush=True)
+        print(f"   {f['kind']:10s} {f['name']:26s} {f['size'] / 1e6:9.1f} MB  {f['sha256'][:12]}", flush=True)
 
     if a.publish:
         print("[publicar] Drive", flush=True)

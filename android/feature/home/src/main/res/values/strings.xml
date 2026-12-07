@@ -16,7 +16,7 @@
     <string name="home_baixar_dados">Baixar dados</string>
     <string name="home_completar">Completar</string>
     <string name="home_sgis">sGis</string>
-    <string name="home_sgis_descricao">Mapa da rede elétrica e satélite; localize elementos da rede, UC, medidor e cliente, com rota pelo Google Maps.</string>
+    <string name="home_sgis_descricao">Mapa da rede elétrica com ruas e endereços offline; localize elementos da rede, UC, medidor, cliente e endereço, com rota pelo Google Maps.</string>
     <string name="home_requer_os_dados_da_rede_e_dos_mapas">Requer os dados da rede e dos mapas</string>
     <string name="home_sfoto">sFoto</string>
     <string name="home_sfoto_descricao">Câmera técnica de campo com carimbo: UTM, GEO, altitude, azimute, data e hora, endereço e logo.</string>

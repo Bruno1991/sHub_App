@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 
 TYPES = {"mvt": 1, "png": 2, "jpeg": 3, "webp": 4}
-# área padrão dos testes de município: box(-61.5, -11.5, -61.4, -11.4) com folga
+# área padrão dos testes: box(-61.5, -11.5, -61.4, -11.4) com folga
 AREA = (-61.6, -11.6, -61.3, -11.3)
 
 
-def write_pmtiles(path: Path, tile_type: str = "jpeg", bounds=AREA, zooms=(12, 16), payload: bytes = b"\xff\xd8x",
+def write_pmtiles(path: Path, tile_type: str = "mvt", bounds=AREA, zooms=(12, 16), payload: bytes = b"\x1a\x00",
                   metadata: dict | None = None) -> Path:
     from pmtiles.tile import Compression, TileType, zxy_to_tileid
     from pmtiles.writer import write
@@ -28,5 +28,5 @@ def write_pmtiles(path: Path, tile_type: str = "jpeg", bounds=AREA, zooms=(12, 1
 
 @pytest.fixture
 def pmtiles():
-    """pmtiles(path, tile_type="jpeg", bounds=..., zooms=(12, 16), payload=b"...") grava um PMTiles válido."""
+    """pmtiles(path, tile_type="mvt", bounds=..., zooms=(12, 16), payload=b"...") grava um PMTiles válido."""
     return write_pmtiles

@@ -1,7 +1,6 @@
-"""Regiões atendidas: config/regioes.toml é a fonte única (UF, nome, cobertura e municípios; o código IBGE da UF
-vem da sigla).
+"""Regiões atendidas: config/regioes.toml é a fonte única (UF, nome e cobertura; o código IBGE da UF vem da sigla).
 
-Crescer = acrescentar um bloco no TOML e rodar build_uf.py; nenhum código muda por UF.
+Crescer = acrescentar um bloco no TOML e rodar build_region.py; nenhum código muda por UF.
 """
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ CONFIG = Path(__file__).resolve().parents[2] / "config" / "regioes.toml"
 UF_IBGE = {"ro": 11, "ac": 12, "am": 13, "rr": 14, "pa": 15, "ap": 16, "to": 17, "ma": 21, "pi": 22, "ce": 23,
            "rn": 24, "pb": 25, "pe": 26, "al": 27, "se": 28, "ba": 29, "mg": 31, "es": 32, "rj": 33, "sp": 35,
            "pr": 41, "sc": 42, "rs": 43, "ms": 50, "mt": 51, "go": 52, "df": 53}
-KEYS = {"nome", "cobertura", "areas"}
+KEYS = {"nome", "cobertura"}
 
 
 @dataclass(frozen=True)
@@ -28,7 +27,6 @@ class Region:
     name: str                    # "Rondônia"
     ibge: int                    # 11
     coverage: tuple[str, ...]    # municípios cobertos; vazio = a UF inteira
-    areas: tuple[str, ...]       # municípios com pacote próprio (build_area.py)
 
     @property
     def whole_state(self) -> bool:
@@ -36,7 +34,8 @@ class Region:
 
     @property
     def coverage_key(self) -> str:
-        """Identidade da cobertura, gravada no mapa padrão recortado: mudou a cobertura, o recorte é refeito."""
+        """Identidade da cobertura, gravada no mapa padrão recortado (basemap.coverage_id): mudou a cobertura, o
+        recorte é refeito."""
         return "uf" if self.whole_state else " ".join(sorted(self.coverage))
 
 
@@ -45,11 +44,17 @@ def parse(text: str) -> dict[str, Region]:
     raw = tomllib.loads(text)
     out: dict[str, Region] = {}
     problems = [f"chave desconhecida no topo: {k}" for k in sorted(set(raw) - {"regiao"})]
-    for uf, r in raw.get("regiao", {}).items():
+    blocks = raw.get("regiao", {})
+    if not isinstance(blocks, dict):
+        raise ValueError("config/regioes.toml inválido: use blocos [regiao.<uf>]")
+    for uf, r in blocks.items():
         where = f"regiao.{uf}"
         ibge = UF_IBGE.get(uf)
         if ibge is None:
             problems.append(f"{where}: UF desconhecida (use a sigla em minúsculas, ex.: [regiao.ro])")
+            continue
+        if not isinstance(r, dict):
+            problems.append(f"{where}: precisa ser um bloco [regiao.{uf}]")
             continue
         if unknown := sorted(set(r) - KEYS):
             problems.append(f"{where}: chave desconhecida {unknown} (aceitas: {', '.join(sorted(KEYS))})")
@@ -60,16 +65,12 @@ def parse(text: str) -> dict[str, Region]:
         coverage: tuple[str, ...] = tuple(cov) if isinstance(cov, list) else ()
         if cov != "uf" and not coverage:   # ausente, digitada errado ou vazia: nunca vira "a UF inteira" sem querer
             problems.append(f'{where}: cobertura deve ser "uf" ou uma lista não vazia de municípios')
-        areas = tuple(r.get("areas", []))
-        for code in coverage + areas:
+        for code in coverage:
             if not isinstance(code, str) or not re.fullmatch(rf"{ibge}\d{{5}}", code):
                 problems.append(f"{where}: município {code!r} não é um código IBGE de 7 dígitos da UF {ibge}")
-        for label, codes in (("cobertura", coverage), ("areas", areas)):
-            if repeated := sorted({c for c in codes if codes.count(c) > 1}):
-                problems.append(f"{where}: {label} com município repetido: {repeated}")
-        if coverage and not set(areas) <= set(coverage):
-            problems.append(f"{where}: áreas fora da cobertura: {sorted(set(areas) - set(coverage))}")
-        out[uf] = Region(uf, str(name), ibge, coverage, areas)
+        if repeated := sorted({c for c in coverage if coverage.count(c) > 1}):
+            problems.append(f"{where}: cobertura com município repetido: {repeated}")
+        out[uf] = Region(uf, str(name), ibge, coverage)
     if problems:
         raise ValueError("config/regioes.toml inválido: " + "; ".join(problems))
     return out

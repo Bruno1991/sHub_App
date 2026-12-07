@@ -3,9 +3,10 @@
 Um pacote assinado chega a todos os celulares e o app confia nele (só confere o SHA-256 contra o próprio manifesto).
 Por isso banco pela metade, PMTiles truncado ou de tipo errado param aqui, com o motivo, e nada é assinado.
 
-- SQLite: `PRAGMA quick_check`, tabela `meta` com o esquema, tabelas esperadas e contagem mínima.
-- PMTiles (v3): assinatura do cabeçalho, tipo de tile da camada (vetorial no mapa padrão, imagem no satélite),
-  zooms, limites dentro do mundo e cruzando a área do pacote, e arquivo não truncado (diretórios e tiles cabem nele).
+- SQLite: `PRAGMA quick_check`, tabela `meta` com o esquema, tabelas esperadas e contagem mínima, contagens gravadas
+  no meta (`count_<tabela>`) iguais às do banco e busca FTS com um documento por linha da tabela pesquisável.
+- PMTiles (v3): assinatura do cabeçalho, tipo de tile da camada (vetorial no mapa padrão), zooms, limites dentro do
+  mundo e cruzando a área do pacote, e arquivo não truncado (diretórios e tiles cabem nele).
 """
 from __future__ import annotations
 
@@ -23,15 +24,15 @@ class PackageCheckError(ValueError):
 
 # ---------- SQLite ----------
 
-# kind → {tabela: linhas mínimas}. Rede, clientes e municípios vazios nunca são um pacote válido.
+# kind → {tabela: linhas mínimas}. Rede, clientes e endereços sem nada nunca são um pacote válido: o banco de
+# endereços da UF sempre tem logradouros (é por eles que o app busca e preenche o endereço).
 TABLES: dict[str, dict[str, int]] = {
     "network": {"layer": 1, "feature": 1},
     "clients": {"uc": 1},
-    "municipalities": {"municipality": 1},
-    "addresses": {"via": 0, "area": 0, "ponto": 0},
+    "addresses": {"via": 0, "area": 0, "ponto": 0, "logradouro": 1},
 }
-# endereços: um município pode não ter ponto do CNEFE, mas um banco sem nada é recorte errado
-MIN_TOTAL: dict[str, int] = {"addresses": 1}
+# kind → (tabela FTS sem conteúdo, tabela pesquisada): a busca precisa ter um documento por linha (docid = id)
+FTS: dict[str, tuple[str, str]] = {"addresses": ("logradouro_fts", "logradouro")}
 
 
 def check_sqlite(path: Path, kind: str) -> dict[str, int]:
@@ -52,7 +53,8 @@ def check_sqlite(path: Path, kind: str) -> dict[str, int]:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
         if "meta" not in tables:
             raise PackageCheckError(f"{path.name}: sem a tabela meta")
-        schema = dict(db.execute("SELECT key, value FROM meta").fetchall()).get("schema")
+        meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
+        schema = meta.get("schema")
         if schema != str(SCHEMA_VERSION):
             raise PackageCheckError(f"{path.name}: esquema {schema!r}, esperado {SCHEMA_VERSION}")
         counts: dict[str, int] = {}
@@ -62,8 +64,16 @@ def check_sqlite(path: Path, kind: str) -> dict[str, int]:
             counts[table] = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             if counts[table] < minimum:
                 raise PackageCheckError(f"{path.name}: tabela {table} com {counts[table]} linha(s), mínimo {minimum}")
-        if sum(counts.values()) < MIN_TOTAL.get(kind, 0):
-            raise PackageCheckError(f"{path.name}: banco vazio")
+        for table, n in counts.items():   # contagem gravada pelo build ≠ banco: gravação incompleta ou banco trocado
+            if f"count_{table}" in meta and meta[f"count_{table}"] != str(n):
+                raise PackageCheckError(f"{path.name}: meta count_{table}={meta[f'count_{table}']}, tabela com {n}")
+        if kind in FTS:
+            fts, base = FTS[kind]
+            if f"{fts}_docsize" not in tables:
+                raise PackageCheckError(f"{path.name}: sem a busca {fts}")
+            docs = db.execute(f'SELECT count(*) FROM "{fts}_docsize"').fetchone()[0]
+            if docs != counts[base]:
+                raise PackageCheckError(f"{path.name}: busca {fts} com {docs} documento(s), {base} com {counts[base]}")
         return counts
     finally:
         db.close()
@@ -73,13 +83,11 @@ def check_sqlite(path: Path, kind: str) -> dict[str, int]:
 
 MAGIC = b"PMTiles"
 HEADER_LEN = 127
-RASTER = {2, 3, 4, 5}         # png, jpeg, webp, avif
 TILE_TYPES = {0: "desconhecido", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif"}
-# kind → tipos de tile aceitos: desde o 2.8.0 todos os mapas entregues são imagem (o app lê o tipo pelo cabeçalho).
+MVT = 1
+# kind → tipos de tile aceitos: o mapa padrão é o vetorial do OpenStreetMap (Protomaps basemap v4), que o app desenha
 EXPECTED_TYPES: dict[str, set[int]] = {
-    "basemap_uf": RASTER,   # 2.8.0: mapa padrão do Google (o vetorial OSM, kind "basemap", não é mais gerado)
-    "satellite_uf": RASTER,
-    "satellite_detail": RASTER,
+    "basemap": {MVT},
 }
 
 
@@ -120,17 +128,6 @@ def read_header(path: Path) -> PmtilesHeader:
     w, s, e, n = (v / 1e7 for v in struct.unpack_from("<4i", raw, 102))
     return PmtilesHeader(version, root_o, root_l, meta_o, meta_l, leaf_o, leaf_l, data_o, data_l, addressed,
                          tile_type, min_z, max_z, (w, s, e, n))
-
-
-def pmtiles_metadata(path: Path) -> dict:
-    """Metadados JSON do PMTiles (attribution, description, name…); {} se ilegíveis."""
-    from pmtiles.reader import MmapSource, Reader
-
-    try:
-        with open(path, "rb") as f:
-            return dict(Reader(MmapSource(f)).metadata())
-    except Exception:  # noqa: BLE001 — metadado é informativo: a conferência do arquivo é o check_pmtiles
-        return {}
 
 
 def _intersects(a, b) -> bool:

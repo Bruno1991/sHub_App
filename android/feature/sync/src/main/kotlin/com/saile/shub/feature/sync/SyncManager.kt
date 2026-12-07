@@ -8,12 +8,11 @@ import com.saile.shub.data.device.NetAccess
 import com.saile.shub.data.device.NetKind
 import com.saile.shub.data.device.NoNetworkException
 import com.saile.shub.data.device.SyncHttp
+import com.saile.shub.data.device.SyncTransport
 import com.saile.shub.data.packages.AppUpdater
 import com.saile.shub.data.packages.CatalogRegion
 import com.saile.shub.data.packages.OfflineData
-import com.saile.shub.data.packages.PackageKind
 import com.saile.shub.data.packages.PackageSync
-import com.saile.shub.data.packages.RegionManifest
 import com.saile.shub.data.packages.RegionStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +34,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Orquestra tudo o que usa a rede, sem ativação: catálogo, downloads de pacotes e atualização do app. O que o usuário
@@ -41,11 +43,13 @@ import java.util.concurrent.ConcurrentHashMap
  * o [SyncService] em primeiro plano (tela bloqueada, app minimizado).
  *
  * Desde o 2.7.0 a fila é a [DownloadQueue] e as linhas da tela são as [PackageRows]; aqui fica o que cada pacote faz
- * (região, município, camada satélite, mapa padrão mundial, app), a verificação e os trabalhos exclusivos.
+ * (o da região e o app), a verificação e os trabalhos exclusivos. Desde o 2.9.0 não há municípios, camada satélite
+ * nem mapa da raiz: o pacote da UF traz o mapa base vetorial e a camada de endereços.
  */
-class SyncManager(
-    private val context: Context,
-    private val http: SyncHttp,
+class SyncManager internal constructor(
+    private val context: Context?,
+    private val transport: SyncTransport,
+    private val observeKind: () -> Flow<NetKind>,
     private val packages: PackageSync,
     private val store: RegionStore,
     private val offline: OfflineData,
@@ -53,6 +57,27 @@ class SyncManager(
     private val scope: CoroutineScope,
     private val prefs: SyncPrefs,
 ) {
+    constructor(
+        context: Context,
+        http: SyncHttp,
+        packages: PackageSync,
+        store: RegionStore,
+        offline: OfflineData,
+        updater: AppUpdater,
+        scope: CoroutineScope,
+        prefs: SyncPrefs,
+    ) : this(
+        context = context,
+        transport = http,
+        observeKind = http::observeKind,
+        packages = packages,
+        store = store,
+        offline = offline,
+        updater = updater,
+        scope = scope,
+        prefs = prefs,
+    )
+
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
 
@@ -65,53 +90,64 @@ class SyncManager(
     /** Monitor de "ocupado": um trabalho exclusivo e um download nunca começam juntos (fila e jobs usam o mesmo). */
     private val gate = Any()
 
-    /** Trabalhos exclusivos (verificação, remoção) um de cada vez. */
+    /** Trabalhos exclusivos (verificação) um de cada vez. */
     private val lock = Mutex()
     private var job: Job? = null
+    private val channelEpoch = AtomicLong(0)
+    private var pendingRefresh = false
 
     private val rows = PackageRows(_state, store)
+
+    private class FreshEntry(
+        val at: Long,
+        val deferred: Deferred<CatalogRegion>,
+        val failed: AtomicBoolean = AtomicBoolean(false),
+    )
 
     /**
      * `/regions/<uf>` recente, compartilhado pelos downloads da mesma região (uma leitura do servidor). Esquecido a cada
      * instalação, remoção ou verificação da UF: o "pendente" que ele traz depende do que está no aparelho.
      */
-    private val fresh = ConcurrentHashMap<String, Pair<Long, Deferred<CatalogRegion>>>()
+    private val fresh = ConcurrentHashMap<String, FreshEntry>()
 
     private val queue = DownloadQueue(
         _state, scope, gate,
         run = ::execute,
         // Android 12+ pode recusar o serviço em primeiro plano (app em segundo plano; Android 15: cota diária de
         // dataSync). Sem ele o download continua enquanto o processo vive; nunca derruba o app.
-        onUserEnqueue = { runCatching { ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java)) } },
-        onItemDone = { item, outcome ->
-            item.target.ufKey()?.let(fresh::remove)   // o "pendente" da UF mudou (ou pode ter mudado)
-            // satélite pedido que não chegou ao aparelho (cancelado ainda na fila ou no meio, ou com erro): o pedido sai
-            val t = item.target
-            if (t is DownloadTarget.Region && t.satellite && (outcome.cancelled || outcome.error)) {
-                scope.launch(Dispatchers.IO) { runCatching { undoSatelliteWish(t.uf) } }
+        onUserEnqueue = {
+            context?.let { ctx ->
+                runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, SyncService::class.java)) }
             }
         },
-        onEmpty = { scope.launch { runCatching { measureStorage() } } },
+        onItemDone = { item, _ ->
+            // o "pendente" da UF mudou (ou pode ter mudado)
+            (item.target as? DownloadTarget.Region)?.let { fresh.remove(it.uf.lowercase()) }
+        },
+        onEmpty = {
+            val runPending = synchronized(gate) {
+                (pendingRefresh && !_state.value.working).also { if (it) pendingRefresh = false }
+            }
+            if (runPending) refresh()
+            scope.launch { runCatching { measureStorage() } }
+        },
     )
 
     init {
         scope.launch {
-            http.observeKind().collect { kind ->
+            observeKind().collect { kind ->
                 _state.update { it.copy(net = kind) }
                 val last = _state.value.lastCheck ?: 0L
                 if (kind == NetKind.WIFI && System.currentTimeMillis() - last > AUTO_CHECK_INTERVAL_MS) refresh(quiet = true)
             }
         }
-        scope.launch {
-            runCatching { measureStorage() }   // o resumo da Home aparece antes da primeira verificação
-            runCatching { rows.refreshMap() }  // mapa instalado aparece mesmo antes de verificar
-        }
+        scope.launch { runCatching { measureStorage() } }   // o espaço aparece antes da primeira verificação
     }
 
     // ---------- verificação ----------
 
     /**
-     * Consulta regiões, mapa e app num pedido só (`/catalog`). Rápido; não baixa pacotes. A verificação pedida pelo
+     * Consulta regiões e app num pedido só (`/catalog`). Rápido; não baixa pacotes. A verificação pedida pelo
      * usuário pode usar dados móveis (poucos KB); a automática ([quiet]), só Wi-Fi. Não roda com download na fila.
      */
     fun refresh(quiet: Boolean = false) {
@@ -120,31 +156,34 @@ class SyncManager(
 
     /** Lê o catálogo (ETag), recalcula as linhas e devolve o resumo para o usuário. */
     private suspend fun checkCatalog(force: Boolean, access: NetAccess): String {
+        val epoch = channelEpoch.get()
         val installedActive = store.activeRegion
         val catalog = packages.catalog(force = force, access = access)
+        if (epoch != channelEpoch.get()) return "Canal alterado durante a verificação."
         fresh.clear()
         val regionRows = catalog.regions.map { r ->
             // restos de downloads abandonados; os parciais ainda pendentes ficam para retomar (nunca com download rodando)
-            withContext(Dispatchers.IO) {
-                runCatching { store.cleanupPartials(r.remote.uf, r.update.pending + r.areas.flatMap { it.update.pending }) }
-            }
-            rows.regionRow(r, installedActive, r.areas.associate { it.id to it.update.installed })  // lidos agora pelo catálogo
+            withContext(Dispatchers.IO) { runCatching { store.cleanupPartials(r.remote.uf, r.update.pending) } }
+            rows.regionRow(r, installedActive)
         }
-        rows.remoteMap = catalog.map
-        catalog.map?.let { m -> withContext(Dispatchers.IO) { runCatching { store.cleanupMapPartials(RegionManifest.WORLD_MAP, m.pending) } } }
         val appResult = catalog.app?.let { runCatching { updater.parse(it) } }
         val app = appResult?.getOrNull()
-        _state.update { it.copy(regions = regionRows, map = rows.mapRow(), appUpdate = app, lastCheck = System.currentTimeMillis()) }
-        return UpdateSummary.message(regionRows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true,
-            map = _state.value.map)
+        val apkReady = app?.let { withContext(Dispatchers.IO) { updater.ready(it) } }
+        if (app == null && appResult?.isFailure != true) {
+            withContext(Dispatchers.IO) { runCatching { updater.cleanup(keep = null) } }
+        }
+        if (epoch != channelEpoch.get()) return "Canal alterado durante a verificação."
+        _state.update { it.copy(regions = regionRows, appUpdate = app, apkReady = apkReady, lastCheck = System.currentTimeMillis()) }
+        return UpdateSummary.message(regionRows, app?.manifest?.versionName, appCheckFailed = appResult?.isFailure == true)
     }
 
     /**
      * Rodada da atualização automática (WorkManager, docs/UPDATES.md §4): verifica e, com [auto], baixa e instala só
-     * no Wi-Fi o que o usuário já tem (regiões, municípios, camada satélite pedida e mapa padrão) e deixa o APK novo
+     * no Wi-Fi o que o usuário já tem (os pacotes das regiões instaladas) e deixa o APK novo
      * pronto. Não disputa com o usuário: com qualquer trabalho rodando, devolve null e fica para a próxima rodada.
      */
     suspend fun backgroundUpdate(auto: Boolean): BackgroundOutcome? {
+        val epoch = channelEpoch.get()
         synchronized(gate) {
             if (_state.value.working) return null
             _state.update { it.copy(busy = true, task = "Verificação automática") }
@@ -152,10 +191,15 @@ class SyncManager(
         try {
             lock.withLock { checkCatalog(force = false, access = NetAccess.WIFI_ONLY) }
         } finally {
-            synchronized(gate) { _state.update { it.copy(busy = false, task = null) } }
-            queue.pump()
+            val runPending: Boolean
+            synchronized(gate) {
+                _state.update { it.copy(busy = false, task = null) }
+                runPending = pendingRefresh && !_state.value.working
+                if (runPending) pendingRefresh = false
+            }
+            if (runPending) refresh() else queue.pump()
         }
-        if (!auto) return BackgroundOutcome(emptyList(), null)
+        if (epoch != channelEpoch.get() || !auto) return if (epoch != channelEpoch.get()) null else BackgroundOutcome(emptyList(), null)
         val items = queue.enqueue(ownedTargets() + listOfNotNull(appTarget()), auto = true)
         val outcomes = try {
             items.map { it.done.await() }
@@ -172,19 +216,15 @@ class SyncManager(
 
     // ---------- pedidos do usuário ----------
 
-    /**
-     * Pedido do usuário (a regra dos dados móveis fica na [DownloadQueue]). Quem baixa dados de uma região sem ter o
-     * mapa padrão mundial recebe o mapa junto: é a camada Padrão do sGis (2.7.0).
-     */
-    fun request(targets: List<DownloadTarget>) = queue.request(withWorldMap(targets))
+    /** Pedido do usuário (a regra dos dados móveis fica na [DownloadQueue]). */
+    fun request(targets: List<DownloadTarget>) = queue.request(targets)
 
     /** "Sim" ao aviso de tamanho: estes pacotes podem ir pelos dados móveis. */
     fun confirmMobile() = queue.confirmMobile()
 
-    /** "Agora não" ao aviso de tamanho: a camada satélite pedida ali deixa de ser pedida. */
+    /** "Agora não" ao aviso de tamanho: nada do pedido entra na fila. */
     fun dismissConfirm() {
-        val dropped = queue.dismissConfirm().filterIsInstance<DownloadTarget.Region>().filter { it.satellite }
-        if (dropped.isNotEmpty()) scope.launch(Dispatchers.IO) { runCatching { dropped.forEach { undoSatelliteWish(it.uf) } } }
+        queue.dismissConfirm()
     }
 
     /** Continuar pelos dados móveis o que o usuário pediu e ainda falta (diálogo da tela ou ação da notificação). */
@@ -194,45 +234,10 @@ class SyncManager(
     fun keepWaitingWifi() = queue.keepWaitingWifi()
 
     /**
-     * Baixar/atualizar tudo o que já está no aparelho (bases, municípios, camadas satélite pedidas, mapa padrão) e o
-     * APK novo. Passa pela regra dos dados móveis como qualquer pedido.
+     * Baixar/atualizar tudo o que já está no aparelho (os pacotes das regiões instaladas) e o APK novo. Passa pela regra
+     * dos dados móveis como qualquer pedido.
      */
     fun updateAll() = request(ownedTargets() + listOfNotNull(appTarget()))
-
-    /**
-     * Camada satélite da UF (opcional, 2.7.0): o pedido fica guardado e o pacote da região baixa com ela. Usa o mesmo
-     * alvo (mesma chave) da região: nunca há dois downloads do mesmo pacote ao mesmo tempo.
-     */
-    fun requestSatellite(uf: String) {
-        val r = _state.value.regions.firstOrNull { it.uf.equals(uf, true) } ?: return
-        val sat = r.satellite ?: return
-        val target = DownloadTarget.satellite(r, sat)
-        scope.launch(Dispatchers.IO) {   // disco fora da thread principal
-            runCatching {
-                // mesmo lock do desfazer: um "desfazer" atrasado de um pedido anterior nunca apaga este pedido
-                satelliteLock.withLock {
-                    store.setWantsSatellite(uf, true)
-                    // o /regions/<uf> guardado foi calculado sem o satélite: sem esquecer, o download o reaproveitaria
-                    // e diria "baixada" sem baixar nada
-                    fresh.remove(uf.lowercase())
-                    rows.refreshRegion(uf)
-                    request(listOf(target))   // a linha entra na fila aqui dentro, antes de o lock ser solto
-                }
-            }
-        }
-    }
-
-    /** Tira a camada satélite da UF do aparelho (o resto do pacote fica) e deixa de atualizá-la. */
-    fun removeSatellite(uf: String) {
-        val name = _state.value.regions.firstOrNull { it.uf.equals(uf, true) }?.name ?: uf.uppercase()
-        launchJob("Removendo satélite de $name") {
-            store.deleteSatellite(uf)
-            fresh.remove(uf.lowercase())
-            offline.reload()
-            rows.refreshRegion(uf)
-            "Camada satélite de $name removida do aparelho."
-        }
-    }
 
     /** Tira da fila (ou interrompe) um download; o que já foi baixado fica para retomar. */
     fun cancelDownload(key: String) = queue.cancel(key)
@@ -243,38 +248,9 @@ class SyncManager(
         job?.cancel()
     }
 
-    /** Apaga um município do aparelho (o pacote base da região fica). */
-    fun removeArea(uf: String, id: String) {
-        val name = areaName(uf, id)
-        launchJob("Removendo $name") {
-            store.deleteArea(uf, id)
-            fresh.remove(uf.lowercase())
-            offline.reload()
-            rows.refreshAreas(uf)
-            "$name removido do aparelho."
-        }
-    }
-
-    /** Bases instaladas com algo a fazer, municípios baixados com versão nova ou arquivo faltando, e o mapa padrão. */
-    private fun ownedTargets(): List<DownloadTarget> {
-        val s = _state.value
-        val data = s.regions.filter { it.installedVersion != null }.flatMap { r ->
-            listOfNotNull(DownloadTarget.of(r).takeIf { UpdateSummary.hasPending(r) }) +
-                r.areas.filter(UpdateSummary::hasPending).map { DownloadTarget.of(it) }
-        }
-        // mapa padrão: atualizar o instalado; quem já tem dados e ainda não tem o mapa recebe o mapa também
-        val hasData = s.regions.any { it.installedVersion != null }
-        val map = s.map?.takeIf { m -> m.remoteVersion != null && (UpdateSummary.hasPending(m) || (m.installedVersion == null && hasData)) }
-        return data + listOfNotNull(map?.let(DownloadTarget::map))
-    }
-
-    /** Pedido com dados de região e sem o mapa padrão instalado: o mapa vai junto. */
-    private fun withWorldMap(targets: List<DownloadTarget>): List<DownloadTarget> {
-        val m = _state.value.map ?: return targets
-        val wantsData = targets.any { it is DownloadTarget.Region || it is DownloadTarget.Area }
-        if (!wantsData || m.installedVersion != null || m.remoteVersion == null || targets.any { it is DownloadTarget.WorldMap }) return targets
-        return targets + DownloadTarget.map(m)
-    }
+    /** Regiões instaladas com algo a fazer (versão nova ou arquivo faltando). */
+    private fun ownedTargets(): List<DownloadTarget> =
+        _state.value.regions.filter(UpdateSummary::hasPending).map(DownloadTarget::of)
 
     /** APK novo ainda não baixado. */
     private fun appTarget(): DownloadTarget? = _state.value.appUpdate?.takeIf { _state.value.apkReady == null }
@@ -287,8 +263,6 @@ class SyncManager(
         return try {
             DownloadOutcome(t.title, when (t) {
                 is DownloadTarget.Region -> fetchRegion(t, item)
-                is DownloadTarget.Area -> fetchArea(t, item)
-                is DownloadTarget.WorldMap -> fetchMap(item)
                 is DownloadTarget.App -> fetchApp(item)
             })
         } catch (e: CancellationException) {
@@ -299,81 +273,52 @@ class SyncManager(
     }
 
     private suspend fun fetchRegion(t: DownloadTarget.Region, item: DownloadQueue.Item): String {
-        // satélite que não chegar (cancelado, erro) tem o pedido desfeito no fim do item (onItemDone da fila)
+        val epoch = channelEpoch.get()
         val update = region(item, t.uf).update
+        if (epoch != channelEpoch.get()) throw CancellationException("Canal alterado")
         try {
             if (!update.isUpToDate) packages.apply(update, item.access, queue.progressFor(item, update.pending))
-            if (store.activeRegion == null) store.activeRegion = t.uf
+            if (epoch == channelEpoch.get() && store.activeRegion == null) store.activeRegion = t.uf
         } finally {
             // instalado e cancelado logo depois: os bancos novos valem na hora mesmo assim
             withContext(NonCancellable) {
                 offline.reload()
-                rows.refreshRegion(t.uf)
+                if (epoch == channelEpoch.get()) rows.refreshRegion(t.uf)
             }
         }
-        if (t.satellite) return "Camada satélite de ${update.manifest.name} baixada."
         return if (update.isUpToDate) "${update.manifest.name} já está atualizado."
         else "${update.manifest.name} atualizado (versão ${update.manifest.version})."
     }
 
-    /** Pedido do satélite e o seu desfazer, um de cada vez. */
-    private val satelliteLock = Mutex()
-
-    /**
-     * Satélite pedido que não chegou ao aparelho: deixa de ser pedido (não vira "atualização" de 15 GB depois). Se um
-     * pedido novo da mesma UF já está na fila, o desfazer (atrasado, do pedido anterior) não vale.
-     */
-    private suspend fun undoSatelliteWish(uf: String) = satelliteLock.withLock {
-        if (_state.value.downloads.any { it.key == "regiao:${uf.lowercase()}" }) return@withLock
-        val installed = store.installed(uf)
-        if (installed == null || store.file(installed, PackageKind.SATELLITE) == null) store.setWantsSatellite(uf, false)
-        rows.refreshRegion(uf)
-    }
-
-    private suspend fun fetchArea(t: DownloadTarget.Area, item: DownloadQueue.Item): String {
-        val area = region(item, t.uf).areas.firstOrNull { it.id == t.id }
-            ?: throw IOException("${t.title} não está mais disponível no servidor")
-        if (area.update.isUpToDate) return "${area.name} já está atualizado."
-        try {
-            packages.apply(area.update, item.access, queue.progressFor(item, area.update.pending))
-        } finally {
-            withContext(NonCancellable) { offline.reload(); rows.refreshAreas(t.uf) }
-        }
-        return "${area.name} baixado (versão ${area.version})."
-    }
-
-    /** Mapa padrão mundial (raiz do Drive): o pendente é recalculado pelo disco agora. */
-    private suspend fun fetchMap(item: DownloadQueue.Item): String {
-        val remote = rows.remoteMap ?: throw IOException("O mapa padrão não está publicado no servidor")
-        val installed = store.installedMap(RegionManifest.WORLD_MAP)
-        val pending = if (PackageSync.isDowngrade(remote.manifest, installed)) emptyList() else store.pending(remote.manifest, installed)
-        val update = remote.copy(pending = pending, installed = installed)
-        if (update.isUpToDate) return "Mapa padrão já está atualizado."
-        awaitNetwork(item)
-        try {
-            packages.apply(update, item.access, queue.progressFor(item, update.pending))
-        } finally {
-            withContext(NonCancellable) { offline.reload(); rows.refreshMap() }
-        }
-        return "Mapa padrão atualizado (versão ${update.manifest.version})."
-    }
-
     private suspend fun fetchApp(item: DownloadQueue.Item): String {
+        val epoch = channelEpoch.get()
         val update = _state.value.appUpdate ?: throw IOException("Não há versão nova do app")
         awaitNetwork(item)
         val size = update.manifest.size.coerceAtLeast(1)
         val apk = updater.download(update, item.access, onWaitingWifi = { queue.waiting(item) }) { done ->
             queue.setRow(item, done.toFloat() / size, "${Formats.bytes(done)} de ${Formats.bytes(update.manifest.size)}")
         }
-        _state.update { it.copy(apkReady = apk) }
+        var stale = false
+        _state.update { s ->
+            if (epoch != channelEpoch.get() || s.appUpdate != update) {
+                stale = true
+                s
+            } else {
+                s.copy(apkReady = apk)
+            }
+        }
+        if (stale) {
+            withContext(Dispatchers.IO) { runCatching { apk.delete() } }
+            throw CancellationException("Atualização do app mudou durante o download")
+        }
         return "sHub ${update.manifest.versionName} pronto para instalar."
     }
 
     /** Sem rede permitida agora: espera ela (como o download já faz), em vez de falhar o pacote na hora. */
     private suspend fun awaitNetwork(item: DownloadQueue.Item) {
-        if (http.usable(item.access)) return
+        if (transport.usable(item.access)) return
         queue.waiting(item)
-        http.observeUsable(item.access).first { it }
+        transport.observeUsable(item.access).first { it }
     }
 
     /** `/regions/<uf>` com links atuais, esperando a rede; a rede que cai entre a checagem e o pedido só repete. */
@@ -392,21 +337,23 @@ class SyncManager(
         val key = uf.lowercase()
         val now = System.currentTimeMillis()
         val entry = fresh.compute(key) { _, old ->
-            val failed = old?.second?.let { it.isCompleted && it.getCompletionExceptionOrNull() != null } == true
-            if (old != null && !failed && now - old.first < FRESH_MS) old
-            else now to scope.async { packages.region(uf, force = true, access = access) }
+            val failed = old?.let { it.failed.get() || it.deferred.isCancelled } == true
+            if (old != null && !failed && now - old.at < FRESH_MS) old
+            else {
+                val flag = AtomicBoolean(false)
+                val d = scope.async {
+                    try {
+                        packages.region(uf, force = true, access = access)
+                    } catch (t: Throwable) {
+                        flag.set(true)
+                        throw t
+                    }
+                }
+                FreshEntry(now, d, flag)
+            }
         }!!
-        return entry.second.await().also { rows.remoteAreas[key] = it.areas }
+        return entry.deferred.await()
     }
-
-    private fun DownloadTarget.ufKey(): String? = when (this) {
-        is DownloadTarget.Region -> uf.lowercase()
-        is DownloadTarget.Area -> uf.lowercase()
-        is DownloadTarget.WorldMap, is DownloadTarget.App -> null
-    }
-
-    private fun areaName(uf: String, id: String): String =
-        _state.value.regions.firstOrNull { it.uf.equals(uf, true) }?.areas?.firstOrNull { it.id == id }?.name ?: id
 
     // ---------- ajustes, espaço e trabalhos exclusivos ----------
 
@@ -418,21 +365,34 @@ class SyncManager(
         val before = prefs.value
         val after = prefs.update(change)
         if (before.channel != after.channel) {
+            channelEpoch.incrementAndGet()
             packages.clearCatalogCache()
             fresh.clear()
-            rows.clearRemote()
-            _state.update { it.copy(regions = emptyList(), map = rows.mapRow(), appUpdate = null, apkReady = null, lastCheck = null) }
-            refresh()
+            val shouldRefreshNow = synchronized(gate) {
+                _state.update { it.copy(regions = emptyList(), appUpdate = null, apkReady = null, lastCheck = null) }
+                if (_state.value.working) {
+                    pendingRefresh = true
+                    false
+                } else {
+                    pendingRefresh = false
+                    true
+                }
+            }
+            if (shouldRefreshNow) {
+                refresh()
+            } else {
+                queue.cancelAll()
+                job?.cancel()
+            }
         }
         onSettingsChanged(after)
     }
 
-    /** Mede o espaço usado pelos dados, o livre no aparelho e quantos municípios estão baixados (fora da thread principal). */
+    /** Mede o espaço usado pelos dados e o livre no aparelho (fora da thread principal). */
     private suspend fun measureStorage() = withContext(Dispatchers.IO) {
         val used = runCatching { store.usedBytes() }.getOrNull()
         val free = runCatching { store.freeSpace() }.getOrNull()
-        val areas = runCatching { store.installedRegions().sumOf { store.installedAreas(it).size } }.getOrNull()
-        _state.update { it.copy(storageUsed = used, storageFree = free, installedAreas = areas) }
+        _state.update { it.copy(storageUsed = used, storageFree = free) }
     }
 
     fun setActiveRegion(uf: String) {
@@ -443,7 +403,7 @@ class SyncManager(
     fun dismissMessage() = _state.update { it.copy(message = null, isError = false) }
 
     /**
-     * Trabalho exclusivo (verificação, remoção): um de cada vez e nunca com download na fila (a limpeza de parciais da
+     * Trabalho exclusivo (verificação): um de cada vez e nunca com download na fila (a limpeza de parciais da
      * verificação não pode correr junto com um download). Ao terminar, começa o que estiver na fila.
      */
     private fun launchJob(task: String, quiet: Boolean = false, block: suspend () -> String) {
@@ -457,15 +417,23 @@ class SyncManager(
             _state.update { it.copy(busy = true, task = task, message = null, isError = false) }
         }
         job = scope.launch {
-            lock.withLock {
-                val (msg, err) = try {
-                    block() to false
-                } catch (e: CancellationException) {
-                    DownloadText.INTERRUPTED to false
-                } catch (e: Exception) {
-                    UserMessages.of(e) to true
+            var msg = DownloadText.INTERRUPTED
+            var err = false
+            try {
+                lock.withLock {
+                    val outcome = try {
+                        block() to false
+                    } catch (e: CancellationException) {
+                        DownloadText.INTERRUPTED to false
+                    } catch (e: Exception) {
+                        UserMessages.of(e) to true
+                    }
+                    msg = outcome.first
+                    err = outcome.second
+                    runCatching { measureStorage() }
                 }
-                runCatching { measureStorage() }
+            } finally {
+                val runPending: Boolean
                 synchronized(gate) {
                     _state.update {
                         it.copy(
@@ -473,9 +441,11 @@ class SyncManager(
                             message = if (quiet) it.message else msg, isError = if (quiet) it.isError else err,  // a automática não incomoda
                         )
                     }
+                    runPending = pendingRefresh && !_state.value.working
+                    if (runPending) pendingRefresh = false
                 }
+                if (runPending) refresh() else queue.pump()   // o que o usuário pediu durante a verificação
             }
-            queue.pump()   // o que o usuário pediu durante a verificação
         }
     }
 

@@ -2,17 +2,16 @@
 import sqlite3
 
 import pytest
-from shapely.geometry import box
 
-from shub_pipeline import checks, common, manifest
+from shub_pipeline import addresses, checks, common, manifest
 from shub_pipeline.checks import PackageCheckError
 
 
-def _municipalities_db(path, rows=1):
+def _clients_db(path, rows=1):
     db = common.new_db(path)
-    db.execute("CREATE TABLE municipality(id INTEGER PRIMARY KEY, code TEXT, name TEXT, geom BLOB)")
+    db.execute("CREATE TABLE uc(id INTEGER PRIMARY KEY, cdc TEXT)")
     for i in range(rows):
-        db.execute("INSERT INTO municipality VALUES (?, '1100000', 'X', x'00')", (i + 1,))
+        db.execute("INSERT INTO uc VALUES (?, '100')", (i + 1,))
     common.finish_db(db)
     return path
 
@@ -20,19 +19,19 @@ def _municipalities_db(path, rows=1):
 # ---------- gravação em .partial ----------
 
 def test_banco_so_troca_o_destino_quando_termina(tmp_path):
-    out = _municipalities_db(tmp_path / "municipios_xx.sqlite")
+    out = _clients_db(tmp_path / "clientes_xx.sqlite")
     before = out.read_bytes()
     db = common.new_db(out)
-    db.execute("CREATE TABLE municipality(id INTEGER PRIMARY KEY)")
+    db.execute("CREATE TABLE uc(id INTEGER PRIMARY KEY)")
     # rodada interrompida (Ctrl+C, erro): o destino anterior continua inteiro e válido
     db.close()
     assert out.read_bytes() == before
-    assert (tmp_path / "municipios_xx.sqlite.partial").exists()
-    checks.check_sqlite(out, "municipalities")
+    assert (tmp_path / "clientes_xx.sqlite.partial").exists()
+    checks.check_sqlite(out, "clients")
     # a rodada seguinte apaga a sobra e termina normalmente
-    _municipalities_db(out, rows=2)
-    assert not (tmp_path / "municipios_xx.sqlite.partial").exists()
-    assert checks.check_sqlite(out, "municipalities") == {"municipality": 2}
+    _clients_db(out, rows=2)
+    assert not (tmp_path / "clientes_xx.sqlite.partial").exists()
+    assert checks.check_sqlite(out, "clients") == {"uc": 2}
 
 
 def test_busca_fts_sem_conteudo_nao_e_corrupcao(tmp_path):
@@ -50,88 +49,106 @@ def test_busca_fts_sem_conteudo_nao_e_corrupcao(tmp_path):
 # ---------- SQLite ----------
 
 def test_banco_vazio_ou_sem_tabela_e_recusado(tmp_path):
-    _municipalities_db(tmp_path / "m.sqlite", rows=0)
+    _clients_db(tmp_path / "m.sqlite", rows=0)
     with pytest.raises(PackageCheckError, match="mínimo 1"):
-        checks.check_sqlite(tmp_path / "m.sqlite", "municipalities")
-    with pytest.raises(PackageCheckError, match="sem a tabela uc"):
-        checks.check_sqlite(_municipalities_db(tmp_path / "c.sqlite"), "clients")
+        checks.check_sqlite(tmp_path / "m.sqlite", "clients")
+    with pytest.raises(PackageCheckError, match="sem a tabela layer"):
+        checks.check_sqlite(_clients_db(tmp_path / "c.sqlite"), "network")
+    with pytest.raises(PackageCheckError, match="tipo de banco desconhecido"):
+        checks.check_sqlite(_clients_db(tmp_path / "d.sqlite"), "municipalities")
 
 
 def test_banco_corrompido_ou_truncado_e_recusado(tmp_path):
-    good = _municipalities_db(tmp_path / "m.sqlite", rows=500)
+    good = _clients_db(tmp_path / "m.sqlite", rows=500)
     raw = good.read_bytes()
     lixo = tmp_path / "lixo.sqlite"
     lixo.write_bytes(b"isto nao e sqlite" * 100)
     with pytest.raises(PackageCheckError):
-        checks.check_sqlite(lixo, "municipalities")
+        checks.check_sqlite(lixo, "clients")
     meio = tmp_path / "meio.sqlite"
     meio.write_bytes(raw[: len(raw) // 2])
     with pytest.raises(PackageCheckError):
-        checks.check_sqlite(meio, "municipalities")
+        checks.check_sqlite(meio, "clients")
 
 
 def test_banco_de_outro_esquema_e_recusado(tmp_path):
-    p = _municipalities_db(tmp_path / "m.sqlite")
+    p = _clients_db(tmp_path / "m.sqlite")
     db = sqlite3.connect(p)
     db.execute("UPDATE meta SET value = '99' WHERE key = 'schema'")
     db.commit()
     db.close()
     with pytest.raises(PackageCheckError, match="esquema"):
-        checks.check_sqlite(p, "municipalities")
+        checks.check_sqlite(p, "clients")
+
+
+# ---------- endereços: logradouros, contagens no meta e busca ----------
+
+def _addresses_db(path, logradouros=(("Rua A", "Centro", "Cacoal", -61.44, -11.43),)):
+    return addresses.build(path, [], [], [("Rua A", -61.44, -11.43)], meta={"source": "teste"}, logradouros=logradouros)
+
+
+def test_enderecos_conferidos_com_logradouros_e_busca(tmp_path):
+    _addresses_db(tmp_path / "e.sqlite")
+    assert checks.check_sqlite(tmp_path / "e.sqlite", "addresses") == {"via": 0, "area": 0, "ponto": 1, "logradouro": 1}
+    _addresses_db(tmp_path / "vazio.sqlite", logradouros=())
+    with pytest.raises(PackageCheckError, match="logradouro com 0 linha"):
+        checks.check_sqlite(tmp_path / "vazio.sqlite", "addresses")
+
+
+def test_enderecos_com_contagem_ou_busca_divergente_sao_recusados(tmp_path):
+    p = tmp_path / "e.sqlite"
+    _addresses_db(p)
+    db = sqlite3.connect(p)
+    db.execute("INSERT INTO logradouro VALUES (2, 'Rua B', NULL, NULL, -61.0, -11.0)")   # sem documento na busca
+    db.commit()
+    db.close()
+    with pytest.raises(PackageCheckError, match="count_logradouro=1, tabela com 2"):
+        checks.check_sqlite(p, "addresses")
+    db = sqlite3.connect(p)
+    db.execute("UPDATE meta SET value = '2' WHERE key = 'count_logradouro'")
+    db.commit()
+    db.close()
+    with pytest.raises(PackageCheckError, match="busca logradouro_fts com 1 documento"):
+        checks.check_sqlite(p, "addresses")
 
 
 # ---------- PMTiles ----------
 
-def test_pmtiles_valido_por_camada(tmp_path, pmtiles):
-    sat = pmtiles(tmp_path / "s.pmtiles", "jpeg", zooms=(12, 16))
-    h = checks.check_pmtiles(sat, "satellite_detail", (-61.5, -11.5, -61.4, -11.4))
-    assert (h.type_name, h.min_zoom, h.max_zoom) == ("jpeg", 12, 16)
-    # mapa padrão da UF (2.8.0): o raster do Google
-    assert checks.check_pmtiles(pmtiles(tmp_path / "w.pmtiles", "webp", zooms=(0, 16)), "basemap_uf").type_name == "webp"
+AREA = (-61.5, -11.5, -61.4, -11.4)
 
 
-def test_pmtiles_de_tipo_errado_e_recusado(tmp_path, pmtiles):
-    with pytest.raises(PackageCheckError, match="precisa de"):
-        checks.check_pmtiles(pmtiles(tmp_path / "v.pmtiles", "mvt"), "satellite_uf")
-    with pytest.raises(PackageCheckError, match="precisa de"):   # o vetorial OSM não entra mais como mapa padrão
-        checks.check_pmtiles(pmtiles(tmp_path / "r.pmtiles", "mvt"), "basemap_uf")
+def test_mapa_padrao_vetorial_e_aceito(tmp_path, pmtiles):
+    h = checks.check_pmtiles(pmtiles(tmp_path / "p.pmtiles", "mvt", zooms=(0, 15), payload=b"\x1a\x00"), "basemap", AREA)
+    assert (h.type_name, h.min_zoom, h.max_zoom) == ("mvt", 0, 15)
+
+
+def test_mapa_raster_ou_camada_de_satelite_sao_recusados(tmp_path, pmtiles):
+    with pytest.raises(PackageCheckError, match="precisa de mvt"):   # o padrao_<uf> do Google não é mais aceito
+        checks.check_pmtiles(pmtiles(tmp_path / "w.pmtiles", "webp", zooms=(0, 16)), "basemap")
+    for kind in ("satellite_uf", "satellite_detail", "basemap_uf"):
+        with pytest.raises(PackageCheckError, match="camada desconhecida"):
+            checks.check_pmtiles(pmtiles(tmp_path / "s.pmtiles", "jpeg"), kind)
+    with pytest.raises(PackageCheckError, match="sem regra de conferência"):
+        checks.check_files([("satellite_uf", tmp_path / "s.pmtiles")], log=lambda *_: None)
 
 
 def test_pmtiles_fora_da_area_truncado_ou_falso_e_recusado(tmp_path, pmtiles):
-    longe = pmtiles(tmp_path / "longe.pmtiles", bounds=(-50.0, -20.0, -49.0, -19.0))
+    longe = pmtiles(tmp_path / "longe.pmtiles", "mvt", bounds=(-50.0, -20.0, -49.0, -19.0))
     with pytest.raises(PackageCheckError, match="não cruzam"):
-        checks.check_pmtiles(longe, "satellite_detail", (-61.5, -11.5, -61.4, -11.4))
-    ok = pmtiles(tmp_path / "ok.pmtiles", payload=b"\xff\xd8" + bytes(5000))
+        checks.check_pmtiles(longe, "basemap", AREA)
+    ok = pmtiles(tmp_path / "ok.pmtiles", "mvt", payload=b"\x1a" + bytes(5000))
     cortado = tmp_path / "cortado.pmtiles"
     cortado.write_bytes(ok.read_bytes()[:-100])
     with pytest.raises(PackageCheckError, match="truncado"):
-        checks.check_pmtiles(cortado, "satellite_detail")
+        checks.check_pmtiles(cortado, "basemap")
     falso = tmp_path / "falso.pmtiles"
     falso.write_bytes(b"PMTiles\x03")
     with pytest.raises(PackageCheckError, match="cabeçalho"):
-        checks.check_pmtiles(falso, "satellite_detail")
+        checks.check_pmtiles(falso, "basemap")
     v2 = tmp_path / "v2.pmtiles"
     v2.write_bytes(b"PMTiles\x02" + bytes(200))
     with pytest.raises(PackageCheckError, match="versão 2"):
-        checks.check_pmtiles(v2, "satellite_detail")
-
-
-# ---------- pacote ----------
-
-def test_municipio_com_satelite_truncado_nao_e_assinado(tmp_path, pmtiles):
-    import build_area
-    from test_pipeline import _state_db
-
-    state = tmp_path / "enderecos_xx.sqlite"
-    _state_db(state)
-    src, out = tmp_path / "src", tmp_path / "out"
-    sat = pmtiles(tmp_path / "x.pmtiles", payload=b"\xff\xd8" + bytes(5000))
-    (src / "teste").mkdir(parents=True)
-    (src / "teste" / "satelite-cbers4a_xx_teste_z12-16.pmtiles").write_bytes(sat.read_bytes()[:-50])
-    with pytest.raises(PackageCheckError, match="truncado"):
-        build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), src, out, state,
-                             manifest.load_or_create_key(tmp_path / "k.pem"))
-    assert not list(out.rglob("manifest_*.json")), "nada assinado"
+        checks.check_pmtiles(v2, "basemap")
 
 
 def test_check_signature_recusa_assinatura_que_nao_confere(tmp_path):

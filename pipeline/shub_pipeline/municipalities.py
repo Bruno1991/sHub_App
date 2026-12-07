@@ -1,14 +1,11 @@
-"""Malha municipal do IBGE → municipios_<uf>.sqlite (município offline no carimbo do sFoto).
-
-Tabelas:  municipality(id, code, name, geom)  +  municipality_rtree(id, min_lon, max_lon, min_lat, max_lat)
+"""Malha municipal do IBGE (API de malhas): só como geometria da cobertura da região (limites, câmera, recorte do mapa
+padrão e do banco de endereços). Não é entregue: o município no app vem do banco de endereços (setores censitários).
 """
 from __future__ import annotations
 
-from pathlib import Path
+from shapely.geometry import shape
 
-from shapely.geometry import MultiPolygon, Polygon, shape
-
-from .common import encode_parts, finish_db, get_json, new_db
+from .common import get_json
 
 
 def fetch(ibge_state: int) -> tuple[dict, dict[str, str]]:
@@ -22,23 +19,3 @@ def geoms_by_code(mesh: dict) -> dict:
     """Malha do IBGE → {código IBGE de 7 dígitos: geometria shapely (lon/lat)}."""
     return {str(f["properties"].get("codarea")): shape(f["geometry"]) for f in mesh["features"]}
 
-
-def build(mesh: dict, names: dict[str, str], out: Path, log=print) -> dict:
-    db = new_db(out)
-    db.executescript("""
-        CREATE TABLE municipality(id INTEGER PRIMARY KEY, code TEXT, name TEXT, geom BLOB);
-        CREATE VIRTUAL TABLE municipality_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
-    """)
-    n = 0
-    for i, f in enumerate(mesh["features"], start=1):
-        code = str(f["properties"].get("codarea"))
-        g = shape(f["geometry"])
-        polys = [g] if isinstance(g, Polygon) else list(g.geoms) if isinstance(g, MultiPolygon) else []
-        parts = [[(x, y) for x, y, *_ in pl.exterior.coords] for pl in polys]
-        minx, miny, maxx, maxy = g.bounds
-        db.execute("INSERT INTO municipality VALUES (?,?,?,?)", (i, code, names.get(code, code), encode_parts(parts)))
-        db.execute("INSERT INTO municipality_rtree VALUES (?,?,?,?,?)", (i, minx, maxx, miny, maxy))
-        n += 1
-    finish_db(db)
-    log(f"  municípios: {n}")
-    return {"municipalities": n}

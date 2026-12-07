@@ -33,8 +33,6 @@ object Geodesy {
         return names[(((bearing % 360) + 360) % 360 / 45 + 0.5).toInt() % 8]
     }
 
-    fun pathLength(points: List<LatLon>): Double = points.zipWithNext { a, b -> distance(a, b) }.sum()
-
     /** Área de polígono (m²) por excesso esférico; independe do sentido dos vértices. */
     fun area(ring: List<LatLon>): Double {
         if (ring.size < 3) return 0.0
@@ -50,6 +48,7 @@ object Geodesy {
 
     /** Ponto dentro de anel (ray casting) — coordenadas como (lon, lat). */
     fun contains(ring: DoubleArray, lon: Double, lat: Double): Boolean {
+        if (ring.size < 6 || ring.size % 2 != 0) return false
         var inside = false
         var j = ring.size - 2
         var i = 0

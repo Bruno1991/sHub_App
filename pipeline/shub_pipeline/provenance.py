@@ -13,36 +13,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "fontes.toml"
-KEYS = {"nome", "provedor", "atribuicao", "licenca", "conferida", "origem"}
+KEYS = {"nome", "provedor", "atribuicao", "licenca", "conferida"}
 ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-ORIGIN_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")  # palavras de um campo do nome do arquivo (layout.py)
-# satélite por município: a origem só vale escrita no nome padrão; nome fora dele fica sem linhagem (nada de palpite)
-SATELLITE_NAME = re.compile(rf"satelite-(?P<origin>{ORIGIN_RE.pattern})_")
 
-# tipo de arquivo entregue → fontes de que ele é feito; o satélite por município vem da origem no nome do arquivo
+# tipo de arquivo entregue → fontes de que ele é feito
 BY_KIND: dict[str, tuple[str, ...]] = {
     "network": ("distribuidora-rede",),
     "clients": ("distribuidora-clientes",),
-    "addresses": ("ibge-censo-2022",),   # 2.8.0: sem as ruas do OpenStreetMap
+    "addresses": ("ibge-censo-2022", "osm-protomaps"),   # CNEFE e setores do IBGE + ruas do mapa padrão (via)
+    "basemap": ("osm-protomaps",),
 }
-BY_ORIGIN = "satellite_detail"
-# arquivos cuja fonte vem do que o próprio PMTiles declara nos metadados (declared_origin): o satélite da UF e o
-# mapa padrão da raiz (Google, gerado no s_Mosaic_Sat); sem declaração reconhecível, sai sem linhagem — nada de palpite
-BY_METADATA_SATELLITE = "satellite_uf"
-BY_METADATA = {BY_METADATA_SATELLITE, "basemap_uf"}
-# termo declarado nos metadados → origem do registro (a primeira que aparecer, nesta ordem), por tipo de arquivo: o
-# mapa padrão ("Mapa © Google", smosaic:source google-mapa) não vira imagem de satélite, e "Imagens © Google" não
-# vira mapa padrão
-SATELLITE_ORIGINS = (("copernicus", "sentinel2"), ("sentinel", "sentinel2"), ("cbers", "cbers4a"),
-                     ("google", "google"), ("esri", "esri"))
-MAP_ORIGINS = (("google-mapa", "google-mapa"), ("mapa © google", "google-mapa"))
-DECLARED_ORIGINS = {BY_METADATA_SATELLITE: SATELLITE_ORIGINS, "basemap_uf": MAP_ORIGINS}
-
-
-def declared_origin(metadata: dict, kind: str = BY_METADATA_SATELLITE) -> str | None:
-    """Origem que o PMTiles do tipo [kind] declara (attribution, description, name), ou None."""
-    text = " ".join(str(metadata.get(k, "")) for k in ("attribution", "description", "name", "smosaic:source")).lower()
-    return next((origin for term, origin in DECLARED_ORIGINS[kind] if term in text), None)
 
 
 @dataclass(frozen=True)
@@ -52,7 +32,6 @@ class Source:
     attribution: str        # "" = nada a creditar no app (dado interno)
     license: str = ""       # "" = ainda não registrada
     verified: bool = False  # licença revisada e registrada pelo usuário
-    origin: str = ""        # só satélite por município
 
 
 def parse(text: str) -> dict[str, Source]:
@@ -82,14 +61,8 @@ def parse(text: str) -> dict[str, Source]:
             problems.append(f"{where}: licenca precisa ser texto")
         if not isinstance(r.get("conferida", False), bool):
             problems.append(f"{where}: conferida precisa ser true ou false")
-        origin = r.get("origem", "")
-        if not isinstance(origin, str) or (origin and not ORIGIN_RE.fullmatch(origin)):
-            problems.append(f"{where}: origem {origin!r} inválida (o campo <origem> do nome satelite-<origem>_…)")
         out[sid] = Source(str(r.get("nome", "")), str(r.get("provedor", "")), str(credit or ""),
-                          str(r.get("licenca", "")), r.get("conferida") is True, str(origin))
-    origins = [s.origin for s in out.values() if s.origin]
-    if repeated := sorted({o for o in origins if origins.count(o) > 1}):
-        problems.append(f"origem em mais de uma fonte: {repeated}")
+                          str(r.get("licenca", "")), r.get("conferida") is True)
     if missing := sorted({sid for ids in BY_KIND.values() for sid in ids} - set(out)):
         problems.append(f"fontes usadas pelo pipeline sem registro: {missing}")
     if problems:
@@ -101,24 +74,17 @@ def load(path: Path = CONFIG) -> dict[str, Source]:
     return parse(path.read_text(encoding="utf-8-sig"))  # aceita o BOM que o PowerShell 5.1 grava
 
 
-def source_ids(registry: dict[str, Source], kind: str, name: str = "", origin: str | None = None) -> tuple[str, ...]:
-    """Fontes de um arquivo entregue. Satélite por município: a fonte com a origem do nome padrão; satélite da UF: a
-    da origem declarada nos metadados ([origin]); sem origem, nenhuma."""
-    if kind in BY_METADATA:
-        return tuple(sid for sid, s in registry.items() if origin and s.origin == origin)
-    if kind == BY_ORIGIN:
-        m = SATELLITE_NAME.match(name)
-        return tuple(sid for sid, s in registry.items() if m and s.origin == m["origin"])
+def source_ids(kind: str) -> tuple[str, ...]:
+    """Fontes de um arquivo entregue, pelo tipo."""
     if kind not in BY_KIND:
         raise ValueError(f"tipo {kind!r} sem linhagem em provenance.BY_KIND")
     return BY_KIND[kind]
 
 
-def attribution(registry: dict[str, Source], files, origins: dict[str, str | None] | None = None) -> list[str]:
-    """Créditos dos arquivos [(kind, nome)]: os das fontes de cada um, na ordem do registro, sem vazios nem repetidos.
-    [origins]: nome do arquivo → origem declarada (satélite da UF)."""
-    origins = origins or {}
-    ids = {sid for kind, name in files for sid in source_ids(registry, kind, name, origins.get(name))}
+def attribution(registry: dict[str, Source], kinds) -> list[str]:
+    """Créditos dos tipos de arquivo [kinds]: os das fontes de cada um, na ordem do registro, sem vazios nem
+    repetidos."""
+    ids = {sid for kind in kinds for sid in source_ids(kind)}
     out: list[str] = []
     for sid, s in registry.items():
         if sid in ids and s.attribution and s.attribution not in out:
@@ -126,12 +92,7 @@ def attribution(registry: dict[str, Source], files, origins: dict[str, str | Non
     return out
 
 
-def annotate(m: dict, registry: dict[str, Source], origins: dict[str, str | None] | None = None) -> list[str]:
-    """Grava `sources` em cada arquivo do manifesto (antes de assinar); devolve os que ficaram sem fonte registrada."""
-    unregistered = []
-    origins = origins or {}
+def annotate(m: dict) -> None:
+    """Grava `sources` em cada arquivo do manifesto (antes de assinar)."""
     for f in m["files"]:
-        f["sources"] = list(source_ids(registry, f["kind"], f["name"], origins.get(f["name"])))
-        if not f["sources"]:
-            unregistered.append(f["name"])
-    return unregistered
+        f["sources"] = list(source_ids(f["kind"]))

@@ -103,7 +103,7 @@ class NetworkDb(file: File) : Closeable {
         }.orEmpty()
         val fts = db.query("SELECT $cols FROM feature_fts JOIN feature f ON f.id = feature_fts.docid WHERE feature_fts MATCH ? LIMIT ${limit * 8}", q, row = row)
             // mais curtos (mais parecidos com o digitado) primeiro, depois em ordem alfabética
-            .sortedWith(compareBy<NetworkFeature> { it.label.length }.thenBy { it.label })
+            .sortedWith(compareBy<NetworkFeature>({ it.label.ifBlank { it.code.orEmpty() }.length }, { it.label.ifBlank { it.code.orEmpty() } }))
         return (exact + fts).distinctBy { it.id }.take(limit)
     }
 

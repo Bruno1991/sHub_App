@@ -25,8 +25,9 @@ class PackagesTest {
         assertTrue(verifier.verify(raw, sig))
         val m = RegionManifest.parse(raw)
         assertEquals("RO", m.region)
-        assertEquals(setOf(PackageKind.NETWORK, PackageKind.CLIENTS, PackageKind.MUNICIPALITIES, PackageKind.BASEMAP, PackageKind.SATELLITE), m.files.map { it.kind }.toSet())
-        assertTrue(m.totalSize > 500_000_000)
+        // o satélite (tipo "satellite") desse manifesto antigo é ignorado desde o 2.9.0
+        assertEquals(setOf(PackageKind.NETWORK, PackageKind.CLIENTS, PackageKind.MUNICIPALITIES, PackageKind.BASEMAP), m.files.map { it.kind }.toSet())
+        assertTrue(m.totalSize > 400_000_000)
     }
 
     @Test
@@ -36,7 +37,7 @@ class PackagesTest {
         val sig = String(res("manifest_ro_lineage.json.sig")).trim()
         assertTrue(ManifestVerifier(String(res("manifest_public_key.txt"))).verify(raw, sig))
         val m = RegionManifest.parse(raw)
-        assertEquals(listOf(PackageKind.NETWORK, PackageKind.CLIENTS, PackageKind.MUNICIPALITIES, PackageKind.BASEMAP, PackageKind.SATELLITE), m.files.map { it.kind })
+        assertEquals(listOf(PackageKind.NETWORK, PackageKind.CLIENTS, PackageKind.MUNICIPALITIES, PackageKind.BASEMAP), m.files.map { it.kind })
         assertEquals(listOf("© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Malhas © IBGE"), m.attribution)
         assertTrue(m.file(PackageKind.NETWORK)!!.transport != null)
         val plain = JSONObject(String(raw, Charsets.UTF_8)).apply {
@@ -53,16 +54,21 @@ class PackagesTest {
         .put("schema", 1).put("region", "RO").put("name", "Rondônia").put("version", "2026.11.10.1230")
         .apply { createdAt?.let { put("createdAt", it) } }
         .put("bounds", JSONArray("[-66.8,-13.7,-59.8,-8.0]")).put("center", JSONArray("[-63.4,-10.8,6.5]"))
-        .put("attribution", JSONArray(listOf("© OpenStreetMap (ODbL) · Protomaps", "Contém dados modificados Copernicus Sentinel", "Imagem CBERS-4A © INPE (CC BY 4.0)")))
+        .put("attribution", JSONArray(listOf("© OpenStreetMap (ODbL) · Protomaps", "Endereços: IBGE – CNEFE 2022", "© OpenStreetMap (ODbL) · Protomaps")))
         .put("files", JSONArray(files.map { (k, n) -> JSONObject().put("kind", k).put("name", n).put("size", 1234).put("sha256", "ab".repeat(32)) }))
         .toString().toByteArray()
 
     @Test
-    fun `satellite detail kind is parsed from the manifest`() {
-        assertEquals(PackageKind.SATELLITE_DETAIL, PackageKind.of("satellite_detail"))
-        val m = RegionManifest.parse(manifestJson("satellite" to "satelite_ro.pmtiles", "satellite_detail" to "detalhe_ro.pmtiles", "future_kind" to "futuro_ro.sqlite"))
-        assertEquals(listOf(PackageKind.SATELLITE, PackageKind.SATELLITE_DETAIL), m.files.map { it.kind })   // tipo desconhecido é ignorado
-        assertEquals("detalhe_ro.pmtiles", m.file(PackageKind.SATELLITE_DETAIL)!!.name)
+    fun `retired and unknown kinds are ignored, the vector basemap and addresses are read`() {
+        for (old in listOf("satellite", "satellite_uf", "satellite_detail", "basemap_uf", "world_basemap", "future_kind")) {
+            assertNull(old, PackageKind.of(old))
+        }
+        val m = RegionManifest.parse(manifestJson(
+            "satellite_uf" to "satelite_ro.pmtiles", "satellite_detail" to "detalhe_ro.pmtiles", "basemap_uf" to "mapa_google_ro.pmtiles",
+            "basemap" to "padrao_ro.pmtiles", "addresses" to "enderecos_ro.sqlite", "future_kind" to "futuro_ro.sqlite",
+        ))
+        assertEquals(listOf(PackageKind.BASEMAP, PackageKind.ADDRESSES), m.files.map { it.kind })
+        assertEquals("padrao_ro.pmtiles", m.file(PackageKind.BASEMAP)!!.name)
         assertEquals("2026-11-10T12:30:00+00:00", m.createdAt)
     }
 
@@ -110,13 +116,18 @@ class PackagesTest {
     }
 
     @Test
-    fun `credits join the root package, the region and its areas without repeats`() {
+    fun `credits are the ones of the uf manifest without repeats`() {
         val m = RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite"))
-        val root = listOf("Mapa © Google", "Endereços: IBGE – CNEFE")
-        val r = ActiveRegion(m, null, null, null, null, null, null, rootAttribution = root + m.attribution.take(1))
-        assertEquals(root, r.attribution.take(2))
-        assertEquals((root + m.attribution).distinct(), r.attribution)
-        assertNull("sem banco da raiz nem malha antiga, não há município", r.municipalityAt(-11.4, -61.4))
+        val r = ActiveRegion(m, null, null, null, null)
+        assertEquals(listOf("© OpenStreetMap (ODbL) · Protomaps", "Endereços: IBGE – CNEFE 2022"), r.attribution)
+        assertNull("sem banco de endereços nem malha antiga, não há município", r.municipalityAt(-11.4, -61.4))
+    }
+
+    @Test
+    fun `missing lists only what the manifest declares and is not on the device`() {
+        val m = RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite", "basemap" to "padrao_ro.pmtiles", "satellite_uf" to "satelite_ro.pmtiles"))
+        assertEquals(listOf(PackageKind.NETWORK, PackageKind.BASEMAP), ActiveRegion(m, null, null, null, null).missing)
+        assertEquals(listOf(PackageKind.NETWORK), ActiveRegion(m, File("padrao_ro.pmtiles"), null, null, null).missing)
     }
 
     @Test
@@ -125,7 +136,7 @@ class PackagesTest {
         assertEquals("RO", IbgeUf.sigla("1100015"))
         assertNull(IbgeUf.sigla(null))
         assertNull(IbgeUf.sigla("9"))
-        val r = ActiveRegion(RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite")), null, null, null, null, null, null)
+        val r = ActiveRegion(RegionManifest.parse(manifestJson("network" to "rede_ro.sqlite")), null, null, null, null)
         assertEquals("MT", r.ufOf(Municipality("5103304", "Comodoro")))
         assertEquals("RO", r.ufOf(Municipality(null, "Cacoal")))
     }

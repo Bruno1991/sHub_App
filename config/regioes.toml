@@ -1,39 +1,26 @@
-# Regiões atendidas pelo sHub: fonte única para o pipeline (build_uf.py, build_region.py).
+# Regiões atendidas pelo sHub: fonte única para o pipeline (build_region.py).
 #
 # Cada [regiao.<uf>] (sigla em minúsculas) diz o que existe da UF; o código IBGE da UF vem da sigla. Abrir uma UF
 # nova = acrescentar um bloco aqui e rodar
-#   .venv\Scripts\python.exe build_uf.py --uf <UF>
+#   .venv\Scripts\python.exe build_region.py --uf <UF>
 # Publicar no Drive continua exigindo autorização explícita (--publish; CLAUDE.md).
 #
 #   nome       nome da UF (aparece no app)
 #   cobertura  obrigatória: "uf" (a UF inteira) ou lista de municípios (código IBGE de 7 dígitos). Define o recorte
-#              do mapa padrão, os limites e a câmera do pacote base e o banco de endereços intermediário
-#   areas      municípios com pacote próprio (endereços e, se houver fonte, satélite) — build_area.py
+#              do mapa padrão (cobertura + 10 km), os limites e a câmera do pacote e o banco de endereços
 #
 # Chave desconhecida é recusada (erro de digitação não vira "a UF inteira"). Rede elétrica e clientes entram no
-# pacote base só se as fontes existirem em .data/sources/<uf>/ (layout.py); sem elas, o pacote base leva municípios
-# + mapa padrão (o app trata os dois como opcionais).
+# pacote só se as fontes existirem em .data/sources/<uf>/ (layout.py); mapa padrão e endereços são obtidos sozinhos.
 #
 # Fase de laboratório (docs/PLAN.md): RO completo; MT só os municípios da divisa pedidos pelo usuário (13/11/2026).
 
 [regiao.ro]
 nome = "Rondônia"
 cobertura = "uf"
-areas = [
-  "1100205",  # Porto Velho
-  "1100304",  # Vilhena
-  "1100122",  # Ji-Paraná
-  "1100023",  # Ariquemes
-  "1100049",  # Cacoal
-]
 
 [regiao.mt]
 nome = "Mato Grosso"
 cobertura = [
-  "5103304",  # Comodoro
-  "5107578",  # Rondolândia
-]
-areas = [
   "5103304",  # Comodoro
   "5107578",  # Rondolândia
 ]

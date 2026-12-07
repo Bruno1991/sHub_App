@@ -305,13 +305,21 @@ async function listAll(env, q, fields) {
   return files;
 }
 
+const DRIVE_ID_RE = /^[A-Za-z0-9_-]+$/;
+
+function assertDriveId(id) {
+  if (typeof id !== "string" || !DRIVE_ID_RE.test(id)) {
+    throw new HttpError(400, "ID do Drive inválido");
+  }
+  return id;
+}
+
 /** Lista arquivos e subpastas (um nível) de uma pasta. */
 export async function listFolder(env, folderId) {
-  const files = await listAll(env, `'${folderId}' in parents and trashed = false`,
-    "files(id,name,size,mimeType,md5Checksum,modifiedTime)");
+  assertDriveId(folderId);
+  const files = await listAll(env, `'${folderId}' in parents and trashed = false`, "files(id,name,size,mimeType)");
   return files.map((f) => ({
-    id: f.id, name: f.name, size: Number(f.size || 0), md5: f.md5Checksum || "",
-    folder: f.mimeType === "application/vnd.google-apps.folder", modified: f.modifiedTime
+    id: f.id, name: f.name, size: Number(f.size || 0), folder: f.mimeType === "application/vnd.google-apps.folder"
   }));
 }
 
@@ -320,6 +328,7 @@ export async function listFolder(env, folderId) {
  * Devolve Map<idDaPasta, arquivos[]>. Pastas vazias não custam nada a mais.
  */
 export async function listChildren(env, folderIds) {
+  for (const id of folderIds) assertDriveId(id);
   const out = new Map(folderIds.map((id) => [id, []]));
   if (folderIds.length === 0) return out;
   const q = `(${folderIds.map((id) => `'${id}' in parents`).join(" or ")}) and trashed = false`;
@@ -330,9 +339,9 @@ export async function listChildren(env, folderIds) {
   return out;
 }
 
-const mediaUrl = (fileId) => `${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+const mediaUrl = (fileId) => `${API}/files/${encodeURIComponent(assertDriveId(fileId))}?alt=media&supportsAllDrives=true`;
 
-/** Conteúdo de arquivo pequeno (manifestos, índices) como bytes; acima de `maxBytes` é recusado sem ler o resto. */
+/** Conteúdo de arquivo pequeno (manifestos, assinaturas) como bytes; acima de `maxBytes` é recusado sem ler o resto. */
 export async function readSmall(env, fileId, maxBytes = 256 * 1024) {
   return driveFetch(env, mediaUrl(fileId), {
     timeout: TIMEOUT_MS.read, what: "Falha ao ler arquivo do Drive",
@@ -344,19 +353,15 @@ export async function readSmall(env, fileId, maxBytes = 256 * 1024) {
   });
 }
 
-/** Resposta do Drive para um arquivo (GET/HEAD, com Range), para quem monta o streaming. */
-export async function media(env, request, fileId, what = "Falha no download") {
+/** Streaming do arquivo (GET/HEAD) com suporte a Range (retomada de downloads grandes). */
+export async function stream(env, request, fileId, fileName) {
   const headers = {};
   const range = request.headers.get("Range");
   if (range) headers.Range = range;
-  return driveFetch(env, mediaUrl(fileId), {
-    method: request.method === "HEAD" ? "HEAD" : "GET", headers, timeout: TIMEOUT_MS.stream, what, ok: [200, 206]
+  const up = await driveFetch(env, mediaUrl(fileId), {
+    method: request.method === "HEAD" ? "HEAD" : "GET", headers, timeout: TIMEOUT_MS.stream, what: "Falha no download",
+    ok: [200, 206]
   });
-}
-
-/** Streaming com suporte a Range (retomada de downloads grandes). */
-export async function stream(env, request, fileId, fileName) {
-  const up = await media(env, request, fileId);
   const out = new Headers(BASE_HEADERS);
   out.set("Content-Type", "application/octet-stream");
   out.set("Accept-Ranges", "bytes");

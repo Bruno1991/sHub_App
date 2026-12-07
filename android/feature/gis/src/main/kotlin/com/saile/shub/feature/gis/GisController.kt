@@ -4,12 +4,12 @@ import android.content.Context
 import com.saile.shub.core.geo.CoordinateParser
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.core.geo.UtmConverter
-import com.saile.shub.core.map.BaseMode
 import com.saile.shub.core.map.GeoJson
 import com.saile.shub.core.map.MapStyle
 import com.saile.shub.data.packages.ActiveRegion
 import com.saile.shub.data.packages.NetworkFeature
 import com.saile.shub.data.packages.NetworkLayer
+import com.saile.shub.data.packages.Street
 import com.saile.shub.data.packages.Uc
 import com.saile.shub.data.packages.Viewport
 import kotlinx.coroutines.CoroutineScope
@@ -17,9 +17,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -40,7 +44,6 @@ data class Selection(
 data class SearchHit(val title: String, val subtitle: String, val kind: String, val open: () -> Unit)
 
 data class GisUi(
-    val baseMode: BaseMode = BaseMode.STANDARD,
     val layers: List<NetworkLayer> = emptyList(),
     val enabled: Set<Int> = emptySet(),
     val query: String = "",
@@ -56,8 +59,9 @@ data class GisUi(
 data class CameraRequest(val target: LatLon, val zoom: Double?, val seq: Long = System.nanoTime())
 
 /**
- * sGis: localizar elementos da rede e clientes, mostrar as informações do banco e levar até eles.
- * Clientes não são desenhados no mapa; aparece só o cliente pesquisado (seleção).
+ * sGis: localizar elementos da rede, clientes e endereços, mostrar as informações do banco e levar até eles.
+ * Clientes não são desenhados no mapa; aparece só o cliente pesquisado (seleção). Os endereços são uma camada do
+ * pacote (como no QField): a busca procura nos logradouros e o ponto no mapa ganha rua, bairro e município.
  */
 class GisController(
     context: Context,
@@ -93,19 +97,14 @@ class GisController(
 
     private val _ui = MutableStateFlow(
         GisUi(
-            baseMode = BaseModes.resolve(
-                saved = BaseModes.session,
-                hasStandard = region.worldBasemap != null || region.basemap != null,
-                hasSatellite = region.satellite != null || region.satelliteDetails.isNotEmpty(),
-            ),
             layers = region.network?.layers ?: emptyList(),
             enabled = LayerChoice.enabledIds(region.network?.layers ?: emptyList(), layersOff),
         )
     )
     val ui: StateFlow<GisUi> = _ui.asStateFlow()
 
-    private val _camera = MutableStateFlow<CameraRequest?>(null)
-    val camera: StateFlow<CameraRequest?> = _camera.asStateFlow()
+    private val _camera = MutableSharedFlow<CameraRequest>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val camera: SharedFlow<CameraRequest> = _camera.asSharedFlow()
 
     /** Desenho: (fonte, GeoJSON). Instalado pela tela quando o estilo está pronto. */
     var renderer: ((String, String) -> Unit)? = null
@@ -188,12 +187,6 @@ class GisController(
 
     // ---------- camadas ----------
 
-    /** Só nesta execução do app: ao abrir de novo, o sGis volta ao Padrão (pedido do usuário, 15/11/2026). */
-    fun setBaseMode(m: BaseMode) {
-        BaseModes.session = m
-        _ui.update { it.copy(baseMode = m) }
-    }
-
     fun toggleLayer(id: Int) {
         val now = _ui.value.enabled.let { if (id in it) it - id else it + id }
         layersOff = LayerChoice.offAfter(region.network?.layers ?: emptyList(), now, layersOff)
@@ -240,12 +233,13 @@ class GisController(
 
     /** Muda a cada [select] (inclusive limpar): consulta assíncrona que terminar depois de outra escolha é descartada. */
     private val selectionSeq = AtomicLong()
+    private val searchSeq = AtomicLong()
 
     fun select(s: Selection?, moveCamera: Boolean = false) {
         selectionSeq.incrementAndGet()
         _ui.update { it.copy(selection = s, results = if (s != null) emptyList() else it.results) }
         drawSelection()
-        if (s != null && moveCamera && hasPosition(s)) _camera.value = CameraRequest(s.point, maxOf(_ui.value.zoom, 17.0))
+        if (s != null && moveCamera && hasPosition(s)) _camera.tryEmit(CameraRequest(s.point, maxOf(_ui.value.zoom, 17.0)))
     }
 
     fun hasPosition(s: Selection) = !(s.point.lat == 0.0 && s.point.lon == 0.0)
@@ -257,45 +251,66 @@ class GisController(
         draw(MapStyle.SRC_SELECTION, GeoJson.selection(s?.network, layer, point))
     }
 
-    // ---------- busca: UC, medidor, cliente, código de ativo e coordenada ----------
+    /** Logradouro achado na busca: o ponto dele, com bairro, município e coordenadas. */
+    fun selectStreet(st: Street, move: Boolean) {
+        val p = LatLon(st.lat, st.lon)
+        select(Selection(title = st.name, subtitle = st.place, point = p, attributes = AddressText.streetAttributes(st) + coordinates(p)), moveCamera = move)
+    }
+
+    // ---------- busca: UC, medidor, cliente, código de ativo, logradouro e coordenada ----------
 
     fun search(text: String) {
-        _ui.update { it.copy(query = text) }
+        val seq = searchSeq.incrementAndGet()
+        _ui.update { it.copy(query = text, searching = false) }
         searchJob?.cancel()
         if (text.isBlank()) { _ui.update { it.copy(results = emptyList(), searching = false) }; return }
         searchJob = scope.launch {
-            delay(220)
-            _ui.update { it.copy(searching = true) }
-            val hits = withContext(Dispatchers.IO) {
-                buildList {
-                    CoordinateParser.parse(text)?.let { p ->
-                        add(SearchHit("Coordenada", UtmConverter.toUtm(p).format() + " · " + UtmConverter.formatDecimal(p, 5), "coord") {
-                            selectPointAt(p, "Ponto pesquisado", moveCamera = true)
-                        })
-                    }
-                    region.clients?.search(text, 25)?.forEach { u ->
-                        add(SearchHit("UC ${u.cdc} · ${u.cliente}", "Medidor ${u.medidor.ifBlank { "—" }} · livro ${u.livro} rota ${u.rota}" + if (u.lat == null) " · sem coordenada" else "", "uc") {
-                            selectUc(u, move = true)
-                        })
-                    }
-                    region.network?.search(text, 25)?.forEach { f ->
-                        add(SearchHit(f.label.ifBlank { f.code ?: "—" }, layersById[f.layerId]?.name ?: f.kind, "net") { selectNetwork(f.id, move = true) })
+            try {
+                delay(220)
+                if (searchSeq.get() != seq) return@launch
+                _ui.update { it.copy(searching = true) }
+                val hits = withContext(Dispatchers.IO) {
+                    buildList {
+                        CoordinateParser.parse(text)?.let { p ->
+                            add(SearchHit("Coordenada", UtmConverter.toUtm(p).format() + " · " + UtmConverter.formatDecimal(p, 5), "coord") {
+                                selectPointAt(p, "Ponto pesquisado", moveCamera = true)
+                            })
+                        }
+                        region.clients?.search(text, 25)?.forEach { u ->
+                            add(SearchHit("UC ${u.cdc} · ${u.cliente}", "Medidor ${u.medidor.ifBlank { "—" }} · livro ${u.livro} rota ${u.rota}" + if (u.lat == null) " · sem coordenada" else "", "uc") {
+                                selectUc(u, move = true)
+                            })
+                        }
+                        region.network?.search(text, 25)?.forEach { f ->
+                            add(SearchHit(f.label.ifBlank { f.code ?: "—" }, layersById[f.layerId]?.name ?: f.kind, "net") { selectNetwork(f.id, move = true) })
+                        }
+                        // camada de endereços (como o localizador do QField): logradouro, "bairro · município"
+                        region.addresses?.searchStreets(text, 25)?.forEach { st ->
+                            add(SearchHit(st.name, st.place, "addr") { selectStreet(st, move = true) })
+                        }
                     }
                 }
+                if (searchSeq.get() == seq) {
+                    _ui.update { it.copy(results = hits, searching = false) }
+                }
+            } finally {
+                if (searchSeq.get() == seq) {
+                    _ui.update { it.copy(searching = false) }
+                }
             }
-            _ui.update { it.copy(results = hits, searching = false) }
         }
     }
 
     fun clearSearch() {
+        searchSeq.incrementAndGet()
         searchJob?.cancel()
         _ui.update { it.copy(query = "", results = emptyList(), searching = false) }
     }
 
-    /** Toque longo no mapa: ponto livre com coordenadas. */
+    /** Toque longo no mapa: ponto livre com endereço e coordenadas. */
     fun selectPoint(p: LatLon) = selectPointAt(p, "Ponto no mapa", moveCamera = false)
 
-    /** O município sai do banco: consulta fora da thread principal. */
+    /** Município, rua e bairro saem dos bancos: consulta fora da thread principal. */
     private fun selectPointAt(p: LatLon, title: String, moveCamera: Boolean) {
         val seq = selectionSeq.get()
         scope.launch {
@@ -304,19 +319,27 @@ class GisController(
         }
     }
 
+    /**
+     * Ponto livre: endereço pela camada de endereços (rua e bairro pelo [com.saile.shub.data.packages.AddressRules],
+     * município pelo setor censitário), como os campos preenchidos por `overlay_nearest`/`overlay_within` no QField.
+     */
     private fun pointSelection(p: LatLon, title: String): Selection {
         val municipality = region.locate(p.lat, p.lon)
+        // falha no banco de endereços não pode apagar as coordenadas
+        val address = if (municipality == null) null else runCatching { region.addresses?.lookup(p.lat, p.lon) }.getOrNull()
         return Selection(
             title = title,
             subtitle = municipality ?: "",
             point = p,
-            attributes = buildList {
-                add("UTM (SIRGAS 2000)" to UtmConverter.toUtm(p).format())
-                add("Decimal" to UtmConverter.formatDecimal(p))
-                add("GMS" to UtmConverter.formatDms(p))
-            },
+            attributes = AddressText.pointAttributes(address) + coordinates(p),
         )
     }
+
+    private fun coordinates(p: LatLon) = listOf(
+        "UTM (SIRGAS 2000)" to UtmConverter.toUtm(p).format(),
+        "Decimal" to UtmConverter.formatDecimal(p),
+        "GMS" to UtmConverter.formatDms(p),
+    )
 
     fun setFollowing(v: Boolean) = _ui.update { it.copy(following = v) }
 

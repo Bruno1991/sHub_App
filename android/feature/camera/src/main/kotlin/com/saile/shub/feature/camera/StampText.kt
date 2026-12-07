@@ -1,5 +1,7 @@
 package com.saile.shub.feature.camera
 
+import com.saile.shub.core.common.Formats
+import com.saile.shub.core.geo.Geodesy
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.core.geo.UtmConverter
 import java.text.SimpleDateFormat
@@ -63,19 +65,10 @@ object StampText {
         return "${deg.toInt()}° ${cardinal(deg)}"
     }
 
-    fun cardinal(deg: Float): String = when {
-        deg >= 337.5f || deg < 22.5f -> "N"
-        deg < 67.5f -> "NE"
-        deg < 112.5f -> "L"
-        deg < 157.5f -> "SE"
-        deg < 202.5f -> "S"
-        deg < 247.5f -> "SO"
-        deg < 292.5f -> "O"
-        else -> "NO"
-    }
+    fun cardinal(deg: Float): String = Geodesy.cardinal(deg.toDouble())
 
     fun dateTime(d: StampData, zone: TimeZone = TimeZone.getDefault()): String =
-        SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale("pt", "BR")).apply { timeZone = zone }.format(Date(d.time))
+        SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Formats.PT_BR).apply { timeZone = zone }.format(Date(d.time))
 
     /** Linhas de "Dados do overlay" (galeria → Metadados). */
     fun overlayLines(d: StampData, zone: TimeZone = TimeZone.getDefault()): List<String> = listOfNotNull(
@@ -106,7 +99,7 @@ object StampText {
     }
 
     /** Estado (UF) por extenso → sigla, como no endereço "Cidade-UF". */
-    fun ufOf(adminArea: String): String = UF[adminArea.lowercase(Locale("pt", "BR"))] ?: adminArea.uppercase(Locale("pt", "BR"))
+    fun ufOf(adminArea: String): String = UF[adminArea.lowercase(Formats.PT_BR)] ?: adminArea.uppercase(Formats.PT_BR)
 
     private val UF = mapOf(
         "acre" to "AC", "alagoas" to "AL", "amapá" to "AP", "amazonas" to "AM", "bahia" to "BA", "ceará" to "CE",

@@ -1,8 +1,9 @@
 package com.saile.shub.feature.gis
 
 import com.saile.shub.core.geo.LatLon
-import com.saile.shub.core.map.BaseMode
 import com.saile.shub.data.packages.NetworkLayer
+import com.saile.shub.data.packages.OfflineAddress
+import com.saile.shub.data.packages.Street
 import com.saile.shub.data.packages.Viewport
 import kotlin.math.abs
 import kotlin.math.floor
@@ -11,21 +12,23 @@ import kotlin.math.max
 import kotlin.math.pow
 
 /** Regras puras do sGis (testadas na JVM). */
-internal object BaseModes {
-    /**
-     * Mapa escolhido NESTA execução do app (2.7.0: ao abrir o app o sGis começa no Padrão; a escolha vale até o
-     * app fechar). Null = ainda não escolhido.
-     */
-    @Volatile var session: BaseMode? = null
-
-    /** O mapa salvo, se a região tiver; senão o que ela tiver (padrão primeiro). */
-    fun resolve(saved: BaseMode?, hasStandard: Boolean, hasSatellite: Boolean): BaseMode = when {
-        saved == BaseMode.STANDARD && hasStandard -> BaseMode.STANDARD
-        saved == BaseMode.SATELLITE && hasSatellite -> BaseMode.SATELLITE
-        hasStandard -> BaseMode.STANDARD
-        hasSatellite -> BaseMode.SATELLITE
-        else -> saved ?: BaseMode.STANDARD
+internal object AddressText {
+    /** Linhas do endereço de um ponto no painel (só o que a camada de endereços conhece ali). */
+    fun pointAttributes(a: OfflineAddress?): List<Pair<String, String>> = buildList {
+        a?.street?.let { add("Logradouro" to it) }
+        a?.district?.let { add("Bairro" to it) }
+        when (a?.urban) {
+            true -> add("Zona" to "Urbana")
+            false -> add("Zona" to "Rural")
+            null -> Unit
+        }
     }
+
+    /** Linhas de um logradouro achado na busca: bairro e município, quando houver. */
+    fun streetAttributes(st: Street): List<Pair<String, String>> = listOfNotNull(
+        st.district?.trim()?.ifBlank { null }?.let { "Bairro" to it },
+        st.municipality?.trim()?.ifBlank { null }?.let { "Município" to it },
+    )
 }
 
 internal object ViewportCache {

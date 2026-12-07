@@ -42,20 +42,20 @@ class DownloadQueueTest {
             gates.getOrPut(key) { CompletableDeferred() }.complete(outcome)
     }
 
-    private fun area(id: String, bytes: Long = 10) = DownloadTarget.Area("RO", id, id, bytes)
+    private fun pkg(uf: String, bytes: Long = 10) = DownloadTarget.Region(uf, "Dados de $uf", bytes)
 
     @Test fun `at most three downloads at a time, the rest waits in order`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this)
-        h.queue.request(listOf("a", "b", "c", "d", "e").map { area(it) })
+        h.queue.request(listOf("a", "b", "c", "d", "e").map { pkg(it) })
         advanceUntilIdle()
-        assertEquals(listOf("area:ro:a", "area:ro:b", "area:ro:c"), h.started)
+        assertEquals(listOf("regiao:a", "regiao:b", "regiao:c"), h.started)
         assertEquals(5, h.state.value.downloads.size)
         assertEquals(3, h.state.value.downloads.count { it.running })
         assertEquals(1, h.userEnqueues)
-        h.release("area:ro:b")
+        h.release("regiao:b")
         advanceUntilIdle()
-        assertEquals("o próximo da fila começa", "area:ro:d", h.started.last())
-        listOf("area:ro:a", "area:ro:c", "area:ro:d", "area:ro:e").forEach { h.release(it) }
+        assertEquals("o próximo da fila começa", "regiao:d", h.started.last())
+        listOf("regiao:a", "regiao:c", "regiao:d", "regiao:e").forEach { h.release(it) }
         advanceUntilIdle()
         assertTrue(h.state.value.downloads.isEmpty())
         assertEquals(1, h.empties)
@@ -64,23 +64,23 @@ class DownloadQueueTest {
 
     @Test fun `the same package never enters twice`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this)
-        h.queue.request(listOf(area("a"), area("a")))
-        h.queue.request(listOf(area("a")))
+        h.queue.request(listOf(pkg("a"), pkg("a")))
+        h.queue.request(listOf(pkg("a")))
         advanceUntilIdle()
         assertEquals(1, h.state.value.downloads.size)
-        assertEquals(listOf("area:ro:a"), h.started)
-        h.release("area:ro:a")
+        assertEquals(listOf("regiao:a"), h.started)
+        h.release("regiao:a")
         advanceUntilIdle()
     }
 
     @Test fun `cancelling a queued package removes it without starting it`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this)
-        h.queue.request(listOf("a", "b", "c", "d").map { area(it) })
+        h.queue.request(listOf("a", "b", "c", "d").map { pkg(it) })
         advanceUntilIdle()
-        h.queue.cancel("area:ro:d")
+        h.queue.cancel("regiao:d")
         advanceUntilIdle()
-        assertFalse(h.state.value.downloads.any { it.key == "area:ro:d" })
-        assertFalse("area:ro:d" in h.started)
+        assertFalse(h.state.value.downloads.any { it.key == "regiao:d" })
+        assertFalse("regiao:d" in h.started)
         h.queue.cancelAll()
         advanceUntilIdle()
         assertTrue(h.state.value.downloads.isEmpty())
@@ -90,20 +90,20 @@ class DownloadQueueTest {
     @Test fun `an exclusive job holds the queue until it ends`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this)
         h.state.value = h.state.value.copy(busy = true)
-        h.queue.request(listOf(area("a")))
+        h.queue.request(listOf(pkg("a")))
         advanceUntilIdle()
         assertTrue("nada começa com verificação ou remoção em andamento", h.started.isEmpty())
         h.state.value = h.state.value.copy(busy = false)
         h.queue.pump()
         advanceUntilIdle()
-        assertEquals(listOf("area:ro:a"), h.started)
-        h.release("area:ro:a")
+        assertEquals(listOf("regiao:a"), h.started)
+        h.release("regiao:a")
         advanceUntilIdle()
     }
 
     @Test fun `over 1 GB on mobile data waits for the user, and no means nothing is queued`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this, net = NetKind.MOBILE)
-        val big = area("grande", MobileData.LIMIT_BYTES + 1)
+        val big = pkg("grande", MobileData.LIMIT_BYTES + 1)
         h.queue.request(listOf(big))
         assertNotNull(h.state.value.confirm)
         assertTrue(h.state.value.downloads.isEmpty())
@@ -112,19 +112,19 @@ class DownloadQueueTest {
         h.queue.request(listOf(big))
         h.queue.confirmMobile()
         advanceUntilIdle()
-        assertEquals(listOf("area:ro:grande"), h.started)
-        h.release("area:ro:grande")
+        assertEquals(listOf("regiao:grande"), h.started)
+        h.release("regiao:grande")
         advanceUntilIdle()
     }
 
     @Test fun `automatic update never starts the foreground service nor touches the user message`() = runTest(StandardTestDispatcher()) {
         val h = Harness(this)
         h.state.value = h.state.value.copy(message = "anterior")
-        val items = h.queue.enqueue(listOf(area("a")), auto = true)
+        val items = h.queue.enqueue(listOf(pkg("a")), auto = true)
         advanceUntilIdle()
         assertEquals(0, h.userEnqueues)
         assertTrue(items.single().auto)
-        h.release("area:ro:a")
+        h.release("regiao:a")
         advanceUntilIdle()
         assertEquals("anterior", h.state.value.message)
     }
@@ -135,14 +135,62 @@ class DownloadQueueTest {
         val gates = ConcurrentHashMap<String, CompletableDeferred<DownloadOutcome>>()
         val queue = DownloadQueue(state, this, gate, run = { gates.getOrPut(it.target.key) { CompletableDeferred() }.await() },
             onItemDone = { item, outcome -> done += item.target.key to outcome }, maxParallel = 1)
-        queue.request(listOf(area("a"), DownloadTarget.Region("RO", "Satélite de Rondônia", 10, satellite = true)))
+        queue.request(listOf(pkg("a"), pkg("ro")))
         advanceUntilIdle()
         queue.cancel("regiao:ro")   // ainda na fila: nunca começou
         advanceUntilIdle()
         val (key, outcome) = done.single()
         assertEquals("regiao:ro", key)
-        assertTrue("o SyncManager desfaz o pedido do satélite com isto", outcome.cancelled)
-        gates.getOrPut("area:ro:a") { CompletableDeferred() }.complete(DownloadOutcome("a", "ok"))
+        assertTrue("o SyncManager esquece o /regions/<uf> guardado com isto", outcome.cancelled)
+        gates.getOrPut("regiao:a") { CompletableDeferred() }.complete(DownloadOutcome("a", "ok"))
+        advanceUntilIdle()
+    }
+
+    @Test fun `finish clears downloads and working before done await resumes`() = runTest(StandardTestDispatcher()) {
+        val state = MutableStateFlow(SyncState(net = NetKind.WIFI))
+        val gateItem = CompletableDeferred<DownloadOutcome>()
+        var workingInOnItemDone: Boolean? = null
+        val queue = DownloadQueue(
+            state, this, gate,
+            run = { gateItem.await() },
+            onItemDone = { _, _ -> workingInOnItemDone = state.value.working },
+        )
+        val item = queue.enqueue(listOf(pkg("ro")), auto = true).single()
+        advanceUntilIdle()
+        assertTrue(state.value.working)
+        assertEquals(1, state.value.downloads.size)
+        gateItem.complete(DownloadOutcome("ro", "ok"))
+        val outcome = item.done.await()
+        assertEquals("ok", outcome.message)
+        assertFalse("working deve estar false antes de done.await() acordar", state.value.working)
+        assertTrue("downloads deve estar vazio antes de done.await() acordar", state.value.downloads.isEmpty())
+        assertEquals(false, workingInOnItemDone)
+    }
+
+    @Test fun `confirmMobile clears confirm and enqueues atomically before notifying onUserEnqueue`() = runTest(StandardTestDispatcher()) {
+        val state = MutableStateFlow(SyncState(net = NetKind.MOBILE))
+        val gateItem = CompletableDeferred<DownloadOutcome>()
+        var confirmDuringCallback: MobileConfirm? = MobileConfirm(99, 99)
+        var downloadsDuringCallback = -1
+        var userEnqueues = 0
+        val queue = DownloadQueue(
+            state, this, gate,
+            run = { gateItem.await() },
+            onUserEnqueue = {
+                userEnqueues++
+                confirmDuringCallback = state.value.confirm
+                downloadsDuringCallback = state.value.downloads.size
+            },
+        )
+        queue.request(listOf(pkg("grande", MobileData.LIMIT_BYTES + 1)))
+        assertNotNull(state.value.confirm)
+        queue.confirmMobile()
+        queue.confirmMobile() // segunda chamada é no-op
+        assertNull(confirmDuringCallback)
+        assertEquals(1, downloadsDuringCallback)
+        assertEquals(1, userEnqueues)
+        advanceUntilIdle()
+        gateItem.complete(DownloadOutcome("grande", "ok"))
         advanceUntilIdle()
     }
 }

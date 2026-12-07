@@ -134,17 +134,22 @@ class SyncHttp(context: Context, private val config: ServerConfig) : SyncTranspo
         val net = wifi ?: (if (access.mobile.value) ValidatedInternet.network(cm) else null)
             ?: throw if (access.mobile.value) NoNetworkException() else NoWifiException()
         val conn = net.openConnection(URL(config.baseUrl + pathAndQuery)) as HttpURLConnection
-        if (wifi == null) metered[conn] = true
-        conn.requestMethod = method
-        conn.instanceFollowRedirects = false
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 60_000
-        conn.setRequestProperty("User-Agent", "sHub-Android/${config.appVersionName}")
-        if (body.isNotEmpty()) {
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.outputStream.use { it.write(body) }
+        try {
+            if (wifi == null) metered[conn] = true
+            conn.requestMethod = method
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.setRequestProperty("User-Agent", "sHub-Android/${config.appVersionName}")
+            if (body.isNotEmpty()) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body) }
+            }
+            return conn
+        } catch (t: Throwable) {
+            conn.disconnect()
+            throw t
         }
-        return conn
     }
 }

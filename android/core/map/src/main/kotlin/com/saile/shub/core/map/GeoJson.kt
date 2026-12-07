@@ -82,6 +82,7 @@ object GeoJson {
 
     /** 6 casas decimais (~10 cm) sem String.format: milhares de vértices por quadro. */
     fun StringBuilder.num(v: Double): StringBuilder {
+        if (!v.isFinite()) return append("0.000000")
         var n = Math.round(v * 1_000_000.0)
         if (n < 0) { append('-'); n = -n }
         append(n / 1_000_000).append('.')

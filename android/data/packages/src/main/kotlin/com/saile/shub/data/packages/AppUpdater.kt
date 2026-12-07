@@ -3,7 +3,6 @@ package com.saile.shub.data.packages
 import com.saile.shub.data.device.NetAccess
 import com.saile.shub.data.device.ServerConfig
 import com.saile.shub.data.device.SyncTransport
-import com.saile.shub.data.device.json
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

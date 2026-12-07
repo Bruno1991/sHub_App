@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Info
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -113,8 +115,8 @@ fun AppSettingsScreen(
                 Section(stringResource(R.string.home_modo_de_testes))
                 Item(
                     Icons.Filled.Science, stringResource(R.string.home_canal_de_teste), stringResource(R.string.home_canal_de_teste_descricao),
-                    onClick = { onTestChannel(!info.testChannel) },
-                    trailing = { Switch(checked = info.testChannel, onCheckedChange = onTestChannel) },
+                    trailing = { Switch(checked = info.testChannel, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(value = info.testChannel, role = Role.Switch, onValueChange = onTestChannel),
                 )
                 Item(
                     Icons.Filled.Science, stringResource(R.string.home_desligar_o_modo_de_testes),
@@ -137,6 +139,7 @@ private fun Section(text: String) {
 private fun Item(
     icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null, highlight: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     ListItem(
         headlineContent = { Text(title) },
@@ -144,6 +147,6 @@ private fun Item(
         leadingContent = { Icon(icon, contentDescription = null) },
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+        modifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier,
     )
 }

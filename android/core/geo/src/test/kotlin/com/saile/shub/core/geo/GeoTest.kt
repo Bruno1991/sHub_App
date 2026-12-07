@@ -67,6 +67,13 @@ class GeoTest {
     }
 
     @Test
+    fun `point in polygon rejects malformed rings`() {
+        assertFalse(Geodesy.contains(doubleArrayOf(), 0.0, 0.0))
+        assertFalse(Geodesy.contains(doubleArrayOf(0.0, 0.0, 1.0, 1.0), 0.5, 0.5))
+        assertFalse(Geodesy.contains(doubleArrayOf(0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0), 5.0, 5.0))
+    }
+
+    @Test
     fun `parses utm decimal and dms`() {
         val utm = CoordinateParser.parse("20L 669378 8736729")!!
         assertEquals(-11.4236, utm.lat, 1e-3)

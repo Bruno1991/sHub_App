@@ -208,5 +208,22 @@ class DownloaderHttpTest {
         }
     }
 
+    @Test fun `transient failures retry up to MAX_FAILURES times before throwing`() {
+        handler = { ex -> ex.status = 500 }
+        val part = tmp.newFile("retry.part")
+        assertThrows(IOException::class.java) { download(part) }
+        // 1 tentativa inicial + MAX_FAILURES (8) retentativas = 9 tentativas no total
+        assertEquals(ResumableDownloader.MAX_FAILURES + 1, requests.get())
+    }
+
+    @Test fun `zero-byte download creates missing parent directories`() {
+        val nested = java.io.File(tmp.root, "missing/sub/empty.part")
+        val emptySha = hex(MessageDigest.getInstance("SHA-256").digest(ByteArray(0)))
+        assertEquals(emptySha, download(nested, size = 0L))
+        assertTrue(nested.exists())
+        assertEquals(0L, nested.length())
+        assertEquals(0, requests.get())
+    }
+
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 }

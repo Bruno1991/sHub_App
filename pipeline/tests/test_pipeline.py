@@ -127,91 +127,13 @@ def test_manifest_sign_and_tamper(tmp_path):
     assert not manifest.verify(body.replace(b'"Teste"', b'"Outro"'), sig, pub)
 
 
-def test_base_package_has_no_detail_or_addresses(tmp_path):
-    """Desde o 2.4.0 satélite de alta resolução e endereços são por município (build_area.py)."""
-    import build_region
-
-    src, out = tmp_path / "src", tmp_path / "out"
-    src.mkdir(); out.mkdir()
-    for name in ("padrao_xx.pmtiles", "satelite_xx.pmtiles", "detalhe_xx.pmtiles"):
-        (src / name).write_bytes(b"PMTiles" + name.encode())
-    maps = build_region.copy_maps("xx", src, out)
-    assert [k for k, _ in maps] == ["basemap_uf", "satellite_uf"], "2.8.0: padrão (Google) e satélite da UF"
-    assert not (out / "detalhe_xx.pmtiles").exists()
-    assert "Imagem CBERS-4A © INPE (CC BY 4.0)" not in build_region.attribution([(k, p.name) for k, p in maps])
-
-
-# ---------- pacotes por município (áreas) ----------
-
-def _state_db(path):
-    from shub_pipeline import addresses as A
-    dentro = [[(-61.45, -11.44), (-61.43, -11.44), (-61.43, -11.42), (-61.45, -11.42), (-61.45, -11.44)]]
-    fora = [[(-60.45, -11.44), (-60.43, -11.44), (-60.43, -11.42), (-60.45, -11.42), (-60.45, -11.44)]]
-    A.build(path,
-            [("Rua Dentro", [[(-61.44, -11.43), (-61.44, -11.425)]]),
-             ("Rua da Divisa", [[(-61.5008, -11.43), (-61.5008, -11.42)]]),     # ~90 m fora do limite: entra pela margem
-             ("Rua Longe", [[(-60.44, -11.43), (-60.44, -11.42)]])],
-            [("Centro", True, dentro), ("Outro", True, fora)],
-            [("Rua Dentro", -61.44, -11.43), ("Rua Longe", -60.44, -11.43), ("Rua da Divisa", -61.5005, -11.43)],
-            meta={"source": "teste"})
-
-
-def test_area_slug_e_nomes():
-    from shub_pipeline import areas, layout
-    assert areas.slug("Ji-Paraná") == "ji-parana"
-    assert areas.slug("Porto Velho") == "porto-velho"
-    assert areas.slug("Alta Floresta D'Oeste") == "alta-floresta-d-oeste"
-    for n in (areas.satellite_name("ro", "ji-parana", 12, 16), areas.addresses_name("ro", "porto-velho"),
-              areas.manifest_name("ro", "cacoal")):
-        assert layout.is_standard_name(n), n
-    assert areas.satellite_name("ro", "cacoal", 12, 16) == "satelite-cbers4a_ro_cacoal_z12-16.pmtiles"
-
-
-def test_split_addresses_por_municipio(tmp_path):
-    import sqlite3
-    from shapely.geometry import box
-    from shub_pipeline import areas
-    state = tmp_path / "enderecos_xx.sqlite"
-    _state_db(state)
-    mun = box(-61.5, -11.5, -61.4, -11.4)
-    out = tmp_path / "enderecos_xx_teste.sqlite"
-    counts = areas.split_addresses(state, mun, out, meta={"area": "teste", "code": "1100000"})
-    assert counts == {"via": 2, "area": 1, "ponto": 2}
-    db = sqlite3.connect(out)
-    assert sorted(r[0] for r in db.execute("SELECT nome FROM via")) == ["Rua Dentro", "Rua da Divisa"]
-    assert sorted(r[0] for r in db.execute("SELECT nome FROM ponto")) == ["Rua Dentro", "Rua da Divisa"]
-    assert db.execute("SELECT bairro FROM area").fetchall() == [("Centro",)]
-    meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
-    assert meta["source"] == "teste" and meta["area"] == "teste" and meta["code"] == "1100000"
-    # mesmo esquema (o app usa o mesmo AddressDb): R-Trees presentes
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
-    assert {"area_rtree", "via_rtree", "ponto_rtree"} <= tables
-
-
-def test_build_area_manifesto_assinado_e_versao_estavel(tmp_path, pmtiles):
-    import build_area
-    from shapely.geometry import box
-    from shub_pipeline import areas
-    state = tmp_path / "work" / "enderecos_xx.sqlite"
-    state.parent.mkdir()
-    _state_db(state)
-    src = tmp_path / "sources" / "areas"
-    (src / "teste").mkdir(parents=True)
-    pmtiles(src / "teste" / "satelite-cbers4a_xx_teste_z12-16.pmtiles", payload=b"teste")
-    sk = manifest.load_or_create_key(tmp_path / "k.pem")
-    out = tmp_path / "packages"
-    m = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), src, out, state, sk)
-    assert m["area"] == "teste" and m["code"] == "1100000" and m["region"] == "XX" and m["name"] == "Teste"
-    assert [f["kind"] for f in m["files"]] == ["satellite_detail", "addresses"]
-    assert m["files"][1]["name"] == "enderecos_xx_teste.sqlite"
-    assert "Imagem CBERS-4A © INPE (CC BY 4.0)" in m["attribution"]
-    body = (out / "teste" / areas.manifest_name("xx", "teste")).read_bytes()
-    sig = (out / "teste" / (areas.manifest_name("xx", "teste") + ".sig")).read_text()
-    assert manifest.verify(body, sig, manifest.public_key_b64(sk))
-    assert json.loads(body) == m
-    # nada mudou → mesmo manifesto (o app não vê "atualização" à toa)
-    again = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), src, out, state, sk)
-    assert again["version"] == m["version"] and again["files"] == m["files"]
+def test_pacote_da_uf_como_no_qfield_sem_satelite_nem_municipios():
+    """Mapa base vetorial OSM + camadas do projeto (rede, clientes, endereços); satélite e municípios só como legado."""
+    from shub_pipeline import layout
+    assert layout.BASE_KINDS == ("network", "clients", "addresses", "basemap")
+    assert layout.delivered_name("ro", "basemap") == "padrao_ro.pmtiles"
+    assert set(layout.LEGACY_KINDS) == {"municipalities", "satellite_uf", "satellite_detail", "basemap_uf"}
+    assert not set(layout.LEGACY_KINDS) & set(layout.DELIVERED)
 
 
 # ---------- padrão de nomes do Drive (layout) ----------
@@ -219,7 +141,7 @@ def test_build_area_manifesto_assinado_e_versao_estavel(tmp_path, pmtiles):
 def test_layout_nomes_padrao_e_fontes_antigas(tmp_path):
     from shub_pipeline import layout
     assert layout.is_standard_name("rede_ro.sqlite")
-    assert layout.is_standard_name("satelite-cbers4a_ro_cacoal_z12-16.mbtiles")
+    assert layout.is_standard_name("padrao_ro.pmtiles")
     assert not layout.is_standard_name("Cacoal Poligono.mbtiles")
     assert not layout.is_standard_name("rede_RO.sqlite")
     # nome antigo aceito enquanto o novo não existe; o novo tem prioridade
@@ -240,22 +162,15 @@ def test_layout_readmes():
     assert "`fontes/`" in uf and "`solto.bin`" in uf
     vazio = layout.render_uf("mt", None, [], True)
     assert "Sem dados publicados" in vazio and "rede_mt.gpkg" in vazio
-    f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("satelite-cbers4a_ro_cacoal_z12-16.mbtiles", 5)])
-    assert "Vira rede_<uf>.sqlite" in f and "pasta do município" in f
+    f = layout.render_fontes("ro", [layout.Entry("rede_ro.gpkg", 2**20), layout.Entry("padrao_ro.pmtiles", 5),
+                                    layout.Entry("rede_ro.sqlite.gz", 5), layout.Entry("solto.mbtiles", 5)])
+    assert "Vira rede_<uf>.sqlite" in f and "Arquivo de apoio" in f
+    assert f.count("Pacote da UF: o app só recebe o que o manifesto assinado declara") == 2
     root = layout.render_root({"ro": "2026.11.10.2100", "mt": None}, "2.2.1")
     assert "versão 2.2.1" in root and "`ro/` (versão 2026.11.10.2100)" in root and "`mt/`" in root
-    assert "`ro/cacoal/enderecos_ro_cacoal.sqlite`" in root and "build_area.py" in root
-    com_areas = layout.render_uf("ro", m, [], True, [layout.AreaEntry("cacoal", "Cacoal", "2026.11.12.1500", 2**20),
-                                                     layout.AreaEntry("porto-velho", "Porto Velho", None)])
-    assert "## Municípios" in com_areas and "| `cacoal/` | Cacoal | 2026.11.12.1500 | 1,0 MB |" in com_areas
-    assert "| `porto-velho/` | Porto Velho | sem dados publicados |" in com_areas
-    am = {"area": "cacoal", "name": "Cacoal", "code": "1100049", "version": "2026.11.12.1500", "createdAt": "x",
-          "attribution": ["Imagem CBERS-4A © INPE (CC BY 4.0)"],
-          "files": [{"name": "satelite-cbers4a_ro_cacoal_z12-16.pmtiles", "kind": "satellite_detail", "size": 2**20},
-                    {"name": "enderecos_ro_cacoal.sqlite", "kind": "addresses", "size": 2**20}]}
-    area = layout.render_area("ro", am)
-    assert area.startswith("# ro/cacoal/ — Cacoal (RO, IBGE 1100049)")
-    assert "`manifest_ro_cacoal.json`" in area and "Endereço offline" in area and "CBERS-4A" in area
+    assert "`padrao_<uf>.pmtiles`" in root and "build_region.py" in root
+    for word in ("município", "satelite", "build_area", "build_uf", "areas_"):
+        assert word not in root and word not in uf, word
 
 
 # ---------- banco de endereço offline ----------
@@ -283,50 +198,103 @@ def test_enderecos_nome_e_banco(tmp_path):
     quadrado = [[(-61.45, -11.44), (-61.43, -11.44), (-61.43, -11.42), (-61.45, -11.42), (-61.45, -11.44)]]
     out = tmp_path / "enderecos_xx.sqlite"
     n = A.build(out, [("Avenida Porto Velho", [[(-61.4466, -11.44), (-61.4466, -11.42)]])],
-                [("Centro", True, quadrado)], [("Avenida Paraná", -61.4604, -11.4322)], meta={"fonte": "teste"})
-    assert n == {"via": 1, "area": 1, "ponto": 1}
+                [("Centro", True, quadrado)], [("Avenida Paraná", -61.4604, -11.4322)], meta={"fonte": "teste"},
+                logradouros=[("Avenida Paraná", "Centro", "Cacoal", -61.4604, -11.4322),
+                             ("Avenida Porto Velho", None, "Cacoal", -61.4466, -11.43)])
+    assert n == {"via": 1, "area": 1, "ponto": 1, "logradouro": 2}
     db = sqlite3.connect(out)
     assert db.execute("SELECT bairro, urbano FROM area").fetchone() == ("Centro", 1)
     assert decode_parts(db.execute("SELECT geom FROM via").fetchone()[0])[0][0] == (-61.4466, -11.44)
     hit = db.execute("SELECT p.nome FROM ponto_rtree r JOIN ponto p ON p.id = r.id WHERE r.min_lon <= -61.46 AND r.max_lon >= -61.461").fetchall()
     assert hit == [("Avenida Paraná",)]
-    assert db.execute("SELECT value FROM meta WHERE key='count_ponto'").fetchone() == ("1",)
-    assert db.execute("SELECT value FROM meta WHERE key='schema'").fetchone() is not None
+    meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
+    assert meta["count_ponto"] == "1" and meta["count_logradouro"] == "2" and meta["enderecos_schema"] == "3"
+    assert meta["schema"] is not None
 
 
-def test_build_area_recorte_deterministico_e_origem_sem_licenca(tmp_path, pmtiles):
-    import build_area
+def test_logradouro_com_busca_igual_a_da_rede_e_dos_clientes(tmp_path):
+    """Contrato com o app (AddressDb.kt): logradouro_fts (FTS4 sem conteúdo, docid = logradouro.id, coluna termos =
+    normalize(nome bairro município)); a consulta é a mesma das outras buscas: termos normalizados com `*`."""
+    import sqlite3
+    from shub_pipeline import addresses as A, common
+    out = tmp_path / "enderecos_xx.sqlite"
+    A.build(out, [], [], [], logradouros=[("Avenida Paraná", "Jardim Clodoaldo", "Cacoal", -61.46, -11.43),
+                                          ("Rua São João", None, "Ji-Paraná", -61.9, -10.9)])
+    db = sqlite3.connect(out)
+    cols = [(r[1], r[2], r[3]) for r in db.execute("PRAGMA table_info(logradouro)")]
+    assert cols == [("id", "INTEGER", 0), ("nome", "TEXT", 1), ("bairro", "TEXT", 0), ("municipio", "TEXT", 0),
+                    ("lon", "REAL", 1), ("lat", "REAL", 1)]
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE name = 'logradouro_fts'").fetchone()[0]
+    assert "fts4" in sql and 'content=""' in sql.replace(" ", "") and "termos" in sql
+
+    def busca(texto):
+        q = " ".join(t + "*" for t in common.normalize(texto).split())
+        return db.execute("SELECT l.nome, l.bairro, l.municipio FROM logradouro_fts JOIN logradouro l "
+                          "ON l.id = logradouro_fts.docid WHERE logradouro_fts MATCH ?", (q,)).fetchall()
+
+    assert busca("av parana clodo") == [("Avenida Paraná", "Jardim Clodoaldo", "Cacoal")]
+    assert busca("SÃO JOÃO ji") == [("Rua São João", None, "Ji-Paraná")]
+    assert busca("parana") == [("Avenida Paraná", "Jardim Clodoaldo", "Cacoal"), ("Rua São João", None, "Ji-Paraná")]
+    assert common.quick_check(db) == []
+
+
+def _sectors():
     from shapely.geometry import box
-    state = tmp_path / "enderecos_xx.sqlite"
-    _state_db(state)
-    sk = manifest.load_or_create_key(tmp_path / "k.pem")
-    src, out = tmp_path / "src", tmp_path / "out"
-    (src / "teste").mkdir(parents=True)
-    geom = box(-61.5, -11.5, -61.4, -11.4)
-    m1 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
-    sha1 = m1["files"][0]["sha256"]
-    m2 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
-    assert m2["files"][0]["sha256"] == sha1 and m2["version"] == m1["version"], "recorte refeito é idêntico"
-    assert m1["attribution"][0].startswith("Endereços: IBGE")
-    # satélite Google / operacional é empacotado com sucesso (trava de licença removida)
-    pmtiles(src / "teste" / "satelite-google_xx_teste_z14-19.pmtiles", zooms=(14, 19))
-    m3 = build_area.build_one("xx", "1100000", "Teste", geom, src, out, state, sk)
-    assert any(f["kind"] == "satellite_detail" for f in m3["files"])
-    assert "sHub / Operação de Campo Rondônia" in m3["attribution"]
+    from shub_pipeline.addresses import Sector
+    return [Sector("Centro", True, box(-61.45, -11.45, -61.40, -11.40), "Cacoal", "1100049"),
+            Sector(None, False, box(-61.40, -11.45, -61.30, -11.40), "Cacoal", "1100049"),
+            Sector("Vila", True, box(-61.95, -10.95, -61.85, -10.85), "Ji-Paraná", "1100122")]
 
 
-def test_indice_de_areas_so_com_arquivos_completos():
-    import base64
-    from shub_pipeline import areas
-    man = json.dumps({"name": "Cacoal", "version": "1", "code": "1100049",
-                      "files": [{"name": "a.sqlite", "size": 1}, {"name": "b.pmtiles", "size": 2}]}).encode()
-    ok = {"id": "cacoal", "code": "1100049", "name": "Cacoal", "version": "1", "size": 3,
-          "manifest": base64.b64encode(man).decode(), "signature": "S", "links": {"a.sqlite": "ID_A_123456", "b.pmtiles": "ID_B_123456"}}
-    incompleto = {**ok, "id": "ji-parana", "links": {"a.sqlite": "ID_A_123456"}}
-    sem_manifesto = {"id": "vilhena", "name": "vilhena", "version": None, "size": 0}
-    idx = json.loads(areas.render_index([ok, incompleto, sem_manifesto]))
-    assert [a["id"] for a in idx["areas"]] == ["cacoal"]
-    assert idx["areas"][0]["links"] == {"a.sqlite": "ID_A_123456", "b.pmtiles": "ID_B_123456"}
+def test_logradouros_do_cnefe_um_por_municipio_no_endereco_mais_central():
+    from shub_pipeline.addresses import CnefeRow, streets
+    cnefe = [CnefeRow("RUA DAS FLORES", "", lon, -11.42) for lon in (-61.44, -61.43, -61.41)]   # centróide -61.4267
+    cnefe += [CnefeRow("RUA DAS FLORES", "", -61.9, -10.9),             # mesmo nome em outro município
+              CnefeRow("RUA SEM SETOR", "", -50.0, -10.0)]                 # fora de todos os setores
+    got = streets(cnefe, [], _sectors(), {"rua das flores": "Rua das Flores"})
+    assert got == [("Rua Sem Setor", None, None, -50.0, -10.0),
+                   ("Rua das Flores", "Centro", "Cacoal", -61.43, -11.42),
+                   ("Rua das Flores", "Vila", "Ji-Paraná", -61.9, -10.9)]
+
+
+def test_rua_do_osm_entra_so_sem_endereco_do_cnefe_no_municipio():
+    from shub_pipeline.addresses import CnefeRow, streets
+    cnefe = [CnefeRow("RUA DAS FLORES", "", -61.44, -11.42)]
+    roads = [("Rua das Flores", [[(-61.44, -11.43), (-61.44, -11.41)]]),         # já tem CNEFE em Cacoal
+             ("Linha 184", [[(-61.39, -11.42), (-61.38, -11.42)],                 # trecho curto
+                            [(-61.37, -11.42), (-61.33, -11.42)]]),                # maior trecho: meio em -61.35 (rural)
+             ("Linha 184", [[(-61.92, -10.90), (-61.90, -10.90)]]),                # outro município: outra linha
+             ("Rua da Bolívia", [[(-65.0, -11.0), (-64.9, -11.0)]])]               # fora da cobertura
+    got = streets(cnefe, roads, _sectors(), {})
+    assert [r[:3] for r in got] == [("Linha 184", None, "Cacoal"), ("Rua das Flores", "Centro", "Cacoal"),
+                                    ("Linha 184", "Vila", "Ji-Paraná")], "a rua do CNEFE não repete; fora da cobertura não entra"
+    assert got[0][3:] == pytest.approx((-61.35, -11.42)), "meio do maior trecho"
+    assert got[1][3:] == (-61.44, -11.42), "ponto do CNEFE"
+    assert got[2][3:] == pytest.approx((-61.91, -10.9))
+
+
+def test_enderecos_das_fontes_com_ruas_do_mapa_padrao(tmp_path):
+    """build_from_sources: via (ruas do padrao_<uf> vetorial), ponto e area do IBGE e logradouro dos três."""
+    import sqlite3
+    import zipfile
+    from shapely.geometry import box
+    from shub_pipeline import addresses as A, checks
+    from test_regions import road_pmtiles, sectors_gpkg
+    head = "NV_GEO_COORD;LATITUDE;LONGITUDE;NOM_TIPO_SEGLOGR;NOM_TITULO_SEGLOGR;NOM_SEGLOGR;DSC_LOCALIDADE"
+    cnefe = tmp_path / "cnefe.zip"
+    with zipfile.ZipFile(cnefe, "w") as z:
+        z.writestr("XX.csv", "\n".join([head, "1;-12.95;-59.95;RUA;;PERTO;CENTRO", "1;-12.95;-59.96;AVENIDA;;BRASIL;CENTRO"]))
+    setores = sectors_gpkg(tmp_path / "setores.gpkg", [(box(-60.1, -13.1, -59.9, -12.9), "1", "Centro", "Comodoro", "5103304")])
+    padrao = road_pmtiles(tmp_path / "padrao_xx.pmtiles", {(-60.0, -13.0): "Rua Perto", (-59.95, -12.95): "Rua Nova"})
+    out = tmp_path / "enderecos_xx.sqlite"
+    counts = A.build_from_sources(out, padrao, {"cnefe": cnefe, "setores": setores}, box(-60.1, -13.1, -59.9, -12.9),
+                                  meta={"source": "teste"})
+    assert counts["via"] >= 1 and counts["ponto"] == 2 and counts["area"] == 1
+    db = sqlite3.connect(out)
+    nomes = sorted(r[0] for r in db.execute("SELECT nome FROM logradouro"))
+    assert nomes == ["Avenida Brasil", "Rua Nova", "Rua Perto"], "Rua Perto: grafia do OSM no nome do CNEFE, sem repetir"
+    assert db.execute("SELECT DISTINCT municipio FROM logradouro").fetchall() == [("Comodoro",)]
+    checks.check_sqlite(out, "addresses")
 
 
 # ---------- publicação no Drive (Drive simulado) ----------
@@ -412,42 +380,37 @@ def test_publicacao_nunca_troca_conteudo_de_id_publicado(tmp_path):
     assert d.files[v1_id]["trashed"]
 
 
-def test_publica_area_e_indice_com_ids_novos(tmp_path):
-    import base64
+def test_publica_o_pacote_em_fontes_e_o_readme_na_pasta_da_uf(tmp_path):
     from shub_pipeline import publish
     d = FakeDrive()
-    uf_folder = d.folder("ro", create=True)
-    out = tmp_path / "cacoal"
+    out = tmp_path / "ro"
     out.mkdir()
-    (out / "enderecos_ro_cacoal.sqlite").write_bytes(b"end")
-    m = {"area": "cacoal", "code": "1100049", "name": "Cacoal", "version": "1", "createdAt": "x", "attribution": [],
-         "files": [{"kind": "addresses", "name": "enderecos_ro_cacoal.sqlite", "size": 3, "sha256": "s"}]}
-    (out / "manifest_ro_cacoal.json").write_text(json.dumps(m))
-    (out / "manifest_ro_cacoal.json.sig").write_text("SIG")
-    e = publish.publish_area(d, "ro", uf_folder, m, out, log=lambda t: None)
-    publish.write_index(d, "ro", uf_folder, [e], log=lambda t: None)
-    publish.write_readme(d, "ro", uf_folder, [e], log=lambda t: None)
-    assert publish.published_areas(d, "ro", uf_folder) == [e], "o índice publicado é relido numa leitura só"
-    idx_file = next(f for f in d.list(uf_folder) if f.name == "areas_ro.json")
-    idx = json.loads(d.read_bytes(idx_file.id))
-    a = idx["areas"][0]
-    assert a["id"] == "cacoal" and a["signature"] == "SIG" and json.loads(base64.b64decode(a["manifest"])) == m
-    assert d.files[a["links"]["enderecos_ro_cacoal.sqlite"]]["data"] == b"end"
-    readme = d.read_bytes(next(f for f in d.list(uf_folder) if f.name == "README.md").id).decode()
-    assert "`cacoal/` | Cacoal | 1" in readme and "areas_ro.json" in readme
+    (out / "rede_ro.sqlite").write_bytes(b"rede")
+    m = {"name": "Rondônia", "version": "1", "createdAt": "x", "attribution": [],
+         "files": [{"kind": "network", "name": "rede_ro.sqlite", "size": 4, "sha256": "s"}]}
+    (out / "manifest_ro.json").write_text(json.dumps(m))
+    (out / "manifest_ro.json.sig").write_text("SIG")
+    folder = publish.publish_region(d, "ro", out, [out / "rede_ro.sqlite"], log=lambda t: None)
+    fontes = d.folder("fontes", parent=folder)
+    assert {f.name for f in d.list(fontes)} == {"rede_ro.sqlite", "manifest_ro.json", "manifest_ro.json.sig"}
+    readme = d.read_bytes(next(f for f in d.list(folder) if f.name == "README.md").id).decode()
+    assert "versão 1" in readme and "`rede_ro.sqlite`" in readme and "`fontes/`" in readme
+    assert "areas_ro.json" not in readme and "Municípios" not in readme
+    # README refeito sem o manifesto em mãos: lido de <uf>/fontes/
+    publish.write_readme(d, "ro", folder, log=lambda t: None)
+    readme = d.read_bytes(next(f for f in d.list(folder) if f.name == "README.md").id).decode()
+    assert "versão 1" in readme
 
 
 def test_manifesto_validado_antes_de_assinar(tmp_path):
-    f = tmp_path / "enderecos_ro_x.sqlite"
+    f = tmp_path / "enderecos_ro.sqlite"
     f.write_bytes(b"a")
-    area = {"uf": "RO", "id": "x", "code": "1100049", "name": "X", "bounds": [0, 0, 1, 1], "center": [0.5, 0.5, 11]}
-    assert manifest.build_area(area, [("addresses", f)], "1")["code"] == "1100049"
-    with pytest.raises(ValueError, match="código inválidos"):
-        manifest.build_area({**area, "code": "11"}, [("addresses", f)], "1")
+    region = {"uf": "RO", "name": "R", "bounds": [0, 0, 1, 1], "center": [0.5, 0.5, 6]}
+    assert manifest.validate(manifest.build(region, [("addresses", f)], "1"))["files"][0]["kind"] == "addresses"
     with pytest.raises(ValueError, match="repetido"):
-        manifest.build_area(area, [("addresses", f), ("addresses", f)], "1")
+        manifest.validate(manifest.build(region, [("addresses", f), ("addresses", f)], "1"))
     with pytest.raises(ValueError, match="bounds"):
-        manifest.validate(manifest.build({**area, "bounds": [0, 0, 1]}, [("addresses", f)], "1"))
+        manifest.validate(manifest.build({**region, "bounds": [0, 0, 1]}, [("addresses", f)], "1"))
 
 
 def _fake_upload_session(monkeypatch, responses):
@@ -509,20 +472,6 @@ def test_validacao_de_nome_igual_a_do_app(tmp_path):
             manifest.validate(m)
 
 
-def test_satelite_empacotado_sem_fonte_e_mantido_e_aceito(tmp_path, pmtiles):
-    """Sem a fonte neste PC, o satélite já empacotado é mantido (publicar sem ele apagaria a camada dos celulares)."""
-    import build_area
-    from shapely.geometry import box
-    state = tmp_path / "enderecos_xx.sqlite"
-    _state_db(state)
-    out = tmp_path / "out"
-    (out / "teste").mkdir(parents=True)
-    pmtiles(out / "teste" / "satelite-google_xx_teste_z14-19.pmtiles", zooms=(14, 19))
-    m = build_area.build_one("xx", "1100000", "Teste", box(-61.5, -11.5, -61.4, -11.4), tmp_path / "src", out, state,
-                             manifest.load_or_create_key(tmp_path / "k.pem"))
-    assert any(f["name"] == "satelite-google_xx_teste_z14-19.pmtiles" for f in m["files"])
-
-
 # ---------- 2.5.0: transporte gzip e canal ----------
 
 def test_gzip_transporte_deterministico_e_declarado(tmp_path):
@@ -532,7 +481,7 @@ def test_gzip_transporte_deterministico_e_declarado(tmp_path):
     pm = tmp_path / "padrao_xx.pmtiles"
     pm.write_bytes(b"PMTiles\x03")
     m = manifest.build({"uf": "XX", "name": "X", "bounds": [0, 0, 1, 1], "center": [0, 0, 6]},
-                       [("network", f), ("basemap_uf", pm)], "1")
+                       [("network", f), ("basemap", pm)], "1")
     manifest.validate(m)
     t = m["files"][0]["transport"]
     gz = tmp_path / "rede_xx.sqlite.gz"
@@ -548,25 +497,6 @@ def test_gzip_transporte_deterministico_e_declarado(tmp_path):
     bad["files"][0]["transport"]["name"] = "outro.gz"
     with pytest.raises(ValueError, match="transporte inválido"):
         manifest.validate(bad)
-
-
-def test_indice_tem_link_do_transporte_e_publicacao_sobe_o_gz(tmp_path):
-    import base64
-    from shub_pipeline import areas, publish
-    d = FakeDrive()
-    uf_folder = d.folder("ro", create=True)
-    out = tmp_path / "cacoal"
-    out.mkdir()
-    db = out / "enderecos_ro_cacoal.sqlite"
-    db.write_bytes(b"SQLite format 3\x00" * 100)
-    area = {"uf": "RO", "id": "cacoal", "code": "1100049", "name": "Cacoal", "bounds": [0, 0, 1, 1], "center": [0, 0, 11]}
-    m = manifest.build_area(area, [("addresses", db)], "1")
-    (out / "manifest_ro_cacoal.json").write_bytes(manifest.canonical(m))
-    (out / "manifest_ro_cacoal.json.sig").write_text("SIG")
-    e = publish.publish_area(d, "ro", uf_folder, m, out, log=lambda t: None)
-    assert set(e["links"]) == {"enderecos_ro_cacoal.sqlite", "enderecos_ro_cacoal.sqlite.gz"}
-    assert json.loads(base64.b64decode(e["manifest"]))["files"][0]["transport"]["name"] == "enderecos_ro_cacoal.sqlite.gz"
-    assert areas.index_entry("cacoal", manifest.canonical(m), "S", {"x": "y"})["links"] == {}
 
 
 def test_canal_de_teste_publica_na_pasta_teste():
@@ -593,19 +523,122 @@ def test_gzip_refeito_quando_o_conteudo_muda_mesmo_com_data_antiga(tmp_path):
     assert gzip.decompress(gz.read_bytes()) == f.read_bytes()
 
 
-def test_google_satellite_origin_and_attribution():
-    from pathlib import Path
-    from shub_pipeline import areas
-    
-    assert areas.satellite_origin(Path("satelite-google_ro_cacoal_z14-17.pmtiles")) == "google"
-    assert areas.satellite_origin(Path("cacoal_completo_google_z14-17.pmtiles")) == "google"
-    assert areas.satellite_origin(Path("satelite-cbers4a_ro_cacoal_z12-16.pmtiles")) == "cbers4a"
-    assert areas.satellite_origin(Path("satelite-esri_ro_cacoal_z14-18.pmtiles")) == "esri"
-    
-    files = [("satellite_detail", Path("satelite-google_ro_cacoal_z14-17.pmtiles"))]
-    attr = areas.attribution(files)
-    assert attr == ["sHub / Operação de Campo Rondônia"]
-    
-    # Custom unknown origin also falls back safely
-    files_custom = [("satellite_detail", Path("satelite-custom_ro_cacoal_z14-17.pmtiles"))]
-    assert areas.attribution(files_custom) == ["sHub / Operação de Campo Rondônia"]
+def test_drive_list_pagina_e_valida_id(monkeypatch):
+    from shub_pipeline.drive import Drive
+    pages = [
+        {"files": [{"id": "1", "name": "a", "size": "10", "mimeType": "text/plain"}], "nextPageToken": "p2"},
+        {"files": [{"id": "2", "name": "b", "size": "20", "mimeType": "text/plain"}]},
+    ]
+    urls = []
+    d = Drive(token="tok")
+    monkeypatch.setattr(d, "_json", lambda url: (urls.append(url), pages.pop(0))[1])
+    got = d.list("folder_OK-1")
+    assert [f.id for f in got] == ["1", "2"]
+    assert len(urls) == 2 and "pageToken=p2" in urls[1]
+    with pytest.raises(ValueError, match="inválido"):
+        d.list("bad' or '1'='1")
+
+
+def test_drive_req_403_nao_renova_token_e_401_renova(monkeypatch):
+    import io
+    import urllib.error
+    from shub_pipeline import drive as D
+
+    calls = {"token": 0}
+    monkeypatch.setattr(D.Drive, "_gcloud_token", staticmethod(lambda: (calls.__setitem__("token", calls["token"] + 1), "ya29.new")[1]))
+    d = D.Drive(token="ya29.old")
+
+    def urlopen_403(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(b"quota"))
+
+    monkeypatch.setattr(D.urllib.request, "urlopen", urlopen_403)
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        d._req("https://example.com")
+    assert exc.value.code == 403 and calls["token"] == 0
+
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    attempts = []
+
+    def urlopen_401(req, timeout=0):
+        attempts.append(req.headers.get("Authorization"))
+        if len(attempts) == 1:
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b"expired"))
+        return Resp(b"ok")
+
+    monkeypatch.setattr(D.urllib.request, "urlopen", urlopen_401)
+    with d._req("https://example.com") as r:
+        assert r.read() == b"ok"
+    assert calls["token"] == 1 and attempts == ["Bearer ya29.old", "Bearer ya29.new"]
+
+
+def test_upload_retenta_http_exception_e_respeita_limite(monkeypatch, tmp_path):
+    import http.client
+    import io
+    import urllib.error
+    from shub_pipeline import drive as D
+
+    class Ctx(io.BytesIO):
+        headers = {"Location": "https://upload/sessao"}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(D.Drive, "_req", lambda self, *a, **k: Ctx())
+    monkeypatch.setattr(D.time, "sleep", lambda s: None)
+
+    responses = [
+        ("http_exc", None),
+        ("308", "bytes=0-4"),
+        ("200", "ID_HTTP_EXC"),
+    ]
+
+    def urlopen(req, timeout=0):
+        kind, value = responses.pop(0)
+        if kind == "http_exc":
+            raise http.client.RemoteDisconnected("conexão fechada")
+        if kind == "308":
+            raise urllib.error.HTTPError(req.full_url, 308, "", {"Range": value} if value else {}, None)
+        return Ctx(json.dumps({"id": value}).encode())
+
+    monkeypatch.setattr(D.urllib.request, "urlopen", urlopen)
+    f = tmp_path / "b.bin"
+    f.write_bytes(b"0123456789")
+    assert D.Drive(token="t").upload(f, "pasta", new=True, chunk=5) == "ID_HTTP_EXC"
+
+    # Limite exato de RETRIES falhas seguidas
+    d, _ = _fake_upload_session(monkeypatch, [("net", None)] * D.RETRIES)
+    with pytest.raises(RuntimeError, match=f"falhou {D.RETRIES} vezes seguidas"):
+        d.upload(f, "pasta", new=True, chunk=5)
+
+
+def test_clients_rejeita_nao_finito_e_json_invalido(tmp_path):
+    src = tmp_path / "uc_inf.json"
+    src.write_text('[{"CDC":"1","CLIENTE":"A","MEDIDOR":"M","LATITUDE":Infinity,"LONGITUDE":-61.4}]', encoding="utf-8")
+    out = tmp_path / "clientes_inf.sqlite"
+    st = clients.build(src, out, log=lambda *_: None)
+    assert st["without_coords"] == 1
+
+    bad = tmp_path / "uc_bad.json"
+    for payload in ("{}", "123", '["x"]'):
+        bad.write_text(payload, encoding="utf-8")
+        with pytest.raises(ValueError):
+            clients.build(bad, tmp_path / "clientes_bad.sqlite", log=lambda *_: None)
+
+
+def test_addresses_roads_in_zone_sem_pool_para_poucos_tiles_e_bbox_vazio(monkeypatch, tmp_path):
+    from shapely.geometry import box
+    from shub_pipeline import addresses as A
+    from test_regions import road_pmtiles
+
+    assert A._bbox([]) == (0.0, 0.0, 0.0, 0.0)
+
+    def boom(*a, **k):
+        raise AssertionError("ProcessPoolExecutor não deveria ser criado para <= 8 tiles")
+
+    monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", boom)
+    p = road_pmtiles(tmp_path / "padrao_xx.pmtiles", {(-60.0, -13.0): "Rua Curta"})
+    assert list(A.roads_in_zone(p, box(-50.0, -13.0, -49.0, -12.0))) == []
+    got = list(A.roads_in_zone(p, box(-60.1, -13.1, -59.9, -12.9)))
+    assert [name for name, _ in got] == ["Rua Curta"]

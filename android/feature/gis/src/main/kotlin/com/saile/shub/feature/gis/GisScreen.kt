@@ -49,7 +49,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.saile.shub.core.designsystem.ShubColors
 import com.saile.shub.core.geo.LatLon
-import com.saile.shub.core.map.BaseMap
 import com.saile.shub.core.map.MapStyle
 import com.saile.shub.core.map.NetworkSymbols
 import com.saile.shub.data.device.ExternalApps
@@ -161,7 +160,11 @@ fun GisScreen(
     LaunchedEffect(map, region.uf) {
         val m = map ?: return@LaunchedEffect
         val b = region.manifest.bounds
-        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(b[3] + 0.5, b[2] + 0.5, b[1] - 0.5, b[0] - 0.5))
+        val north = (b[3] + 0.5).coerceIn(-85.0511, 85.0511)
+        val south = (b[1] - 0.5).coerceIn(-85.0511, 85.0511)
+        val east = (b[2] + 0.5).coerceIn(-180.0, 180.0)
+        val west = (b[0] - 0.5).coerceIn(-180.0, 180.0)
+        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(maxOf(north, south), maxOf(east, west), minOf(north, south), minOf(east, west)))
         if (shownRegion != null && shownRegion != region.uf) {
             val (c, z) = controller.regionCamera()
             m.cameraPosition = CameraPosition.Builder().target(LatLng(c.lat, c.lon)).zoom(z).build()
@@ -169,17 +172,13 @@ fun GisScreen(
         shownRegion = region.uf
     }
 
-    // estilo: recarrega ao trocar a região ou o mapa base; os ícones entram junto com o estilo
-    LaunchedEffect(map, region, ui.baseMode) {
+    // estilo: recarrega ao trocar a região (ou o pacote dela); os ícones entram junto com o estilo
+    LaunchedEffect(map, region) {
         val m = map ?: return@LaunchedEffect
         controller.renderer = null
         style = null
-        // camada Padrão (2.8.0): o padrao_<uf> do pacote da UF (Google, raster) ou, sem ele, o mapa da raiz (2.7.0)
-        val standard = region.basemap?.let { BaseMap(it, region.basemapRaster) }
-            ?: region.worldBasemap?.let { BaseMap(it, region.worldBasemapRaster) }
-        // nomes das ruas sobre o satélite só de um mapa vetorial (pacote antigo); o raster do Google não tem rótulos
-        val labels = region.basemap?.takeUnless { region.basemapRaster }
-        val json = MapStyle.build(ui.baseMode, standard, region.satellite, region.satelliteDetails, streetNames = true, labels = labels)
+        // mapa base vetorial da UF (padrao_<uf>, OpenStreetMap) e a rede elétrica por cima, como num projeto do QField
+        val json = MapStyle.build(region.basemap)
         val builder = Style.Builder().fromJson(json)
         icons.forEach { (id, bmp) -> builder.withImage(id, bmp) }
         m.setStyle(builder) { s ->
@@ -208,7 +207,6 @@ fun GisScreen(
     LaunchedEffect(map, controller) {
         val m = map ?: return@LaunchedEffect
         controller.camera.collect { req ->
-            req ?: return@collect
             if (controller.ui.value.following) {   // ir até um resultado: parar de seguir o GPS (senão ele puxa de volta)
                 controller.setFollowing(false)
                 runCatching { m.locationComponent.cameraMode = CameraMode.NONE }
@@ -285,7 +283,7 @@ fun GisScreen(
             MessageBar(it, { message = null }, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 80.dp))
         }
 
-        if (showSettings) GisSettingsScreen(ui, region, icons, controller, onBack = { showSettings = false })
+        if (showSettings) GisSettingsScreen(ui, icons, controller, onBack = { showSettings = false })
     }
 }
 

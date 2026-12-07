@@ -13,6 +13,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
+import com.saile.shub.core.common.Formats
+import com.saile.shub.core.geo.Geodesy
 import com.saile.shub.core.geo.LatLon
 import com.saile.shub.data.device.UnmeteredWifi
 import org.json.JSONArray
@@ -254,18 +256,22 @@ typealias PlaceLookup = (LatLon) -> OfflinePlace?
  */
 class AddressResolver(context: Context, private val place: PlaceLookup) {
     private val context = context.applicationContext
-    private val geocoder = Geocoder(this.context, Locale("pt", "BR"))
+    private val geocoder = Geocoder(this.context, Formats.PT_BR)
+    private val cacheLock = Any()
     private var last: Pair<LatLon, String?>? = null
     private var lastHadStreet = false
     private var lastWasOnline = false
 
-    @Synchronized
     @Suppress("DEPRECATION")
     fun resolve(p: LatLon): String? {
         val online = Geocoder.isPresent() && UnmeteredWifi.available(context)
         // repete o último resultado perto do mesmo ponto; só refaz se agora o Wi-Fi permite completar o que faltou
-        // (o Geocoder é consultado uma vez por lugar, não a cada leitura do GPS)
-        last?.let { (at, value) -> if (distanceM(at, p) < SAME_PLACE_M && (lastHadStreet || lastWasOnline || !online)) return value }
+        // ou se o resultado anterior era nulo sem rede (ex.: OfflineData ainda carregando).
+        synchronized(cacheLock) {
+            last?.let { (at, value) ->
+                if (distanceM(at, p) < SAME_PLACE_M && (lastHadStreet || lastWasOnline || (value != null && !online))) return value
+            }
+        }
         val offline = runCatching { place(p) }.getOrNull()
         val askOnline = online && offline?.urban != false && (offline?.street == null || offline.district == null)
         val geo = if (askOnline) runCatching { geocoder.getFromLocation(p.lat, p.lon, 1)?.firstOrNull() }.getOrNull() else null
@@ -276,9 +282,11 @@ class AddressResolver(context: Context, private val place: PlaceLookup) {
             city = offline?.city ?: geo?.locality ?: geo?.subAdminArea,
             uf = offline?.uf ?: geo?.adminArea,
         )
-        last = p to value
-        lastHadStreet = street != null
-        lastWasOnline = online
+        synchronized(cacheLock) {
+            last = p to value
+            lastHadStreet = street != null
+            lastWasOnline = online
+        }
         return value
     }
 
@@ -286,10 +294,6 @@ class AddressResolver(context: Context, private val place: PlaceLookup) {
         /** Abaixo desta distância o endereço é considerado o mesmo (e um resultado atrasado ainda vale). */
         const val SAME_PLACE_M = 30.0
 
-        fun distanceM(a: LatLon, b: LatLon): Double {
-            val dLat = Math.toRadians(b.lat - a.lat)
-            val dLon = Math.toRadians(b.lon - a.lon) * Math.cos(Math.toRadians(a.lat))
-            return 6_371_000 * Math.sqrt(dLat * dLat + dLon * dLon)
-        }
+        fun distanceM(a: LatLon, b: LatLon): Double = Geodesy.distance(a, b)
     }
 }

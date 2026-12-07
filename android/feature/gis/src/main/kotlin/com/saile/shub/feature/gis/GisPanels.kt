@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Signpost
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,7 +67,7 @@ internal fun SearchBar(ui: GisUi, onBack: () -> Unit, onQuery: (String) -> Unit,
                 value = ui.query,
                 onValueChange = onQuery,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.gis_uc_medidor_cliente_ativo_ou_coordenada), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(stringResource(R.string.gis_busca), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 colors = TextFieldDefaults.colors(
@@ -92,7 +93,7 @@ internal fun SearchResults(results: List<SearchHit>) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        when (h.kind) { "uc" -> Icons.Filled.Home; "net" -> Icons.Filled.ElectricBolt; else -> Icons.Filled.Place },
+                        when (h.kind) { "uc" -> Icons.Filled.Home; "net" -> Icons.Filled.ElectricBolt; "addr" -> Icons.Filled.Signpost; else -> Icons.Filled.Place },
                         null, tint = when (h.kind) { "uc" -> ShubColors.Route; "net" -> ShubColors.Gis; else -> ShubColors.Primary },
                     )
                     Spacer(Modifier.width(12.dp))

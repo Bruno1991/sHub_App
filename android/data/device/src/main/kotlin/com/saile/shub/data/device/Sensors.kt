@@ -8,11 +8,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.location.GnssStatus
 import android.location.Location
-import android.os.Handler
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import android.view.Surface
 import android.view.WindowManager
@@ -42,8 +41,6 @@ class LocationTracker(private val context: Context) {
     private fun providers(): List<String> =
         if (hasPermission()) listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER) else listOf(LocationManager.NETWORK_PROVIDER)
 
-    fun isGpsEnabled(): Boolean = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-
     @SuppressLint("MissingPermission")
     fun lastKnown(): Location? = if (!hasAnyPermission()) null else
         providers()
@@ -64,31 +61,17 @@ class LocationTracker(private val context: Context) {
         lastKnown()?.takeIf { System.currentTimeMillis() - it.time < 120_000 }?.let { best = it; trySend(it) }
         for (p in providers()) {
             if (runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) {
-                lm.requestLocationUpdates(p, intervalMs, 0f, listener, Looper.getMainLooper())
+                runCatching { lm.requestLocationUpdates(p, intervalMs, 0f, listener, Looper.getMainLooper()) }
             }
         }
-        awaitClose { lm.removeUpdates(listener) }
-    }.conflate()
-
-    /** Satélites (usados no fix, visíveis), pelo status GNSS do aparelho. */
-    @SuppressLint("MissingPermission")
-    fun satellites(): Flow<Pair<Int, Int>> = callbackFlow {
-        if (!hasPermission()) { close(); return@callbackFlow }
-        val cb = object : GnssStatus.Callback() {
-            override fun onSatelliteStatusChanged(status: GnssStatus) {
-                var used = 0
-                for (i in 0 until status.satelliteCount) if (status.usedInFix(i)) used++
-                trySend(used to status.satelliteCount)
-            }
-        }
-        lm.registerGnssStatusCallback(cb, Handler(Looper.getMainLooper()))
-        awaitClose { lm.unregisterGnssStatusCallback(cb) }
+        awaitClose { runCatching { lm.removeUpdates(listener) } }
     }.conflate()
 }
 
 /** Azimute magnético→verdadeiro em graus (0 = norte), suavizado, já corrigido pela rotação da tela. */
 class HeadingSensor(private val context: Context) {
     private val sm = context.getSystemService(SensorManager::class.java)
+    private val wm = context.getSystemService(WindowManager::class.java)
 
     val available: Boolean get() = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
 
@@ -104,8 +87,12 @@ class HeadingSensor(private val context: Context) {
             override fun onSensorChanged(e: SensorEvent) {
                 SensorManager.getRotationMatrixFromVector(rot, e.values)
                 // câmera apontando para frente (aparelho em pé): eixo Y do mundo pela traseira do aparelho
-                @Suppress("DEPRECATION")
-                val rotation = context.getSystemService(WindowManager::class.java).defaultDisplay.rotation
+                val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { context.display?.rotation }.getOrNull() ?: Surface.ROTATION_0
+                } else {
+                    @Suppress("DEPRECATION")
+                    wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+                }
                 val (x, y) = when (rotation) {
                     Surface.ROTATION_90 -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
                     Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Z to SensorManager.AXIS_X

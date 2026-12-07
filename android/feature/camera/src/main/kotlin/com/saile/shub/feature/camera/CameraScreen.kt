@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,7 +115,8 @@ private fun CameraPage(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val painter = remember { StampPainter(context) }
-    val address = remember { AddressResolver(context, place) }
+    val currentPlace by rememberUpdatedState(place)
+    val address = remember { AddressResolver(context) { currentPlace(it) } }
     val tracker = remember { LocationTracker(context) }
     val sound = remember { MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK); load(MediaActionSound.START_VIDEO_RECORDING); load(MediaActionSound.STOP_VIDEO_RECORDING) } }
 
@@ -137,6 +139,8 @@ private fun CameraPage(
     val stamp = remember { StampHolder() }
     stamp.prefs = prefs
     val ui = remember { CameraUi() }
+    // StampPainter não é thread-safe: `painter` acima roda só na thread "sFotoOverlay" (prévia/vídeo), enquanto
+    // CaptureActions usa uma instância própria serializada por CaptureSaver.photoLock em Dispatchers.Default.
     val actions = remember { CaptureActions(context, repo, ui, stamp, StampPainter(context), sound) }
     var locationRequest by remember { mutableLongStateOf(0L) }
     LaunchedEffect(ui.shotsInFlight, ui.leaveTo) {
@@ -271,7 +275,11 @@ private fun rememberBoundCamera(
         var disposed = false
         future.addListener({
             if (disposed) return@addListener
-            val provider = future.get()
+            val provider = runCatching { future.get() }.getOrElse { t ->
+                Log.e("sFotoCamera", "Falha ao inicializar câmera", t)
+                onFailure()
+                return@addListener
+            }
             val ratio = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
             val preview = Preview.Builder().setResolutionSelector(ratio).build().also { it.surfaceProvider = previewView.surfaceProvider }
             // o efeito na captura de foto faria o CameraX tirar a foto do fluxo da prévia (1440×1080);

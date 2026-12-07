@@ -1,12 +1,9 @@
 package com.saile.shub.data.packages
 
-import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.zip.GZIPInputStream
 
 /**
  * Cabeçalho PMTiles v3 (127 bytes, little-endian). Usado para mostrar zoom, limites e descrição dos mapas
@@ -75,20 +72,5 @@ data class PmtilesHeader(
                 parse(buf)
             }
         }.getOrNull()
-
-        /** Metadados JSON do arquivo (descrição, atribuição…), se forem pequenos (até 1 MB). */
-        fun metadata(file: File, header: PmtilesHeader): JSONObject? = runCatching {
-            if (header.metadataLength <= 0 || header.metadataLength > 1_000_000) return null
-            val raw = ByteArray(header.metadataLength.toInt())
-            RandomAccessFile(file, "r").use { f -> f.seek(header.metadataOffset); f.readFully(raw) }
-            JSONObject(String(decompress(raw, header.internalCompression), Charsets.UTF_8))
-        }.getOrNull()
-
-        /** 1 = sem compressão, 2 = gzip (os dois usados na prática). */
-        fun decompress(raw: ByteArray, compression: Int): ByteArray = when (compression) {
-            0, 1 -> raw
-            2 -> GZIPInputStream(ByteArrayInputStream(raw)).use { it.readBytes() }
-            else -> error("compressão PMTiles $compression não suportada")
-        }
     }
 }

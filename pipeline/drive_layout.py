@@ -2,14 +2,14 @@
 
   .venv\\Scripts\\python.exe drive_layout.py                     # só mostra o plano
   .venv\\Scripts\\python.exe drive_layout.py --apply             # executa
-  .venv\\Scripts\\python.exe drive_layout.py --apply --rename "ro:antigo.mbtiles=satelite-cbers4a_ro_cacoal_z12-16.mbtiles"
+  .venv\\Scripts\\python.exe drive_layout.py --apply --rename "ro:Rede RO.gpkg=rede_ro.gpkg"
 
 O que faz, em cada pasta de UF:
 - arquivos fora do manifesto (fontes, testes) vão para <uf>/fontes/, com o nome padrão (shub_pipeline/layout.py):
   rd_<uf>.gpkg → rede_<uf>.gpkg, uc_<uf>.json → clientes_<uf>.json, e os de --rename;
 - cria <uf>/fontes/ em todas as UFs (estrutura pronta para os próximos estados);
-- grava README.md na raiz, em cada <uf>/ (com a lista de municípios) e em cada <uf>/fontes/; as pastas de
-  município (<uf>/<município>/) não são mexidas (o README delas é do build_area.py).
+- grava README.md na raiz, em cada <uf>/ e em cada <uf>/fontes/ (onde fica o pacote da UF); pastas antigas de
+  município (<uf>/<município>/, legado) não são mexidas.
 Nunca apaga nada e não toca nos arquivos do manifesto (renomear/mover mantém o ID: links continuam valendo).
 """
 from __future__ import annotations
@@ -47,12 +47,14 @@ def main() -> int:
     for folder in sorted((f for f in top if f.mime == FOLDER_MIME and re.fullmatch(r"[a-z]{2}", f.name)), key=lambda f: f.name):
         uf = folder.name
         files = d.list(folder.id)
-        manifest = publish.read_manifest(d, folder.id, f"manifest_{uf}.json")
+        fontes = next((f for f in files if f.mime == FOLDER_MIME and f.name == layout.FONTES), None)
+        # o pacote fica em <uf>/fontes/ desde 16/11/2026; até o 2.7.0, em <uf>/
+        manifest = (publish.read_manifest(d, fontes.id, f"manifest_{uf}.json") if fontes else None) \
+            or publish.read_manifest(d, folder.id, f"manifest_{uf}.json")
         regions[uf] = manifest["version"] if manifest else None
         delivered = publish.delivered_names(uf, manifest)
         renames = {**layout.legacy_renames(uf), **extra_renames.get(uf, {})}
 
-        fontes = next((f for f in files if f.mime == FOLDER_MIME and f.name == layout.FONTES), None)
         if not fontes:
             print(f"{act}{uf}/: criar fontes/")
             fontes_id = d.folder(layout.FONTES, parent=folder.id, create=True) if a.apply else None
@@ -86,7 +88,7 @@ def main() -> int:
         print(f"{act}{uf}/README.md e {uf}/fontes/README.md ({len([e for e in entries if e.name != layout.README])} fonte(s))")
         if a.apply:
             d.upload_text(layout.render_fontes(uf, entries), fontes_id, layout.README)
-            publish.write_index_and_readme(d, uf, folder.id, manifest)
+            publish.write_readme(d, uf, folder.id, base=manifest)
 
     app = publish.read_manifest(d, ROOT_FOLDER_ID, "app_manifest.json")
     print(f"{act}README.md da raiz ({sum(1 for v in regions.values() if v)} UF com dados, app {app and app.get('versionName')})")

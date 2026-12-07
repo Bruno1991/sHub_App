@@ -34,8 +34,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // 1.x (legado) usou versionCode até 10; 2.x usa major*10000 + minor*100 + patch
-        versionCode = 20800
-        versionName = "2.8.0"
+        versionCode = 20900
+        versionName = "2.9.0"
         buildConfigField("String", "SYNC_SERVER_URL", "\"$syncUrl\"")
         buildConfigField("String", "MANIFEST_PUBLIC_KEY", "\"$manifestKey\"")
     }
@@ -85,7 +85,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:common"))
     implementation(project(":core:geo"))
     implementation(project(":core:designsystem"))
     implementation(project(":data:device"))
@@ -98,9 +97,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.icons)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.androidx.compose.ui.tooling)

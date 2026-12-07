@@ -1,13 +1,14 @@
-// Testes do Worker v9 (Node >= 18): npm test
+// Testes do Worker v10 (Node >= 18): npm test
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import worker from "../src/worker.js";
 import * as catalog from "../src/catalog.js";
 import * as drive from "../src/drive.js";
+import { b64ToBytes, bytesToB64 } from "../src/http.js";
 
 const { privateKey: saKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const KV_KEY = "catalog:v9";
+const KV_KEY = "catalog:v10";
 
 // avisos do Worker (erros do Drive) ficam guardados para os testes, sem poluir a saída
 const warns = [];
@@ -224,88 +225,86 @@ test("sem pasta configurada responde 503", async () => {
   assert.equal((await call("/regions", {}, { ...env(), GDRIVE_FOLDER_ID: "" })).status, 503);
 });
 
-// ---------- municípios (áreas, v7 / app 2.4.0): índice <uf>/areas_<uf>.json ----------
-
-const AREA_MANIFEST = JSON.stringify({
-  region: "RO", area: "cacoal", code: "1100049", name: "Cacoal", version: "7",
-  files: [{ kind: "addresses", name: "enderecos_ro_cacoal.sqlite", size: 3, sha256: "z" }]
+test("manifesto da região malformado (null ou array []) não derruba as outras", async () => {
+  for (const bad of ["null", "[]"]) {
+    catalog._reset();
+    CONTENT.manRO_12345678 = bad;
+    try {
+      const c = await (await call("/catalog")).json();
+      assert.deepEqual(c.regions, [], `rejeita manifesto ${bad}`);
+      assert.ok(c.app);
+    } finally {
+      CONTENT.manRO_12345678 = MANIFEST;
+    }
+  }
 });
-const b64 = (t) => Buffer.from(t).toString("base64");
-function withAreas(extra = []) {
+
+test("readApp ignora pasta com nome de arquivo do APK ou do manifesto", async () => {
+  for (const name of ["sHub_latest.apk", "app_manifest.json", "app_manifest.json.sig"]) {
+    catalog._reset();
+    FILES = BASE_FILES();
+    FILES.rootFolder_123456 = FILES.rootFolder_123456.map((f) =>
+      f.name === name ? { id: f.id, name, mimeType: "application/vnd.google-apps.folder" } : f
+    );
+    const readsBefore = stats.reads;
+    const c = await (await call("/catalog")).json();
+    assert.equal(c.app, null, `pasta ${name} não deve ser tratada como arquivo`);
+    assert.equal((await call("/app")).status, 404);
+    assert.equal(stats.reads, readsBefore + 2, "lê só manifesto e assinatura da região, não do app");
+  }
+});
+
+test("IDs de Drive inválidos são rejeitados antes de consultar a API", async () => {
+  const e = env();
+  for (const bad of ["", "bad'id", "bad id", "../etc", "a/b", "id;drop"]) {
+    await assert.rejects(() => drive.listFolder(e, bad), { status: 400 });
+    await assert.rejects(() => drive.listChildren(e, ["valid_123", bad]), { status: 400 });
+    await assert.rejects(() => drive.readSmall(e, bad), { status: 400 });
+  }
+  assert.equal(stats.tokens, 0);
+  assert.equal(stats.lists, 0);
+  assert.equal(stats.reads, 0);
+  const res = await call("/catalog", {}, { ...e, GDRIVE_FOLDER_ID: "bad' or '1'='1" });
+  assert.equal(res.status, 400);
+  assert.equal(stats.lists, 0);
+});
+
+test("bytesToB64 em fatias de 8192 bytes faz round-trip fiel com payloads grandes", () => {
+  const raw = new Uint8Array(20_000);
+  for (let i = 0; i < raw.length; i++) raw[i] = (i * 31 + 7) & 0xff;
+  const b64 = bytesToB64(raw);
+  assert.deepEqual(b64ToBytes(b64), raw);
+});
+
+test("falhas de KV são registradas com console.warn sem quebrar o catálogo", async () => {
+  const brokenKv = {
+    async get() { throw new Error("kv read down"); },
+    async put() { throw new Error("kv write down"); }
+  };
+  const r = await call("/catalog", {}, env(brokenKv));
+  await Promise.all(waits);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).regions[0].uf, "RO");
+  assert.ok(warns.some((w) => w.includes("sHub kv get:")), "aviso de falha de leitura no KV");
+  assert.ok(warns.some((w) => w.includes("sHub kv put:")), "aviso de falha de escrita no KV");
+});
+
+test("v10: o catálogo não traz municípios (areas) nem pacote da raiz (map), mesmo com os arquivos no Drive", async () => {
   FILES.folderRO_123456.push(
     { id: "areasIdx_123456", name: "areas_ro.json", size: "100", mimeType: "application/json" },
     { id: "areaCacoal_1234", name: "cacoal", mimeType: "application/vnd.google-apps.folder" }
   );
-  CONTENT.areasIdx_123456 = JSON.stringify({ schema: 1, areas: [
-    { id: "vilhena", code: "1100304", name: "Vilhena", version: "8", size: 5,
-      manifest: b64(JSON.stringify({ files: [{ name: "enderecos_ro_vilhena.sqlite" }] })), signature: "SIG-V",
-      links: { "enderecos_ro_vilhena.sqlite": "endVilhena_1234", "clientes_ro.json": "fonteClientes1" } },
-    { id: "cacoal", code: "1100049", name: "Cacoal", version: "7", size: 3, manifest: b64(AREA_MANIFEST),
-      signature: "SIG-CACOAL", links: { "enderecos_ro_cacoal.sqlite": "endCacoal_12345", "ruim": "../x" } },
-    ...extra
-  ] });
-  Object.assign(CONTENT, { endCacoal_12345: "end", endVilhena_1234: "vil" });
-}
-
-test("municípios: /catalog e /regions/<uf> trazem as áreas do índice, em ordem de nome", async () => {
-  withAreas();
+  FILES.rootFolder_123456.push(
+    { id: "mapMan_1234567", name: "mapa_manifest.json", size: "10", mimeType: "application/json" },
+    { id: "mapSig_1234567", name: "mapa_manifest.json.sig", size: "10", mimeType: "text/plain" },
+    { id: "mapaPm_1234567", name: "mapa_brasil_google.pmtiles", size: "4", mimeType: "application/octet-stream" }
+  );
   const c = await (await call("/catalog")).json();
-  const areas = c.regions[0].areas;
-  assert.deepEqual(areas.map((a) => a.id), ["cacoal", "vilhena"]);
-  assert.equal(areas[0].code, "1100049");
-  assert.equal(areas[0].version, "7");
-  assert.equal(areas[0].size, 3);
-  assert.equal(Buffer.from(areas[0].manifest, "base64").toString(), AREA_MANIFEST, "bytes exatos");
-  assert.equal(areas[0].signature, "SIG-CACOAL");
-  assert.deepEqual(areas[0].links, { "enderecos_ro_cacoal.sqlite": "/download/endCacoal_12345" }, "ID inválido descartado");
-  assert.deepEqual(areas[1].links, { "enderecos_ro_vilhena.sqlite": "/download/endVilhena_1234" },
-    "link de arquivo fora do manifesto assinado da área é descartado");
-  const r = await (await call("/regions/ro")).json();
-  assert.deepEqual(r.areas, areas);
-  assert.deepEqual(c.regions[0].links, { "rede_ro.sqlite": "/download/redeRO_1234567" }, "pacote base inalterado");
-  assert.equal(stats.lists, 2, "nenhuma listagem a mais: as pastas de município não são lidas");
-  assert.equal(stats.reads, 5, "manifesto + assinatura da região, índice, app");
-});
-
-test("municípios: só arquivos do índice são baixáveis", async () => {
-  withAreas();
-  assert.equal((await call("/download/endCacoal_12345")).status, 200);
-  assert.equal((await call("/download/endVilhena_1234")).status, 200);
-  CONTENT.fonteClientes1 = "clientes";
-  assert.equal((await call("/download/fonteClientes1")).status, 404, "fonte citada no índice, mas fora do manifesto");
-  FILES.areaCacoal_1234 = [{ id: "solto_123456789", name: "rascunho.mbtiles", size: "3", mimeType: "application/octet-stream" }];
-  CONTENT.solto_123456789 = "x";
-  assert.equal((await call("/download/solto_123456789")).status, 404);
-});
-
-test("municípios: entrada malformada é descartada sozinha; o catálogo continua", async () => {
-  withAreas([null, 7, { id: "Sem Slug", name: "x" }, { id: "ok-mas-sem-nome", version: "1", manifest: "", signature: "" },
-             { id: "porto-velho", name: "Porto Velho", version: 1, manifest: "", signature: "", links: {} },
-             { id: "ji-parana", name: "Ji-Paraná", version: "1", manifest: "!!não é base64!!", signature: "S", links: {} }]);
-  const c = await (await call("/catalog")).json();
-  assert.deepEqual(c.regions[0].areas.map((a) => a.id), ["cacoal", "vilhena"]);
-  CONTENT.areasIdx_123456 = "não é json";
-  catalog._reset();
-  const d = await (await call("/catalog")).json();
-  assert.deepEqual(d.regions[0].areas, [], "índice ilegível = sem municípios, região continua");
-  assert.equal(d.regions[0].uf, "RO");
-});
-
-test("manifesto da região malformado não derruba as outras", async () => {
-  CONTENT.manRO_12345678 = "null";
-  try {
-    const c = await (await call("/catalog")).json();
-    assert.deepEqual(c.regions, []);
-    assert.ok(c.app);
-  } finally {
-    CONTENT.manRO_12345678 = MANIFEST;
-  }
-});
-
-test("região sem índice de municípios: areas vazio", async () => {
-  const c = await (await call("/catalog")).json();
-  assert.deepEqual(c.regions[0].areas, []);
-  assert.equal(stats.lists, 2);
+  assert.deepEqual(Object.keys(c).sort(), ["app", "generatedAt", "regions"]);
+  assert.deepEqual(Object.keys(c.regions[0]).sort(), ["links", "manifest", "name", "signature", "size", "uf", "version"]);
+  assert.deepEqual(Object.keys(await (await call("/regions/ro")).json()).sort(), ["links", "manifest", "signature"]);
+  assert.equal(stats.reads, 4, "nem o índice de municípios nem o manifesto da raiz são lidos");
+  assert.equal((await call("/download/mapaPm_1234567")).status, 404, "arquivo do antigo pacote da raiz não é servido");
 });
 
 async function withDriveDown(fn) {
@@ -365,32 +364,35 @@ function withTeste() {
   FILES.rootFolder_123456.push({ id: "testeFolder_123", name: "teste", mimeType: "application/vnd.google-apps.folder" });
   FILES.testeFolder_123 = [
     { id: "testeRO_1234567", name: "ro", mimeType: "application/vnd.google-apps.folder" },
+    { id: "testeMT_1234567", name: "mt", mimeType: "application/vnd.google-apps.folder" },
     { id: "apkTeste_123456", name: "sHub_latest.apk", size: "10", mimeType: "application/octet-stream" },
     { id: "appManT_1234567", name: "app_manifest.json", size: "10", mimeType: "application/json" },
     { id: "appSigT_1234567", name: "app_manifest.json.sig", size: "10", mimeType: "text/plain" }
   ];
-  FILES.testeRO_1234567 = [{ id: "idxTeste_123456", name: "areas_ro.json", size: "100", mimeType: "application/json" }];
+  FILES.testeRO_1234567 = [];
+  FILES.testeMT_1234567 = [
+    { id: "manMT_teste_123", name: "manifest_mt.json", size: "10", mimeType: "application/json" },
+    { id: "sigMT_teste_123", name: "manifest_mt.json.sig", size: "10", mimeType: "text/plain" },
+    { id: "redeMT_teste_12", name: "rede_mt.sqlite", size: "4", mimeType: "application/octet-stream" }
+  ];
   Object.assign(CONTENT, {
     appManT_1234567: '{"versionCode":21}', appSigT_1234567: "SIG-APP-T", apkTeste_123456: "apk-t",
-    idxTeste_123456: JSON.stringify({ schema: 1, areas: [
-      { id: "cacoal", code: "1100049", name: "Cacoal", version: "9", size: 3,
-        manifest: Buffer.from(JSON.stringify({ files: [{ name: "enderecos_ro_cacoal.sqlite" }] })).toString("base64"),
-        signature: "SIG-T", links: { "enderecos_ro_cacoal.sqlite": "endCacoalT_1234" } }
-    ] }),
-    endCacoalT_1234: "end-t"
+    manMT_teste_123: JSON.stringify({ region: "MT", name: "Mato Grosso", version: "9", files: [{ name: "rede_mt.sqlite", size: 4, sha256: "x" }] }),
+    sigMT_teste_123: "SIG-MT-T", redeMT_teste_12: "mt-t"
   });
 }
 
-test("canal de teste: app e municípios do teste sobrepõem a produção; produção não muda", async () => {
+test("canal de teste: app e pacotes do teste sobrepõem a produção; produção não muda", async () => {
   withTeste();
   const prod = await (await call("/catalog")).json();
   assert.equal(prod.app.signature, "SIG-APP");
-  assert.deepEqual(prod.regions[0].areas, []);
+  assert.deepEqual(prod.regions.map((r) => r.uf), ["RO"]);
   const teste = await (await call("/catalog?canal=teste")).json();
   assert.equal(teste.app.signature, "SIG-APP-T");
-  assert.equal(teste.regions[0].signature, "SIG-RO", "base da UF vem da produção (o teste não tem manifest_ro)");
-  assert.deepEqual(teste.regions[0].areas.map((a) => [a.id, a.version]), [["cacoal", "9"]]);
-  assert.equal((await call("/download/endCacoalT_1234")).status, 200, "IDs do teste são baixáveis");
+  const byUf = Object.fromEntries(teste.regions.map((r) => [r.uf, r]));
+  assert.equal(byUf.RO.signature, "SIG-RO", "pacote da UF vem da produção quando o teste não tem manifest_ro");
+  assert.equal(byUf.MT.signature, "SIG-MT-T");
+  assert.equal((await call("/download/redeMT_teste_12")).status, 200, "IDs do teste são baixáveis");
   assert.equal((await call("/download/apkTeste_123456")).status, 200);
 });
 
@@ -413,74 +415,19 @@ test("transporte gzip: o .gz declarado no manifesto ganha link; .gz não declara
   }
 });
 
-test("falha do Drive ao ler o índice de municípios usa a reserva (não some com os municípios)", async () => {
-  const kv = new KV();
-  withAreas();
-  const ok = await (await call("/catalog", {}, env(kv))).json();
-  assert.equal(ok.regions[0].areas.length, 2);
-  await Promise.all(waits);
-  const raw = JSON.parse(kv.m.get(KV_KEY));
-  kv.m.set(KV_KEY, JSON.stringify({ ...raw, at: raw.at - 3_600_000 }));
-  catalog._reset();
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => (String(url).includes("areasIdx_123456") ? new Response("x", { status: 500 }) : realFetch(url, init));
-  try {
-    const r = await (await call("/catalog", {}, env(kv))).json();
-    assert.equal(r.regions[0].areas.length, 2, "municípios da reserva, não lista vazia");
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test("/tiles entrega catálogo completo de mosaicos PMTiles com CORS", async () => {
-  const res = await call("/tiles");
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
-  assert.equal(res.headers.get("Access-Control-Expose-Headers"), "Content-Range, Content-Length, Accept-Ranges, ETag");
-  const data = await res.json();
-  assert.equal(data.service, "sHub Tiles Stream");
-  assert.equal(data.format, "pmtiles");
-  assert.equal(data.count, 13);
-  const cacoal = data.tiles.find((t) => t.id === "cacoal");
-  assert.ok(cacoal);
-  assert.equal(cacoal.name, "Cacoal");
-  assert.equal(cacoal.uf, "RO");
-  assert.deepEqual(cacoal.zoom, undefined);
-  assert.equal(cacoal.minzoom, 14);
-  assert.equal(cacoal.maxzoom, 17);
-  assert.equal(cacoal.url, "https://w.example/tiles/cacoal.pmtiles");
-  assert.equal(cacoal.protocol_url, "pmtiles://https://w.example/tiles/cacoal.pmtiles");
-});
-
-test("/tiles/:slug faz streaming de PMTiles com Range (206) e cache", async () => {
-  CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"] = "PMTilesMagicContentHeaderAndTiles";
-  try {
-    const res = await call("/tiles/cacoal", { headers: { Range: "bytes=2-10" } });
-    assert.equal(res.status, 206);
-    assert.equal(res.headers.get("Content-Type"), "application/vnd.pmtiles");
-    assert.equal(res.headers.get("Accept-Ranges"), "bytes");
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
-    assert.ok(res.headers.get("Cache-Control")?.includes("public"));
-    assert.equal(await res.text(), "TilesMagicContentHeaderAndTiles");
-
-    // Teste com extensão .pmtiles e alias
-    const resExt = await call("/tiles/cacoal.pmtiles", { headers: { Range: "bytes=2-10" } });
-    assert.equal(resExt.status, 206);
-
-    // Mosaico inexistente responde 404
-    const res404 = await call("/tiles/municipio_desconhecido");
-    assert.equal(res404.status, 404);
-  } finally {
-    delete CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"];
+test("v10: rotas de mosaicos de satélite (/tiles, /pmtiles) não existem mais", async () => {
+  for (const p of ["/tiles", "/pmtiles", "/tiles/cacoal", "/tiles/cacoal.pmtiles", "/pmtiles/cacoal.pmtiles"]) {
+    assert.equal((await call(p)).status, 404, p);
   }
 });
 
 test("OPTIONS preflight responde 204 com cabeçalhos CORS completos", async () => {
-  const res = await call("/tiles/cacoal", { method: "OPTIONS" });
+  const res = await call("/catalog", { method: "OPTIONS" });
   assert.equal(res.status, 204);
   assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
   assert.equal(res.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
   assert.ok(res.headers.get("Access-Control-Allow-Headers")?.includes("Range"));
+  assert.equal(res.headers.get("Access-Control-Expose-Headers"), "Content-Range, Content-Length, Accept-Ranges, ETag");
 });
 
 test("transporte com nome diferente de <arquivo>.gz não ganha link", async () => {
@@ -706,51 +653,21 @@ test("isolate frio: pedidos simultâneos dividem um só pedido de token", async 
   assert.equal(stats.tokens, 1);
 });
 
-// ---------- v9: mapa padrão mundial na raiz ----------
+// ---------- cache no KV (chave por versão) e leitura fria do catálogo ----------
 
-const MAP = JSON.stringify({ schema: 1, map: "mundi", name: "Mapa padrão (mundo)", version: "2026.11.15.1500",
-  files: [{ kind: "world_basemap", name: "mapa_mundi_osm.pmtiles", size: 4, sha256: "x" }] });
-function withMap() {
-  FILES.rootFolder_123456.push(
-    { id: "mapMan_1234567", name: "mapa_manifest.json", size: "10", mimeType: "application/json" },
-    { id: "mapSig_1234567", name: "mapa_manifest.json.sig", size: "10", mimeType: "text/plain" },
-    { id: "mapaPm_1234567", name: "mapa_mundi_osm.pmtiles", size: "4", mimeType: "application/octet-stream" },
-    { id: "mundoRaster_12", name: "mapa_mundi_osm.mbtiles", size: "9", mimeType: "application/octet-stream" });
-  Object.assign(CONTENT, { mapMan_1234567: MAP, mapSig_1234567: "SIG-MAP", mapaPm_1234567: "mapa", mundoRaster_12: "raster" });
-}
-
-test("mapa mundial: manifesto assinado da raiz no /catalog; baixável só o que ele declara", async () => {
-  withMap();
-  const body = await (await call("/catalog")).json();
-  assert.equal(Buffer.from(body.map.manifest, "base64").toString(), MAP, "bytes exatos do manifesto");
-  assert.equal(body.map.signature, "SIG-MAP");
-  assert.deepEqual(body.map.links, { "mapa_mundi_osm.pmtiles": "/download/mapaPm_1234567" });
-  assert.equal(await (await call("/download/mapaPm_1234567")).text(), "mapa");
-  assert.equal((await call("/download/mundoRaster_12")).status, 404, "arquivo solto na raiz não é servido");
-});
-
-test("mapa mundial ausente: map null e o resto do catálogo igual", async () => {
-  const body = await (await call("/catalog")).json();
-  assert.equal(body.map, null);
-  assert.equal(body.regions.length, 1);
-});
-
-// ---------- v9: cache no KV, leitura fria do catálogo, rotas /pmtiles ----------
-
-test("KV: catálogo gravado em catalog:v9; o do v8 (sem `map`) não serve nem de reserva", async () => {
+test("KV: catálogo gravado em catalog:v10; o do v9 (com `areas` e `map`) não serve nem de reserva", async () => {
   const kv = new KV();
   await call("/catalog", {}, env(kv));
   await Promise.all(waits);
-  assert.ok(kv.m.has("catalog:v9"));
-  assert.ok(!kv.m.has("catalog:v8"), "não escreve na chave do v8 (isolates v8 e v9 convivem no deploy/rollback)");
+  assert.ok(kv.m.has("catalog:v10"));
+  assert.ok(!kv.m.has("catalog:v9"), "não escreve na chave do v9 (isolates v9 e v10 convivem no deploy/rollback)");
   const old = new KV();
-  old.m.set("catalog:v8", kv.m.get("catalog:v9")); // só um catálogo de isolate v8 no KV
+  old.m.set("catalog:v9", kv.m.get("catalog:v10")); // só um catálogo de isolate v9 no KV
   catalog._reset();
   await withDriveDown(async () => assert.equal((await call("/catalog", {}, env(old))).status, 502));
 });
 
-test("catálogo frio: app e mapa da raiz lidos em paralelo com as regiões", { timeout: 5000 }, async () => {
-  withMap();
+test("catálogo frio: app lido em paralelo com as regiões", { timeout: 5000 }, async () => {
   const real = globalThis.fetch;
   const gate = deferred();
   const asked = new Set();
@@ -762,15 +679,13 @@ test("catálogo frio: app e mapa da raiz lidos em paralelo com as regiões", { t
   };
   try {
     const pending = call("/catalog", {}, env(new KV()));
-    for (let i = 0; i < 200 && !(asked.has("appMan_12345678") && asked.has("mapMan_1234567")); i++) await sleep(5);
+    for (let i = 0; i < 200 && !(asked.has("appMan_12345678") && asked.has("appSig_12345678")); i++) await sleep(5);
     assert.ok(asked.has("manRO_12345678"), "a região já foi pedida");
     assert.ok(asked.has("appMan_12345678") && asked.has("appSig_12345678"), "app pedido sem esperar a região");
-    assert.ok(asked.has("mapMan_1234567") && asked.has("mapSig_1234567"), "mapa pedido sem esperar a região");
     gate.resolve();
     const body = await (await pending).json();
     assert.equal(body.regions[0].uf, "RO");
     assert.equal(body.app.signature, "SIG-APP");
-    assert.equal(body.map.signature, "SIG-MAP");
   } finally {
     gate.resolve();
     globalThis.fetch = real;
@@ -809,17 +724,3 @@ test("releitura do Drive: promessa compartilhada no ctx.waitUntil; com mais de 9
     globalThis.fetch = real;
   }
 });
-
-test("/pmtiles e /pmtiles/<slug> são apelidos de /tiles (pendência P0)", async () => {
-  const tilesList = await (await call("/tiles")).json();
-  assert.deepEqual(await (await call("/pmtiles")).json(), tilesList);
-  CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"] = "PMTilesMagic";
-  try {
-    const res = await call("/pmtiles/cacoal.pmtiles", { headers: { Range: "bytes=2-10" } });
-    assert.equal(res.status, 206);
-    assert.equal(res.headers.get("Content-Type"), "application/vnd.pmtiles");
-  } finally {
-    delete CONTENT["1OlgPCzhdeUaIgp7Svfl8cBULkbSUKYut"];
-  }
-});
-
